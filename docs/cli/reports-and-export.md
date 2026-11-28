@@ -29,6 +29,7 @@ wiringcraft report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep ,|;]
 | `plc-cards` | the PLC cards by rack and slot, channel by channel (see `wiringcraft rack`) |
 | `locations` | the locations (`+` part of the tags) and how many devices each holds |
 | `networks` | the network ports of devices: network, address, station, port, cable |
+| `cut-list` | the cut list for wire processing, as [`export cut-list`](#export-cut-list) writes it without a reserve |
 
 `--format` picks the output:
 

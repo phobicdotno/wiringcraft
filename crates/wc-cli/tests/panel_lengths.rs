@@ -104,6 +104,24 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     );
     // The end treatments, stored trimmed.
     assert_eq!(&row[7..], ["ferrule 1.5 mm² 8 mm", "ring lug M5"], "{text}");
+    // The same list as a report, without a reserve; the PDF prints it only when named.
+    let out = run(&dir, &["report", "cut-list", "--format", "csv"])?;
+    assert!(out.contains("From end"), "{out}");
+    assert!(out.contains(&format!("{plain}")), "{out}");
+    let hex: String = std::iter::once("<".to_owned())
+        .chain("Cut list".bytes().map(|b| format!("{b:02X}")))
+        .chain(std::iter::once(">".to_owned()))
+        .collect();
+    let pdf = |args: &[&str]| -> Result<String, Box<dyn std::error::Error>> {
+        let out = tmp.path().join("out.pdf");
+        let mut all = vec!["pdf", out.to_str().ok_or("path")?];
+        all.extend_from_slice(args);
+        run(&dir, &all)?;
+        Ok(String::from_utf8_lossy(&std::fs::read(&out)?).into_owned())
+    };
+    assert!(!pdf(&[])?.contains(&hex), "not printed unnamed");
+    assert!(!pdf(&["--report", "all"])?.contains(&hex), "not in all");
+    assert!(pdf(&["--report", "cut-list"])?.contains(&hex), "printed when named");
     assert!(
         run(
             &dir,
