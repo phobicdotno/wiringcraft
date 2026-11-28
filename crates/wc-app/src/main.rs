@@ -541,6 +541,7 @@ enum Export {
     Drawings,
     Aml,
     WagoConfigurator,
+    CutList,
 }
 
 struct StatusView<'a> {
@@ -1129,6 +1130,9 @@ impl App {
                     open,
                     &open.dir.join("export"),
                 )));
+            }
+            Pending::Export(Export::CutList) if nothing_for_cut_list(open) => {
+                self.dialog = Some(Dialog::Message(export_cut_list_to(open, &open.dir.join("export"))));
             }
             Pending::Marking(options) if !marking_strip_listed(open, &options) => {
                 self.dialog = Some(Dialog::Message(export_wago_marking_to(
@@ -2323,6 +2327,7 @@ impl App {
                 self.dialog = Some(wago_marking_dialog(open, strip));
             }
             Action::ExportWagoConfigurator => self.pending = Some(Pending::Export(Export::WagoConfigurator)),
+            Action::ExportCutList => self.pending = Some(Pending::Export(Export::CutList)),
             Action::ImportWagoConfigurator => self.pending = Some(Pending::WagoList),
             Action::NumberWires => {
                 let done = open.number_wires(wc_core::numbering::Rule::PageColumn);
@@ -5311,6 +5316,11 @@ fn export_whole(open: &Open, kind: Export, pick: PickSave<'_>) -> Option<String>
             export_file(open, "aml"),
             ("AutomationML", &["aml"]),
         ),
+        Export::CutList => (
+            "Export cut list",
+            open.dir.join("export").join("cut-list.csv"),
+            ("CSV list", &["csv"]),
+        ),
         _ => (
             "Export for the WAGO configurator",
             open.dir.join("export").join("wago-configurator.csv"),
@@ -5324,6 +5334,7 @@ fn export_whole(open: &Open, kind: Export, pick: PickSave<'_>) -> Option<String>
     let msg = match kind {
         Export::Pdf(langs) => export_pdf_to(open, &langs, &path),
         Export::Aml => export_aml_to(open, &path),
+        Export::CutList => export_cut_list_to(open, &path),
         _ => export_wago_configurator_to(open, &path),
     };
     Some(note + &msg)
@@ -6172,6 +6183,53 @@ fn wago_marking_dialog(open: &Open, strip: Option<String>) -> Dialog {
 /// `export/wago-configurator.csv`.
 fn export_wago_configurator(open: &Open) -> String {
     export_wago_configurator_to(open, &open.dir.join("export").join("wago-configurator.csv"))
+}
+
+/// The cut list into the project's export folder, as `wiringcraft export cut-list` writes it.
+fn export_cut_list(open: &Open) -> String {
+    export_cut_list_to(open, &open.dir.join("export").join("cut-list.csv"))
+}
+
+/// Whether no wire can be measured for the cut list (the export then says so without asking
+/// where to save).
+fn nothing_for_cut_list(open: &Open) -> bool {
+    let inputs = wc_report::Inputs {
+        project: &open.project,
+        symbols: &open.symbols,
+        parts: &open.parts,
+    };
+    wc_report::cut_list(&inputs, 0.0).0.rows.is_empty()
+}
+
+/// The cut list (as `export_cut_list` writes it) to the file `path`: `;`-separated with a
+/// leading byte order mark, for Excel and wire processing machines alike.
+fn export_cut_list_to(open: &Open, path: &Path) -> String {
+    let inputs = wc_report::Inputs {
+        project: &open.project,
+        symbols: &open.symbols,
+        parts: &open.parts,
+    };
+    let (t, unmeasured) = wc_report::cut_list(&inputs, 0.0);
+    if t.rows.is_empty() {
+        return format!(
+            "Nothing exported: no wire could be measured ({unmeasured} wires). A wire is measured when \
+             both its ends are devices placed on the same panel layout."
+        );
+    }
+    match write_creating(path, format!("\u{feff}{}", t.to_csv_with(';'))) {
+        Ok(()) => {
+            let mut msg = format!("Exported {} wires to\n{}", t.rows.len(), path.display());
+            if unmeasured > 0 {
+                msg.push_str(&format!(
+                    "\n\n{unmeasured} wires are not in it: an end is on no device, or its devices are not \
+                     on one panel layout."
+                ));
+            }
+            msg.push_str("\n\nThe lengths have no reserve added; `wiringcraft export cut-list --reserve` adds one.");
+            msg
+        }
+        Err(e) => format!("Export failed: {e}"),
+    }
 }
 
 /// Whether the project has no terminal strip for the configurator list (the export then says

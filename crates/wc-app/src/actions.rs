@@ -68,6 +68,7 @@ pub enum Action {
     ExportAml,
     ExportWagoMarking,
     ExportWagoConfigurator,
+    ExportCutList,
     ImportWagoConfigurator,
     ImportEplan,
     ImportSwe,
@@ -211,6 +212,7 @@ impl Action {
         Action::ExportAml,
         Action::ExportWagoMarking,
         Action::ExportWagoConfigurator,
+        Action::ExportCutList,
         Action::ImportWagoConfigurator,
         Action::ImportEplan,
         Action::ImportSwe,
@@ -562,6 +564,12 @@ impl Action {
             Action::ExportWagoConfigurator => i(
                 "WAGO configurator",
                 "Export terminal strips with jumpers, accessories and rails for the WAGO configurator (CSV)",
+                Icon::Reports,
+                "",
+            ),
+            Action::ExportCutList => i(
+                "Cut list",
+                "Export the wires with their lengths from the panel layout, grouped by section, colour and type, for wire processing (CSV)",
                 Icon::Reports,
                 "",
             ),
