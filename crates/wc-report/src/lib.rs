@@ -1094,8 +1094,9 @@ fn auto_net_names(i: &Inputs, nets: &[connectivity::Net]) -> Vec<String> {
         .collect()
 }
 
-/// Wire list: every drawn wire with both ends, then its cross-section, colour and type. A free
-/// end is reported as a junction point. Each row links to the page the wire is drawn on
+/// Wire list: every drawn wire with both ends, then its cross-section, colour and type, and its
+/// length in mm when both its devices sit on one panel layout (estimated through the ducts, as
+/// `panel lengths` does, without a reserve). A free end is reported as a junction point. Each row links to the page the wire is drawn on
 /// ([`Table::row_pages`]). Overview pages (`Page::overview`) are skipped, because an overview
 /// draws the schematic's connections again and would list each wire twice.
 pub fn wire_list(i: &Inputs<'_>) -> Table {
@@ -1111,8 +1112,16 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
             "Section",
             "Colour",
             "Type",
+            "Length",
         ],
     );
+    // A wire's length in mm, estimated from the panel layouts when both its devices are on
+    // one plate (`wc_core::wire_length`).
+    let lengths: BTreeMap<(String, String), f64> = wc_core::wire_length::wire_lengths(i.project, 0.0, None)
+        .0
+        .into_iter()
+        .map(|w| ((w.page, w.wire), w.length))
+        .collect();
     // The net of each wire itself, so a wire between two junction points, which has no pin end,
     // still shows its net's name.
     let (nets, net_of) = connectivity::wire_nets_by_place(i.project, |id| i.symbols.get(id));
@@ -1147,6 +1156,10 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
                     w.spec.section.clone().unwrap_or_default(),
                     w.spec.colour.clone().unwrap_or_default(),
                     w.spec.kind.clone().unwrap_or_default(),
+                    lengths
+                        .get(&(page.id.clone(), w.id.clone()))
+                        .map(|mm| format!("{mm:.0}"))
+                        .unwrap_or_default(),
                 ],
                 &page.id,
             );

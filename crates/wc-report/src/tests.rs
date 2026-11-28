@@ -347,7 +347,7 @@ fn wire_list_names_both_ends_and_inherits_potentials() {
     });
     assert_eq!(
         t.rows[0],
-        ["2", "1", "24V", "", "junction 50.0,20.0", "=A+C1-K1:A1", "", "", ""]
+        ["2", "1", "24V", "", "junction 50.0,20.0", "=A+C1-K1:A1", "", "", "", ""]
     );
     assert_eq!(t.rows[1][4..6], ["=A+C1-K1:14", "-X1.1:1"]);
     // w4 carries 0V itself.
@@ -428,6 +428,40 @@ fn wire_list_shows_the_net_name_past_a_blank_potential() {
     assert_eq!(t.rows[4][2], "24V");
 }
 
+/// A wire whose two devices sit on one panel layout gets its length from it (#1917).
+#[test]
+fn wire_list_gives_the_length_from_the_panel_layout() {
+    let (mut p, s, parts) = fixture();
+    let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 800.0);
+    for (tag, x, w) in [("=A+C1-K1", 0.0, 20.0), ("-X2", 100.0, 10.0)] {
+        panel.items.push(wc_core::panel::PanelItem::Device {
+            tag: DeviceTag::parse(tag).unwrap(),
+            at: Point::new(x, 0.0),
+            width: w,
+            height: 40.0,
+            rotation: Rotation::default(),
+        });
+    }
+    p.panels.push(panel);
+    let t = wire_list(&Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    });
+    let length = |id: &str| {
+        let row = t
+            .rows
+            .iter()
+            .find(|r| r[1] == id || (id == "w4" && r[5].contains("-X2")))
+            .unwrap();
+        row[9].clone()
+    };
+    // Middles at (10, 20) and (105, 20), no ducts: 95 mm straight across.
+    assert_eq!(length("w4"), "95");
+    // -X1 and -P1 are on no plate.
+    assert_eq!(length("3"), "");
+}
+
 #[test]
 fn wire_list_shows_section_colour_and_type() {
     let (mut p, s, parts) = fixture();
@@ -445,9 +479,9 @@ fn wire_list_shows_section_colour_and_type() {
         symbols: &s,
         parts: &parts,
     });
-    assert_eq!(&t.columns[6..], ["Section", "Colour", "Type"]);
+    assert_eq!(&t.columns[6..], ["Section", "Colour", "Type", "Length"]);
     let row = t.rows.iter().find(|r| r[1] == "2").unwrap();
-    assert_eq!(&row[6..], ["1.5 mm²", "BU", "H07V-K"], "{row:?}");
+    assert_eq!(&row[6..], ["1.5 mm²", "BU", "H07V-K", ""], "{row:?}");
     assert!(
         t.rows
             .iter()
@@ -4116,7 +4150,7 @@ fn report_layouts_that_name_nothing_are_reported() {
                 from: "Shade".into(),
                 heading: None,
             }],
-            sort: vec!["-Length".into()],
+            sort: vec!["-Weight".into()],
             ..Default::default()
         },
         ReportLayout {
@@ -4133,7 +4167,7 @@ fn report_layouts_that_name_nothing_are_reported() {
     assert_eq!(w.len(), 4, "{w:?}");
     assert!(w[0].contains("\"bom\": no such report"));
     assert!(w[1].contains("no column \"Shade\""));
-    assert!(w[2].contains("cannot sort by \"Length\""));
+    assert!(w[2].contains("cannot sort by \"Weight\""));
     assert!(w[3].contains("a second one"));
     // The unknown column is left out; the report still builds.
     assert!(build(Kind::Wires, &i).columns.is_empty());
