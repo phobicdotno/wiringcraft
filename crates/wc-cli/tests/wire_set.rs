@@ -102,5 +102,46 @@ fn wire_set_changes_the_wires_given_and_keeps_the_rest() -> TestResult {
     // The same values again change nothing.
     let out = wiringcraft(&dir, &["wire-set", "p1", w3, "--colour", "RD"])?;
     assert_eq!(out.trim(), "changed 0 of 1 wire(s)");
+
+    // Potential, type and the to end: set, then cleared with an empty value.
+    wiringcraft(
+        &dir,
+        &[
+            "wire-set",
+            "p1",
+            w3,
+            "--potential",
+            " 24V ",
+            "--type",
+            "H07V-K",
+            "--to-end",
+            "ring lug M5",
+        ],
+    )?;
+    let w = &wires(&dir)?[2];
+    assert_eq!(
+        (&w["potential"], &w["type"], &w["to_end"]),
+        (&"24V".into(), &"H07V-K".into(), &"ring lug M5".into())
+    );
+    wiringcraft(
+        &dir,
+        &["wire-set", "p1", w3, "--potential", "", "--type", "", "--to-end", ""],
+    )?;
+    let w = &wires(&dir)?[2];
+    for key in ["potential", "type", "to_end"] {
+        assert!(w.get(key).is_none(), "{key}: {w}");
+    }
+    assert_eq!(w["colour"], "RD");
+
+    // A new cable without --core: each wire keeps its own core.
+    wiringcraft(&dir, &["wire-set", "p1", w1, "--cable", "-W2", "--core", "1"])?;
+    wiringcraft(&dir, &["wire-set", "p1", w2, "--cable", "-W2", "--core", "2"])?;
+    let out = wiringcraft(&dir, &["wire-set", "p1", w1, w2, "--cable", "-W3"])?;
+    assert_eq!(out.trim(), "changed 2 of 2 wire(s)");
+    let ws = wires(&dir)?;
+    assert_eq!(ws[0]["cable"]["core"], "1");
+    assert_eq!(ws[1]["cable"]["core"], "2");
+    assert_eq!(ws[0]["cable"]["cable"], ws[1]["cable"]["cable"]);
+    assert!(ws[0]["cable"]["cable"].to_string().contains("W3"), "{}", ws[0]);
     Ok(())
 }
