@@ -1665,6 +1665,25 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                     ui.label("Bends");
                     ui.label(wire.via.len().to_string());
                     ui.end_row();
+                    // Estimated from the panel layout both its devices sit on (#1917).
+                    ui.label("Length");
+                    let length = open
+                        .project
+                        .pages
+                        .get(page_idx)
+                        .and_then(|p| wc_core::wire_length::wire_length(&open.project, &p.id, &id));
+                    match length {
+                        Some(l) => ui
+                            .label(format!("{:.0} mm", l.length))
+                            .on_hover_text(format!(
+                                "Estimated on panel layout {}: from {} into the nearest duct, along the ducts and out to {}.",
+                                l.panel, l.from, l.to
+                            )),
+                        None => ui
+                            .label(RichText::new("—").color(t.muted))
+                            .on_hover_text("Measured when both its devices sit on one panel layout."),
+                    };
+                    ui.end_row();
                 });
         }
     }
