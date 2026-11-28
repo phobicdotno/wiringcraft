@@ -26,6 +26,7 @@ running down the plate.
 | `panel device <ID> <TAG> --at X,Y [--rotate 0\|90\|180\|270]` | Put one device on the plate, or move or turn it. `--at` is the top-left corner of its (turned) outline. A device already on the plate keeps its place or turn when that option is left out |
 | `panel device <ID> <TAG> --remove` | Take the device off the plate |
 | `panel step <ID> <OUT>` | Write the layout as a 3D STEP model (plate, rails, ducts and devices as solids) |
+| `panel lengths [ID] [--reserve MM]` | Estimate wire lengths from the layouts (or only plate `ID`): one tab-separated line per wire between two devices on one plate (page, wire, from, to, plate, length in mm), then the count, the total and how many wires could not be measured. See [Wire lengths](../panel-layouts.md#wire-lengths) |
 | `panel remove <ID>` | Delete the layout |
 
 Add `-C <dir>` to work on a project other than the current folder. `OUT` for `panel step` is

@@ -1,0 +1,429 @@
+//! Wire lengths from a panel layout: a wire between two devices placed on a panel runs from
+//! the first device's middle into the wire duct nearest it, along the ducts the shortest way to
+//! the duct nearest the second device and out to it, in right angles. Without ducts (or when
+//! those two ducts do not join) it runs straight across in right angles. A reserve per wire
+//! (for the loops at the terminals) can be added on top.
+//!
+//! A duct is taken as its centre line along its longer side. Two ducts that overlap or touch
+//! are joined where their centre lines cross, or where one line's end meets the other duct.
+
+use std::collections::BTreeMap;
+
+use crate::geom::Point;
+use crate::panel::{Panel, PanelItem};
+use crate::project::{Endpoint, Project};
+use crate::tag::DeviceTag;
+
+/// How close (mm) two ducts must come to count as joined.
+const TOUCH: f64 = 1.0;
+
+/// A duct's centre line, from `a` to `b` (left to right, or top to bottom).
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    a: Point,
+    b: Point,
+}
+
+impl Line {
+    fn of(min: Point, max: Point) -> Line {
+        let (x0, x1) = (min.x.min(max.x), min.x.max(max.x));
+        let (y0, y1) = (min.y.min(max.y), min.y.max(max.y));
+        if x1 - x0 >= y1 - y0 {
+            let y = (y0 + y1) / 2.0;
+            Line {
+                a: Point::new(x0, y),
+                b: Point::new(x1, y),
+            }
+        } else {
+            let x = (x0 + x1) / 2.0;
+            Line {
+                a: Point::new(x, y0),
+                b: Point::new(x, y1),
+            }
+        }
+    }
+
+    fn horizontal(&self) -> bool {
+        (self.a.y - self.b.y).abs() < 1e-9
+    }
+
+    /// The point of the line nearest `p`.
+    fn nearest(&self, p: Point) -> Point {
+        if self.horizontal() {
+            Point::new(p.x.clamp(self.a.x, self.b.x), self.a.y)
+        } else {
+            Point::new(self.a.x, p.y.clamp(self.a.y, self.b.y))
+        }
+    }
+
+    /// How far along the line `p` (a point on it) lies.
+    fn along(&self, p: Point) -> f64 {
+        if self.horizontal() {
+            p.x - self.a.x
+        } else {
+            p.y - self.a.y
+        }
+    }
+}
+
+fn manhattan(a: Point, b: Point) -> f64 {
+    (a.x - b.x).abs() + (a.y - b.y).abs()
+}
+
+/// The ducts of `panel` as centre lines, with their rectangles.
+fn ducts(panel: &Panel) -> Vec<(Line, (Point, Point))> {
+    panel
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            PanelItem::Duct { .. } => {
+                let (min, max) = item.bounds();
+                Some((Line::of(min, max), (min, max)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn inside(p: Point, (min, max): (Point, Point)) -> bool {
+    p.x >= min.x - TOUCH && p.x <= max.x + TOUCH && p.y >= min.y - TOUCH && p.y <= max.y + TOUCH
+}
+
+/// The length (mm) a wire from `from` to `to` (points on `panel`) runs: from `from` into the
+/// duct nearest it, along the joined ducts the shortest way to the duct nearest `to`, and out;
+/// straight across in right angles when the panel has no ducts, or those two ducts do not
+/// join.
+pub fn route_length(panel: &Panel, from: Point, to: Point) -> f64 {
+    let direct = manhattan(from, to);
+    let ducts = ducts(panel);
+    if ducts.is_empty() {
+        return direct;
+    }
+    // The points on each line: its ends, its joins with other ducts, and where the two ends
+    // come in. Node 0 is `from`, node 1 is `to`.
+    let mut nodes: Vec<Point> = vec![from, to];
+    let mut edges: Vec<(usize, usize, f64)> = Vec::new();
+    let mut on_line: Vec<Vec<usize>> = vec![Vec::new(); ducts.len()];
+    let add = |nodes: &mut Vec<Point>, p: Point| {
+        nodes.push(p);
+        nodes.len() - 1
+    };
+    for (li, (line, _)) in ducts.iter().enumerate() {
+        for p in [line.a, line.b] {
+            let n = add(&mut nodes, p);
+            if let Some(list) = on_line.get_mut(li) {
+                list.push(n);
+            }
+        }
+        for (end, at) in [(0usize, from), (1usize, to)] {
+            // A wire leaves its device into the duct nearest it (each of them, when several
+            // are as near).
+            let p = line.nearest(at);
+            let nearest = ducts
+                .iter()
+                .map(|(l, _)| manhattan(at, l.nearest(at)))
+                .fold(f64::INFINITY, f64::min);
+            if manhattan(at, p) > nearest + 1e-6 {
+                continue;
+            }
+            let n = add(&mut nodes, p);
+            if let Some(list) = on_line.get_mut(li) {
+                list.push(n);
+            }
+            edges.push((end, n, manhattan(at, p)));
+        }
+    }
+    // Joins: where two lines meet (or, for parallel lines, where one ends beside the other),
+    // a point of one line inside the other duct's rectangle.
+    for (i, (li, ri)) in ducts.iter().enumerate() {
+        for (j, (lj, rj)) in ducts.iter().enumerate().skip(i + 1) {
+            let candidates: Vec<Point> = if li.horizontal() == lj.horizontal() {
+                vec![lj.a, lj.b, li.a, li.b]
+            } else if li.horizontal() {
+                vec![Point::new(lj.a.x, li.a.y)]
+            } else {
+                vec![Point::new(li.a.x, lj.a.y)]
+            };
+            let join = candidates.into_iter().find_map(|x| {
+                let pi = li.nearest(x);
+                let pj = lj.nearest(pi);
+                let pi = li.nearest(pj);
+                (inside(pi, *rj) || inside(pj, *ri)).then_some((pi, pj))
+            });
+            if let Some((pi, pj)) = join {
+                let (ni, nj) = (add(&mut nodes, pi), add(&mut nodes, pj));
+                edges.push((ni, nj, manhattan(pi, pj)));
+                if let Some(list) = on_line.get_mut(i) {
+                    list.push(ni);
+                }
+                if let Some(list) = on_line.get_mut(j) {
+                    list.push(nj);
+                }
+            }
+        }
+    }
+    for (li, (line, _)) in ducts.iter().enumerate() {
+        let Some(list) = on_line.get_mut(li) else { continue };
+        list.sort_by(|&x, &y| {
+            let (px, py) = (nodes.get(x).copied(), nodes.get(y).copied());
+            let key = |p: Option<Point>| p.map(|p| line.along(p)).unwrap_or_default();
+            key(px).total_cmp(&key(py))
+        });
+        for w in list.windows(2) {
+            if let [x, y] = *w
+                && let (Some(&px), Some(&py)) = (nodes.get(x), nodes.get(y))
+            {
+                edges.push((x, y, manhattan(px, py)));
+            }
+        }
+    }
+    // Dijkstra from node 0 (a few dozen nodes: a plain scan is enough).
+    let mut adjacent: Vec<Vec<(usize, f64)>> = vec![Vec::new(); nodes.len()];
+    for &(a, b, d) in &edges {
+        if let Some(list) = adjacent.get_mut(a) {
+            list.push((b, d));
+        }
+        if let Some(list) = adjacent.get_mut(b) {
+            list.push((a, d));
+        }
+    }
+    let mut dist = vec![f64::INFINITY; nodes.len()];
+    let mut done = vec![false; nodes.len()];
+    if let Some(d) = dist.get_mut(0) {
+        *d = 0.0;
+    }
+    loop {
+        let next = dist
+            .iter()
+            .enumerate()
+            .filter(|(i, d)| !done.get(*i).copied().unwrap_or(true) && d.is_finite())
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, d)| (i, *d));
+        let Some((u, du)) = next else { break };
+        if u == 1 {
+            break;
+        }
+        if let Some(flag) = done.get_mut(u) {
+            *flag = true;
+        }
+        for &(v, w) in adjacent.get(u).map(Vec::as_slice).unwrap_or_default() {
+            if let Some(dv) = dist.get_mut(v)
+                && du + w < *dv
+            {
+                *dv = du + w;
+            }
+        }
+    }
+    dist.get(1).copied().filter(|d| d.is_finite()).unwrap_or(direct)
+}
+
+/// A wire's estimated length from a panel layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WireLength {
+    /// The page the wire is drawn on (its id) and the wire's id there.
+    pub page: String,
+    pub wire: String,
+    /// The devices at its two ends.
+    pub from: DeviceTag,
+    pub to: DeviceTag,
+    /// The panel both devices are placed on (its id).
+    pub panel: String,
+    /// The length in mm, the reserve included.
+    pub length: f64,
+}
+
+/// Every wire whose two ends are on pins of tagged symbols whose devices are placed on one
+/// panel, with its length from that panel ([`route_length`] between the devices' middles) and
+/// `reserve` mm added. Overview pages are left out, as the wire list leaves them out. The
+/// second value counts the wires that could not be measured (an end that is no device's pin,
+/// or devices not on one panel).
+pub fn wire_lengths(project: &Project, reserve: f64) -> (Vec<WireLength>, usize) {
+    // Where each device sits: its panel and the middle of its outline.
+    let mut placed: BTreeMap<&DeviceTag, Vec<(&Panel, Point)>> = BTreeMap::new();
+    for panel in &project.panels {
+        for item in &panel.items {
+            if let (PanelItem::Device { tag, .. }, Some((min, max))) = (item, item.device_bounds()) {
+                let middle = Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
+                placed.entry(tag).or_default().push((panel, middle));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut unmeasured = 0;
+    for page in project.pages.iter().filter(|p| !p.overview) {
+        for w in &page.wires {
+            let tag_of = |e: &Endpoint| match e {
+                Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
+                Endpoint::Point { .. } => None,
+            };
+            let (Some(from), Some(to)) = (tag_of(&w.from), tag_of(&w.to)) else {
+                unmeasured += 1;
+                continue;
+            };
+            let on_one = placed.get(from).and_then(|a| {
+                a.iter().find_map(|(panel, pa)| {
+                    let b = placed.get(to)?;
+                    let (_, pb) = b.iter().find(|(other, _)| other.id == panel.id)?;
+                    Some((*panel, *pa, *pb))
+                })
+            });
+            let Some((panel, pa, pb)) = on_one else {
+                unmeasured += 1;
+                continue;
+            };
+            out.push(WireLength {
+                page: page.id.clone(),
+                wire: w.id.clone(),
+                from: from.clone(),
+                to: to.clone(),
+                panel: panel.id.clone(),
+                length: route_length(panel, pa, pb) + reserve,
+            });
+        }
+    }
+    (out, unmeasured)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn duct(x0: f64, y0: f64, x1: f64, y1: f64) -> PanelItem {
+        PanelItem::Duct {
+            min: Point::new(x0, y0),
+            max: Point::new(x1, y1),
+        }
+    }
+
+    /// Wires between devices on one panel are measured, with the reserve; the rest are
+    /// counted.
+    #[test]
+    fn wires_between_placed_devices_are_measured() -> crate::Result<()> {
+        use crate::project::{Page, PlacedSymbol, Wire};
+        let tag = |t: &str| DeviceTag::parse(t);
+        let symbol = |id: &str, t: Option<DeviceTag>| PlacedSymbol {
+            id: id.into(),
+            symbol: "wc.coil".into(),
+            at: Point::default(),
+            rotation: Default::default(),
+            mirror: false,
+            tag: t,
+        };
+        let pin = |item: &str| Endpoint::Pin {
+            item: item.into(),
+            pin: "A1".into(),
+        };
+        let wire = |id: &str, from: Endpoint, to: Endpoint| Wire {
+            id: id.into(),
+            from,
+            to,
+            via: Vec::new(),
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        };
+        let mut p = Project::new("x");
+        let mut page = Page::new("p1", "1", "Control");
+        page.symbols = vec![
+            symbol("s1", Some(tag("-K1")?)),
+            symbol("s2", Some(tag("-K2")?)),
+            symbol("s3", Some(tag("-K3")?)),
+        ];
+        page.wires = vec![
+            wire("w1", pin("s1"), pin("s2")),
+            wire("w2", pin("s1"), pin("s3")),
+            wire(
+                "w3",
+                pin("s1"),
+                Endpoint::Point {
+                    at: Point::new(5.0, 5.0),
+                },
+            ),
+        ];
+        p.pages.push(page);
+        let mut panel = Panel::new("panel1", "Main", 600.0, 800.0);
+        for (t, x) in [("-K1", 100.0), ("-K2", 380.0)] {
+            panel.items.push(PanelItem::Device {
+                tag: tag(t)?,
+                at: Point::new(x, 280.0),
+                width: 20.0,
+                height: 40.0,
+                rotation: Default::default(),
+            });
+        }
+        panel.items.push(duct(0.0, 180.0, 600.0, 220.0));
+        p.panels.push(panel);
+        let (lengths, unmeasured) = wire_lengths(&p, 150.0);
+        // Middles at (110, 300) and (390, 300): up 100, along 280, down 100, and 150 reserve.
+        assert_eq!(lengths.len(), 1);
+        let w = &lengths[0];
+        assert_eq!((w.wire.as_str(), w.panel.as_str()), ("w1", "panel1"));
+        assert_eq!(
+            (w.from.to_string(), w.to.to_string()),
+            ("-K1".to_owned(), "-K2".to_owned())
+        );
+        assert!((w.length - 630.0).abs() < 1e-9, "{}", w.length);
+        // -K3 is on no panel, and w3 ends in a junction.
+        assert_eq!(unmeasured, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_wire_runs_into_the_duct_along_it_and_out() {
+        let mut panel = Panel::new("p1", "Main", 600.0, 800.0);
+        // No duct: straight across in right angles.
+        let (a, b) = (Point::new(100.0, 100.0), Point::new(400.0, 300.0));
+        assert!((route_length(&panel, a, b) - 500.0).abs() < 1e-9);
+        // A horizontal duct at y = 200 (centre line), 40 mm tall: up 100 from `a`, along 300,
+        // down 100 to `b`: the same as straight, and so it is the duct's length.
+        panel.items.push(duct(50.0, 180.0, 550.0, 220.0));
+        assert!((route_length(&panel, a, b) - 500.0).abs() < 1e-9);
+        // Two devices below the duct both go up into it and back down.
+        let (c, d) = (Point::new(100.0, 300.0), Point::new(400.0, 300.0));
+        assert!((route_length(&panel, c, d) - (100.0 + 300.0 + 100.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ducts_that_touch_are_joined() {
+        let mut panel = Panel::new("p1", "Main", 600.0, 800.0);
+        // A horizontal duct at the top (centre y = 20) and a vertical one down the left side
+        // (centre x = 20), butting onto it.
+        panel.items.push(duct(0.0, 0.0, 600.0, 40.0));
+        panel.items.push(duct(0.0, 40.0, 40.0, 800.0));
+        // a goes up 80 into the top duct (nearer than the side one), left 480 to (20, 20), 20
+        // across the join into the side duct, down 660 to (20, 700) and right 80 to b, which
+        // the side duct is nearest: 1320. Straight across would be 1000.
+        let (a, b) = (Point::new(500.0, 100.0), Point::new(100.0, 700.0));
+        assert!(
+            (route_length(&panel, a, b) - 1320.0).abs() < 1e-6,
+            "{}",
+            route_length(&panel, a, b)
+        );
+        // Two ducts that do not meet: a wire between them goes straight across.
+        let mut apart = Panel::new("p2", "Apart", 600.0, 800.0);
+        apart.items.push(duct(0.0, 0.0, 200.0, 40.0));
+        apart.items.push(duct(400.0, 700.0, 600.0, 740.0));
+        let (e, f) = (Point::new(100.0, 100.0), Point::new(500.0, 650.0));
+        assert!((route_length(&apart, e, f) - 950.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_corner_join_is_taken_when_it_is_shortest() {
+        let mut panel = Panel::new("p1", "Main", 600.0, 800.0);
+        panel.items.push(duct(0.0, 0.0, 600.0, 40.0));
+        panel.items.push(duct(0.0, 40.0, 40.0, 800.0));
+        // a just below the top duct at the right, b beside the side duct at the bottom: up 30,
+        // left 480 to (20, 20), 20 across the join, down 700 to (20, 740), right 30: 1260.
+        let (a, b) = (Point::new(500.0, 50.0), Point::new(50.0, 740.0));
+        assert!(
+            (route_length(&panel, a, b) - 1260.0).abs() < 1e-6,
+            "{}",
+            route_length(&panel, a, b)
+        );
+        // Two devices beside the same duct take it, not the other.
+        let (c, d) = (Point::new(100.0, 60.0), Point::new(400.0, 60.0));
+        assert!((route_length(&panel, c, d) - (40.0 + 300.0 + 40.0)).abs() < 1e-6);
+    }
+}
