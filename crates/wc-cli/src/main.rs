@@ -306,6 +306,46 @@ enum Cmd {
         #[arg(long)]
         to_end: Option<String>,
     },
+    /// Change wires drawn before: their number, potential, cable, cross-section, colour, type
+    /// or end treatments, e.g. `wire-set p2 w1 w4 --section "1.5 mm²" --colour BU`. Options left
+    /// out are kept; an empty value clears one (`--cable ""` takes the wires out of their
+    /// cable). An id not on the page is an error and nothing changes. Prints how many wires
+    /// changed.
+    WireSet {
+        /// The page's id.
+        page: String,
+        /// The wires' ids, as `wire` prints them (`w1`, ...).
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// Wire number.
+        #[arg(long)]
+        number: Option<String>,
+        /// Potential (signal) name.
+        #[arg(long)]
+        potential: Option<String>,
+        /// The cable the wires are cores of (taken as a value, though it starts with `-`);
+        /// empty takes them out of their cable.
+        #[arg(long, allow_hyphen_values = true)]
+        cable: Option<String>,
+        /// The core's name in the cable; without `--cable`, the wires' own cable is kept.
+        #[arg(long)]
+        core: Option<String>,
+        /// Cross-section with its unit.
+        #[arg(long)]
+        section: Option<String>,
+        /// Colour code.
+        #[arg(long)]
+        colour: Option<String>,
+        /// Wire type.
+        #[arg(long = "type")]
+        kind: Option<String>,
+        /// End treatment at the `from` end.
+        #[arg(long)]
+        from_end: Option<String>,
+        /// End treatment at the `to` end.
+        #[arg(long)]
+        to_end: Option<String>,
+    },
     /// Delete symbols and wires from a page by their ids (as `place`, `box` and `wire` print
     /// them). Wires that end on a pin of a deleted symbol go too, as in the app; devices keep
     /// their data. An id that is not on the page is an error and nothing changes. Prints each
@@ -4020,6 +4060,100 @@ fn run(mut cli: Cli) -> Res<()> {
             });
             save(dir, &p)?;
             println!("{id}");
+        }
+        Cmd::WireSet {
+            page,
+            ids,
+            number,
+            potential,
+            cable,
+            core,
+            section,
+            colour,
+            kind,
+            from_end,
+            to_end,
+        } => {
+            let values = [
+                &number, &potential, &cable, &core, &section, &colour, &kind, &from_end, &to_end,
+            ];
+            if values.iter().all(|v| v.is_none()) {
+                return Err("nothing to change: give --number, --potential, --cable, --core, --section, --colour, --type, --from-end or --to-end".into());
+            }
+            let mut p = load(dir)?;
+            // `Some(None)`: out of the cable; `Some(Some(tag))`: into that cable.
+            let cable = match cable.as_deref().map(str::trim) {
+                Some("") if core.is_some() => return Err("--core needs a cable, not an empty --cable".into()),
+                Some("") => Some(None),
+                Some(c) => {
+                    let tag = DeviceTag::parse(c).map_err(e)?;
+                    p.devices.entry(tag.clone()).or_default();
+                    Some(Some(tag))
+                }
+                None => None,
+            };
+            let pg = page_mut(&mut p, &page)?;
+            refuse_graphic(pg, "a wire")?;
+            let unknown: Vec<&str> = ids
+                .iter()
+                .map(String::as_str)
+                .filter(|id| !pg.wires.iter().any(|w| w.id == *id))
+                .collect();
+            if !unknown.is_empty() {
+                return Err(format!("no wire {} on page {page}", unknown.join(", ")));
+            }
+            if cable.is_none()
+                && core.is_some()
+                && let Some(w) = pg.wires.iter().find(|w| ids.contains(&w.id) && w.cable.is_none())
+            {
+                return Err(format!("{} is in no cable: give --cable with --core", w.id));
+            }
+            let value = |v: &Option<String>| v.as_deref().map(wc_core::WireSpec::value);
+            let mut changed = 0;
+            for w in pg.wires.iter_mut().filter(|w| ids.contains(&w.id)) {
+                let before = w.clone();
+                if let Some(v) = value(&number) {
+                    w.number = v;
+                }
+                if let Some(v) = value(&potential) {
+                    w.potential = v;
+                }
+                match &cable {
+                    Some(None) => w.cable = None,
+                    Some(Some(tag)) => {
+                        let core = core
+                            .as_deref()
+                            .map(|c| c.trim().to_owned())
+                            .or_else(|| w.cable.as_ref().map(|c| c.core.clone()))
+                            .unwrap_or_default();
+                        w.cable = Some(wc_core::CableCore {
+                            cable: tag.clone(),
+                            core,
+                        });
+                    }
+                    None => {
+                        if let (Some(c), Some(core)) = (w.cable.as_mut(), core.as_deref()) {
+                            c.core = core.trim().to_owned();
+                        }
+                    }
+                }
+                for (part, v) in w
+                    .spec
+                    .parts_mut()
+                    .into_iter()
+                    .zip([&section, &colour, &kind, &from_end, &to_end])
+                {
+                    if let Some(v) = value(v) {
+                        *part = v;
+                    }
+                }
+                changed += usize::from(*w != before);
+            }
+            if changed > 0 {
+                save(dir, &p)?;
+            }
+            let asked: std::collections::BTreeSet<&String> = ids.iter().collect();
+            println!("changed {changed} of {} wire(s)", asked.len());
         }
         Cmd::Delete { page, ids } => {
             let mut p = load(dir)?;

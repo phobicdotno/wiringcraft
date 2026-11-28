@@ -21,6 +21,8 @@ Each wire is stored in its page file (`pages/<id>.page.json`) with these fields:
 | `type` | wire type, such as `H07V-K` | `--type` |
 | `from_end`, `to_end` | end treatment at each end, such as `ferrule 1.5 mm² 8 mm` or `ring lug M5` | `--from-end`, `--to-end` |
 
+`wire-set <page> <ids>...` changes these values on wires drawn before, with the same options.
+
 Cross-section, colour, type and the end treatments are free text, stored as typed (spaces around
 them are dropped). They do not change the connections. Cross-section, colour and type show in
 the wire list (`report wires`) and feed the WAGO configurator export; all five show in the cut
