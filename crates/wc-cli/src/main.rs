@@ -5067,8 +5067,14 @@ fn run(mut cli: Cli) -> Res<()> {
                 return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
             }
             let p = load(dir)?;
-            // Pin descriptions come from the symbols; a missing copy only leaves them out.
-            let (symbols, _) = store::vendored_symbols(dir, &p);
+            // Pin descriptions come from the symbols; a missing copy leaves them out, so it is
+            // warned about as `report` does.
+            let (symbols, missing) = store::vendored_symbols(dir, &p);
+            warn(
+                missing
+                    .iter()
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+            );
             let parts = vendored_parts(dir, &p);
             let inputs = wc_report::Inputs {
                 project: &p,
