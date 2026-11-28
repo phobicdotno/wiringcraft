@@ -5356,6 +5356,14 @@ fn write_creating(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
     }
+    // A link in the project's export folder (it may come with a cloned project) would have the
+    // export overwrite whatever file it points to.
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other(format!(
+            "{} is a symbolic link; nothing is written through it",
+            path.display()
+        )));
+    }
     std::fs::write(path, bytes)
 }
 
@@ -6225,7 +6233,7 @@ fn export_cut_list_to(open: &Open, path: &Path) -> String {
                      on one panel layout."
                 ));
             }
-            msg.push_str("\n\nThe lengths have no reserve added; `wiringcraft export cut-list --reserve` adds one.");
+            msg.push_str("\n\nThe lengths have no reserve added; `wiringcraft export cut-list --reserve MM` adds one.");
             msg
         }
         Err(e) => format!("Export failed: {e}"),
@@ -8195,6 +8203,25 @@ mod marking_tests {
         let msg = export_whole(&o, Export::Aml, &failed).unwrap();
         assert!(msg.contains("So it goes to the usual place"), "{msg}");
         assert!(usual.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_does_not_write_through_a_link_in_the_export_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("elsewhere.txt");
+        std::fs::write(&target, "keep").unwrap();
+        let link = tmp.path().join("export").join("cut-list.csv");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = write_creating(&link, "new").unwrap_err();
+        assert!(err.to_string().contains("cut-list.csv is a symbolic link"), "{err}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        // A plain file is still replaced.
+        let plain = tmp.path().join("export").join("plain.csv");
+        std::fs::write(&plain, "old").unwrap();
+        write_creating(&plain, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&plain).unwrap(), "new");
     }
 
     #[test]
