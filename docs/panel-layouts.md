@@ -45,7 +45,8 @@ in right angles. Two ducts are joined where their rectangles overlap or touch (w
 or when the two ducts are not joined, the wire runs straight across in right angles.
 `--reserve` adds a length to every wire for the loops at its ends. Left out, the project's
 reserve is added: `wiringcraft panel reserve 150` keeps 150 mm in `project.toml`
-(`wire_reserve`), `panel reserve` prints it and `panel reserve --clear` removes it (0 mm). The
+(`wire_reserve`, also Project properties → Cut list reserve per wire in the app), `panel
+reserve` prints it and `panel reserve --clear` removes it (0 mm). The
 cut list, its report and the app's File → Cut list add the same reserve. The wire list
 (`--report wires`) shows the same length, without a reserve, in its `Length` column, and the
 app shows it as the wire's Length in Properties. `export cut-list` (File → Cut list in the app) writes the measured
