@@ -41,7 +41,7 @@ or device sticking out of the plate is refused.
 `panel lengths` estimates how long each wire is from where its two devices sit on a plate. The
 wire leaves the first device's middle into the duct nearest it, runs along the ducts the
 shortest way to the duct nearest the second device, and comes out to that device's middle, all
-in right angles. Two ducts are joined where they overlap or touch (within 1 mm). Without ducts,
+in right angles. Two ducts are joined where their rectangles overlap or touch (within 1 mm): at the crossing of their centre lines, or for ducts side by side at each end. Without ducts,
 or when the two ducts are not joined, the wire runs straight across in right angles.
 `--reserve` adds a length to every wire for the loops at its ends (0 by default). The wire list
 (`--report wires`) shows the same length, without a reserve, in its `Length` column.
