@@ -135,6 +135,20 @@ wire's data: `--number`, `--potential`, `--section` (with its unit), `--colour`,
 (e.g. `H07V-K`), `--from-end` and `--to-end` (the end treatment at each end, e.g.
 `"ferrule 1.5 mm² 8 mm"`), and `--cable` with `--core` when the wire is a core of a cable.
 
+## wire-set
+
+```sh
+wiringcraft wire-set p2 w1 w4 --section "1.5 mm²" --colour BU
+wiringcraft wire-set p2 w2 --to-end "ring lug M5" --number ""
+wiringcraft wire-set p2 w5 w6 --cable -W1 --core BN
+```
+
+Changes wires drawn before, by their ids on one page: the same options as `wire` for the
+wire's data. Options left out are kept, and an empty value clears one: `--number ""` takes the
+number off, `--cable ""` takes the wires out of their cable. `--core` alone renames the core in
+each wire's own cable (a wire in no cable is an error then). An id that is not on the page is an
+error and nothing changes. Prints `changed N of M wire(s)`.
+
 ## delete
 
 ```sh
