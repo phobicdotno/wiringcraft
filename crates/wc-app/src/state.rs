@@ -4484,6 +4484,45 @@ impl Open {
         }
     }
 
+    /// Keep `specs` as the project's wire values by potential and, with `apply` (`Some(overwrite)`),
+    /// fill the wires from them ([`wc_core::potential_spec::apply`]). One undo step; nothing is
+    /// recorded when nothing changes. Refused when a potential has no name or is listed twice.
+    /// In a shared session the pages someone else has open keep their wires; their numbers are
+    /// in the second value. Returns how many wires changed.
+    pub fn set_potential_specs(
+        &mut self,
+        specs: Vec<wc_core::potential_spec::PotentialSpec>,
+        apply: Option<bool>,
+    ) -> Result<(usize, Vec<String>), String> {
+        if let Some(why) = wc_core::potential_spec::problem(&specs) {
+            return Err(why);
+        }
+        self.follow_terminals();
+        let mut project = self.project.clone();
+        project.meta.potential_specs = specs;
+        let mut changed = 0;
+        let mut skipped = Vec::new();
+        if let Some(overwrite) = apply {
+            let symbols = &self.symbols;
+            let done = wc_core::potential_spec::apply(&mut project, |id| symbols.get(id), overwrite);
+            for (new, old) in project.pages.iter_mut().zip(&self.project.pages) {
+                if self.held_by_others.contains_key(&new.id) && new != old {
+                    skipped.push(old.number.clone());
+                    *new = old.clone();
+                }
+            }
+            changed = done
+                .iter()
+                .filter(|(page, _)| !self.held_by_others.contains_key(page))
+                .count();
+        }
+        if project != self.project {
+            self.checkpoint();
+            self.project = project;
+        }
+        Ok((changed, skipped))
+    }
+
     /// Number the wires by `rule`, keeping numbers already given. One undo step; nothing is
     /// recorded when no number changes. In a shared session the pages someone else has open
     /// keep their wires as they are; their numbers are listed in `skipped`, and a later run

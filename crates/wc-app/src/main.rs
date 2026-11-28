@@ -48,6 +48,12 @@ use wc_core::project::PageSize;
 use wc_core::project::TITLE_FIELDS;
 
 enum Dialog {
+    /// Wire values by potential: one row per potential (name, then the values in
+    /// [`wc_core::WireSpec::parts`] order), and whether Apply replaces values wires have.
+    PotentialSpecs {
+        rows: Vec<[String; 6]>,
+        overwrite: bool,
+    },
     /// The folder field, and why the last Browse could not be used.
     OpenPath(prefs::FolderField, Option<String>),
     /// Save as without a save dialog: the folder for the copy, and why the last try failed.
@@ -2335,6 +2341,12 @@ impl App {
             Action::ExportWagoConfigurator => self.pending = Some(Pending::Export(Export::WagoConfigurator)),
             Action::ExportCutList => self.pending = Some(Pending::Export(Export::CutList)),
             Action::ImportWagoConfigurator => self.pending = Some(Pending::WagoList),
+            Action::PotentialSpecs => {
+                self.dialog = Some(Dialog::PotentialSpecs {
+                    rows: potential_rows(&open.project.meta.potential_specs),
+                    overwrite: false,
+                });
+            }
             Action::NumberWires => {
                 let done = open.number_wires(wc_core::numbering::Rule::PageColumn);
                 self.dialog = Some(Dialog::Message(done.report()));
@@ -2606,6 +2618,7 @@ impl App {
             Dialog::SaveAsPath(..) => "Save project as",
             Dialog::NewProject { .. } => "New project",
             Dialog::ProjectProps { .. } => "Project properties",
+            Dialog::PotentialSpecs { .. } => "Wire values by potential",
             Dialog::Cover { .. } => "Cover page",
             Dialog::Template { .. } => "Page template",
             Dialog::Racks { .. } => "PLC racks",
@@ -3294,6 +3307,83 @@ impl App {
                         if ui.button("Cancel").clicked() || escape {
                             keep = false;
                             then = Some(Box::new(|app: &mut App| app.show_check()));
+                        }
+                    });
+                }
+                Dialog::PotentialSpecs { rows, overwrite } => {
+                    ui.label(
+                        RichText::new(
+                            "Apply gives the wires of each potential these values: a wire's own potential name, \
+                             else its net's. Values left empty are not changed.",
+                        )
+                        .color(theme::Theme::of(ui.ctx()).muted),
+                    );
+                    let mut drop = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("potentialspecs-scroll")
+                        .max_height(300.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            egui::Grid::new("potentialspecs")
+                                .num_columns(7)
+                                .spacing([6.0, 6.0])
+                                .show(ui, |ui| {
+                                    for h in ["Potential", "Cross-section", "Colour", "Wire type", "From end", "To end", ""] {
+                                        ui.strong(h);
+                                    }
+                                    ui.end_row();
+                                    let hints = ["24V", "0.75 mm²", "BU", "H05V-K", "ferrule", "ferrule"];
+                                    for (k, row) in rows.iter_mut().enumerate() {
+                                        for (cell, hint) in row.iter_mut().zip(hints) {
+                                            ui.add(egui::TextEdit::singleline(cell).hint_text(hint).desired_width(80.0));
+                                        }
+                                        if ui.button("Remove").clicked() {
+                                            drop = Some(k);
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    if let Some(k) = drop {
+                        rows.remove(k);
+                    }
+                    if ui.button("Add potential").clicked() {
+                        rows.push(Default::default());
+                    }
+                    ui.checkbox(overwrite, "Apply replaces values the wires already have");
+                    let specs = potential_specs_of(rows);
+                    let bad = wc_core::potential_spec::problem(&specs);
+                    if let Some(why) = &bad {
+                        ui.colored_label(theme::Theme::of(ui.ctx()).error, why);
+                    }
+                    ui.horizontal(|ui| {
+                        for (label, apply) in [("Apply to wires", Some(*overwrite)), ("OK", None)] {
+                            if ui.add_enabled(bad.is_none(), egui::Button::new(label)).clicked() {
+                                let specs = specs.clone();
+                                then = Some(Box::new(move |app: &mut App| {
+                                    let Some(o) = app.open.as_mut() else {
+                                        return;
+                                    };
+                                    match o.set_potential_specs(specs, apply) {
+                                        Err(e) => app.ed.message = e,
+                                        Ok((changed, skipped)) if apply.is_some() => {
+                                            let mut msg = format!("{changed} wire(s) changed.");
+                                            if !skipped.is_empty() {
+                                                msg.push_str(&format!(
+                                                    " Pages {} are open for someone else in the session and were left as they are.",
+                                                    skipped.join(", ")
+                                                ));
+                                            }
+                                            app.dialog = Some(Dialog::Message(msg));
+                                        }
+                                        Ok(_) => {}
+                                    }
+                                }));
+                                keep = false;
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
                         }
                     });
                 }
@@ -5748,6 +5838,39 @@ fn run_check(open: &Open) -> Vec<wc_report::Finding> {
 /// passed over. Only reports with rows are printed.
 fn pdf_report_kinds(meta: &wc_core::project::ProjectMeta) -> Vec<wc_report::Kind> {
     pdf_report_choice(meta).0
+}
+
+/// The potential table as the Wire values by potential dialog edits it.
+fn potential_rows(specs: &[wc_core::potential_spec::PotentialSpec]) -> Vec<[String; 6]> {
+    specs
+        .iter()
+        .map(|s| {
+            let mut row: [String; 6] = Default::default();
+            row[0] = s.potential.clone();
+            for (cell, v) in row[1..].iter_mut().zip(s.spec.parts()) {
+                *cell = v.clone().unwrap_or_default();
+            }
+            row
+        })
+        .collect()
+}
+
+/// The dialog's rows as the table: values trimmed, empty ones none, and rows left wholly empty
+/// dropped.
+fn potential_specs_of(rows: &[[String; 6]]) -> Vec<wc_core::potential_spec::PotentialSpec> {
+    rows.iter()
+        .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
+        .map(|r| {
+            let mut spec = wc_core::WireSpec::default();
+            for (part, cell) in spec.parts_mut().into_iter().zip(&r[1..]) {
+                *part = wc_core::WireSpec::value(cell);
+            }
+            wc_core::potential_spec::PotentialSpec {
+                potential: r[0].trim().to_owned(),
+                spec,
+            }
+        })
+        .collect()
 }
 
 /// The project's cut list reserve as the Project properties field shows it: empty for none.
@@ -10288,6 +10411,64 @@ mod nudge_tests {
         let numbers: Vec<String> = o.project.pages[1..].iter().map(|p| p.number.clone()).collect();
         assert_eq!(numbers, want);
         assert_eq!(o.project.pages[app.ed.page].id, shown);
+    }
+
+    /// Wire values by potential: the dialog's rows round-trip the table, Apply fills the wires
+    /// as one undo step, and a page someone else has open keeps its wires.
+    #[test]
+    fn wire_values_by_potential_fill_the_wires() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let o = app.open.as_mut().unwrap();
+        let at = |x: f64, y: f64| wc_core::Endpoint::Point { at: Point::new(x, y) };
+        o.add_wire(0, at(10.0, 10.0), at(50.0, 10.0), Vec::new());
+        o.add_wire(1, at(10.0, 20.0), at(50.0, 20.0), Vec::new());
+        o.project.pages[0].wires.last_mut().unwrap().potential = Some("24V".into());
+        o.project.pages[1].wires.last_mut().unwrap().potential = Some("24v".into());
+        let mut rows = vec![
+            [
+                "24V".to_owned(),
+                " 0.75 mm² ".into(),
+                "BU".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+            Default::default(),
+        ];
+        let specs = potential_specs_of(&rows);
+        assert_eq!(specs.len(), 1, "an empty row is dropped");
+        assert_eq!(specs[0].spec.section.as_deref(), Some("0.75 mm²"));
+        rows.truncate(1);
+        rows[0][1] = "0.75 mm²".into();
+        assert_eq!(potential_rows(&specs), rows);
+
+        let before = o.project.clone();
+        let held = o.project.pages[1].id.clone();
+        o.held_by_others.insert(held, "Ola".into());
+        let (changed, skipped) = o.set_potential_specs(specs.clone(), Some(false)).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(skipped, [o.project.pages[1].number.clone()]);
+        assert_eq!(
+            o.project.pages[0].wires.last().unwrap().spec.colour.as_deref(),
+            Some("BU")
+        );
+        assert!(
+            o.project.pages[1].wires.last().unwrap().spec.is_empty(),
+            "held page left alone"
+        );
+        assert_eq!(o.project.meta.potential_specs, specs);
+        // Twice the same potential is refused; OK alone keeps the table without applying it.
+        let mut twice = specs.clone();
+        twice.push(wc_core::potential_spec::PotentialSpec {
+            potential: " 24v".into(),
+            ..Default::default()
+        });
+        assert!(o.set_potential_specs(twice, None).is_err());
+        assert!(o.undo());
+        assert_eq!(o.project, before);
+        o.held_by_others.clear();
+        assert_eq!(o.set_potential_specs(specs, None).unwrap(), (0, vec![]));
+        assert!(o.project.pages[0].wires.last().unwrap().spec.is_empty());
     }
 
     /// Project properties' cut list reserve: typed as text, empty for none, one undo step, and
