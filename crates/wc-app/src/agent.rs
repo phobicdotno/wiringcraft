@@ -4194,8 +4194,12 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     let layout_kind = arg(0) == Some("report-layout")
         && arg(1) == Some("show")
         && arg(2).is_some_and(|k| wc_report::Kind::parse(k).is_some());
+    // `panel lengths [ID] [--reserve MM]` and a bare `panel reserve` write no file at all: a
+    // plate id or a length is a word of the command, not an output path.
+    let panel_read = arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "reserve"));
     let words = match arg(0) {
         Some("vcs") => 2,
+        _ if panel_read => args.len(),
         _ if layout_kind => 3,
         _ if matches!(arg(1), Some("list" | "show")) => 2,
         _ => 1,
@@ -4209,7 +4213,14 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
             args.join(" ")
         ));
     }
-    for a in args.iter().skip(if layout_kind { 3 } else { 0 }) {
+    let skip = if panel_read {
+        args.len()
+    } else if layout_kind {
+        3
+    } else {
+        0
+    };
+    for a in args.iter().skip(skip) {
         let why = match project.reached_by(cwd, split_flag(a).1) {
             Ok(false) => continue,
             Ok(true) => "is in the project folder or links to a file in it".to_owned(),
@@ -11876,9 +11887,21 @@ mod tests {
         for words in [&["pdf-reports", "parts"][..], &["pdf-reports", "--clear"]] {
             assert!(classify(words).is_some(), "{words:?}");
         }
-        // So do wire lengths and the reserve, which is set with a length or cleared.
-        assert!(classify(&["panel", "lengths", "--reserve", "100"]).is_none());
-        assert!(classify(&["panel", "reserve"]).is_none());
+        // So do wire lengths and the reserve, which is set with a length or cleared, also run
+        // from inside the project folder (a plate id or a length is no output file).
+        let inside = |words: &[&str]| {
+            let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            writes_while_held(&args, project.path(), &held, project.path())
+        };
+        for words in [
+            &["panel", "lengths"][..],
+            &["panel", "lengths", "main", "--reserve", "100"],
+            &["panel", "reserve"],
+        ] {
+            assert!(classify(words).is_none(), "{words:?}");
+            assert!(inside(words).is_none(), "{words:?} inside the project");
+        }
+        assert!(inside(&["panel", "reserve", "100"]).is_some());
         for words in [&["panel", "reserve", "100"][..], &["panel", "reserve", "--clear"]] {
             assert!(classify(words).is_some(), "{words:?}");
         }
