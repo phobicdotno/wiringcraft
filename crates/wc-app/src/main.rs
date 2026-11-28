@@ -6220,7 +6220,8 @@ fn export_cut_list_to(open: &Open, path: &Path) -> String {
         symbols: &open.symbols,
         parts: &open.parts,
     };
-    let (t, unmeasured) = wc_report::cut_list(&inputs, 0.0);
+    let reserve = open.project.meta.reserve();
+    let (t, unmeasured) = wc_report::cut_list(&inputs, reserve);
     if t.rows.is_empty() {
         return format!(
             "Nothing exported: no wire could be measured ({unmeasured} wires). A wire is measured when \
@@ -6236,7 +6237,15 @@ fn export_cut_list_to(open: &Open, path: &Path) -> String {
                      on one panel layout."
                 ));
             }
-            msg.push_str("\n\nThe lengths have no reserve added; `wiringcraft export cut-list --reserve MM` adds one.");
+            if reserve > 0.0 {
+                msg.push_str(&format!(
+                    "\n\nEach length has the project's reserve of {reserve} mm added."
+                ));
+            } else {
+                msg.push_str(
+                    "\n\nThe lengths have no reserve added; `wiringcraft panel reserve MM` sets one for the project.",
+                );
+            }
             msg
         }
         Err(e) => format!("Export failed: {e}"),
