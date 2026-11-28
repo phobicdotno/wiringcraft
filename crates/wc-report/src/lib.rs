@@ -1170,13 +1170,16 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
 
 /// Cut list for wire processing: every wire whose length the panel layouts give
 /// ([`wc_core::wire_length`]), with `reserve` mm added, as one row with its number (the
-/// marking text), both ends, cross-section, colour, type and length in mm. Rows are grouped by
+/// marking text), both ends, cross-section, colour, type, length in mm and the end treatment
+/// at each end (ferrule, lug: what the machine puts on after cutting). Rows are grouped by
 /// cross-section, colour and type (so each wire spool is cut in one go), longest first.
 /// Wires that cannot be measured are left out: the second value counts them.
 pub fn cut_list(i: &Inputs<'_>, reserve: f64) -> (Table, usize) {
     let mut t = Table::new(
         "Cut list",
-        &["Wire", "From", "To", "Section", "Colour", "Type", "Length"],
+        &[
+            "Wire", "From", "To", "Section", "Colour", "Type", "Length", "From end", "To end",
+        ],
     );
     let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(i.project, reserve, None);
     // Each row with its spool (cross-section, colour, type), its length and its page.
@@ -1201,6 +1204,8 @@ pub fn cut_list(i: &Inputs<'_>, reserve: f64) -> (Table, usize) {
         let mut row = vec![w.number.clone().unwrap_or_default(), end(&w.from), end(&w.to)];
         row.extend(spool.iter().cloned());
         row.push(format!("{:.0}", l.length));
+        row.push(w.spec.from_end.clone().unwrap_or_default());
+        row.push(w.spec.to_end.clone().unwrap_or_default());
         rows.push((row, spool, l.length, l.page.clone()));
     }
     rows.sort_by(|(_, a, la, _), (_, b, lb, _)| a.cmp(b).then(lb.total_cmp(la)));

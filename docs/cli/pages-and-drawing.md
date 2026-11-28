@@ -132,7 +132,8 @@ wiringcraft wire p2 s3:14 120,40 --potential 24V
 Draws a wire and prints its id (`w1`, ...). Each end is `item:pin` (a symbol's or a box's
 point) or a point `x,y` on the page. `--via x,y` adds a bend point; repeat it for more. The
 wire's data: `--number`, `--potential`, `--section` (with its unit), `--colour`, `--type`
-(e.g. `H07V-K`), and `--cable` with `--core` when the wire is a core of a cable.
+(e.g. `H07V-K`), `--from-end` and `--to-end` (the end treatment at each end, e.g.
+`"ferrule 1.5 mm² 8 mm"`), and `--cable` with `--core` when the wire is a core of a cable.
 
 ## delete
 

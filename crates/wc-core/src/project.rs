@@ -1650,8 +1650,9 @@ pub struct Wire {
     /// The route style its bend points were made with; older files have none (square).
     #[serde(default, skip_serializing_if = "Route::is_square")]
     pub route: Route,
-    /// Cross-section, colour and type, for the wire list. Stored flat in the wire (`section`,
-    /// `colour`, `type`); older files have none.
+    /// Cross-section, colour, type and end treatments, for the wire list and the cut list.
+    /// Stored flat in the wire (`section`, `colour`, `type`, `from_end`, `to_end`); older files
+    /// have none.
     #[serde(default, flatten)]
     pub spec: WireSpec,
 }
@@ -1669,11 +1670,33 @@ pub struct WireSpec {
     /// Wire type, e.g. `H07V-K`.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// End treatment at the wire's `from` end, e.g. `ferrule 1.5 mm² 8 mm` or `ring lug M5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_end: Option<String>,
+    /// End treatment at the wire's `to` end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_end: Option<String>,
 }
 
 impl WireSpec {
     pub fn is_empty(&self) -> bool {
-        self.section.is_none() && self.colour.is_none() && self.kind.is_none()
+        self.parts().iter().all(|v| v.is_none())
+    }
+
+    /// Every value: cross-section, colour, type and the two end treatments.
+    pub fn parts(&self) -> [&Option<String>; 5] {
+        [&self.section, &self.colour, &self.kind, &self.from_end, &self.to_end]
+    }
+
+    /// Every value, to change, in the order of [`WireSpec::parts`].
+    pub fn parts_mut(&mut self) -> [&mut Option<String>; 5] {
+        [
+            &mut self.section,
+            &mut self.colour,
+            &mut self.kind,
+            &mut self.from_end,
+            &mut self.to_end,
+        ]
     }
 
     /// A value as stored: trimmed, and `None` when empty.
@@ -3451,12 +3474,16 @@ mod tests {
             section: WireSpec::value(" 1.5 mm² "),
             colour: WireSpec::value("BU"),
             kind: WireSpec::value("H07V-K"),
+            from_end: WireSpec::value("ferrule 1.5 mm²"),
+            to_end: None,
         };
         let text = serde_json::to_string(&w)?;
         assert!(
             text.contains(r#""section":"1.5 mm²","colour":"BU","type":"H07V-K""#),
             "{text}"
         );
+        assert!(text.contains(r#""from_end":"ferrule 1.5 mm²""#), "{text}");
+        assert!(!text.contains("to_end"), "{text}");
         assert_eq!(serde_json::from_str::<Wire>(&text)?, w);
         assert_eq!(WireSpec::value("  "), None);
         Ok(())
@@ -3467,7 +3494,7 @@ mod tests {
         let spec = |section: &str, colour: &str| WireSpec {
             section: WireSpec::value(section),
             colour: WireSpec::value(colour),
-            kind: None,
+            ..Default::default()
         };
         for bad in [
             "0 mm²",

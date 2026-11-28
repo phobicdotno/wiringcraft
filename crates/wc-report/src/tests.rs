@@ -482,6 +482,10 @@ fn cut_list_groups_measured_wires_by_spool_longest_first() {
         // w3 is the thinner spool, so it sorts first although it comes between the others.
         w.spec.section = Some(if w.id == "w3" { "1.0 mm²" } else { "1.5 mm²" }.into());
         w.spec.colour = Some("BK".into());
+        if w.id == "w4" {
+            w.spec.from_end = Some("ferrule 1.5 mm²".into());
+            w.spec.to_end = Some("ring lug M5".into());
+        }
     }
     let (t, unmeasured) = cut_list(
         &Inputs {
@@ -491,7 +495,16 @@ fn cut_list_groups_measured_wires_by_spool_longest_first() {
         },
         100.0,
     );
-    assert_eq!(t.columns, ["Wire", "From", "To", "Section", "Colour", "Type", "Length"]);
+    assert_eq!(
+        t.columns,
+        [
+            "Wire", "From", "To", "Section", "Colour", "Type", "Length", "From end", "To end"
+        ]
+    );
+    // w4's end treatments, at its row's end; the others have none.
+    let ends: Vec<&[String]> = t.rows.iter().map(|r| &r[7..]).collect();
+    assert_eq!(ends[1], ["ferrule 1.5 mm²", "ring lug M5"]);
+    assert!(ends[0].iter().chain(ends[2]).all(String::is_empty), "{ends:?}");
     // The wires come in as w2 (-K1 to -X1.1, 100 mm apart), w3 (-X1.1 to -P1, 50 mm) and
     // w4 (-K1 to -X2, 300 mm). The 1.0 mm² spool comes first, then the 1.5 mm² wires longest
     // first: without the spool key w3 would sort last, without the length w2 before w4.

@@ -96,7 +96,7 @@ For the other areas, the chapter to read in each help is:
 | Find and replace texts, tags and wire numbers across the project | yes | yes | yes: Edit → Find (Ctrl+F), `wiringcraft find` | done (#109) |
 | Macros / window macros (save and insert groups) | yes | yes | yes: Insert > Save as macro in the app; a whole page with Page > Save page as macro or `wiringcraft macro save` (#1912) | done |
 | Open, Save as and export with the system file dialogs | yes | yes | yes: Open (Ctrl+O) and Save as (Ctrl+Shift+S, a copy in a new folder, history included) use the system pickers, and every export from the menus asks where to save, starting in `export/` (or the nearest folder of it that exists). The assistant's export tool writes to `export/` without asking, when no file dialog can open an export goes there too and says so, and a dialog that closes at once without an answer writes nothing (Open and Save as then offer to type the path) | done (#338) |
-| Macro placeholders and value sets (one macro, several variants) | yes | partly | partly: `{{name}}` placeholders in a macro's device descriptions, parts, accessories and properties, wire cross-section, colour and type, and drawn texts, filled from a named value set chosen at insert (Insert > Macro, the assistant, `wiringcraft macro place --set`); a project macro's placeholders and value sets are edited in the app (Insert > Macro, Placeholders…), a renamed placeholder renamed in its texts | done (#272, #407) |
+| Macro placeholders and value sets (one macro, several variants) | yes | partly | partly: `{{name}}` placeholders in a macro's device descriptions, parts, accessories and properties, wire cross-section, colour, type and end treatments, and drawn texts, filled from a named value set chosen at insert (Insert > Macro, the assistant, `wiringcraft macro place --set`); a project macro's placeholders and value sets are edited in the app (Insert > Macro, Placeholders…), a renamed placeholder renamed in its texts | done (#272, #407) |
 | Auto-connect pins that line up | yes | yes | yes | done (#51) |
 | Scanned drawing as underlay to trace over | partly | partly | yes | done |
 | Layers / show-hide groups | yes | yes (DWG layers) | yes: PDF, DXF and SVG layers, editor layers (View → Layers) | done: show, hide and lock on the canvas (also by the assistant), kept per user |
@@ -136,6 +136,7 @@ For the other areas, the chapter to read in each help is:
 | Interruption points between pages | yes | yes (origin/destination arrows) | yes | done |
 | Wire numbering by rule | yes | yes | yes | done |
 | Wire properties: cross-section, colour, wire type | yes | yes (wire styles) | yes: wire properties, wire list columns, from EPLAN and SolidWorks imports | done (#107) |
+| Wire end treatment (ferrules, cable lugs) per wire end | yes | yes | partly: `from_end` and `to_end` on each wire (`wire --from-end/--to-end`, macro placeholders), in the cut list's `From end` and `To end` columns; app and assistant editing next | partly (#1924) |
 | Net list and connection list | yes | yes | yes | done |
 | Shorts and open pins check | yes | yes | yes | done |
 

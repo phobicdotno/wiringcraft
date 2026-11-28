@@ -995,7 +995,7 @@ pub fn read(conn: &Connection) -> Result<SweProject> {
                 spec: WireSpec {
                     section: wire_section(r.get(8)?, &r.get::<_, String>(9)?),
                     colour: WireSpec::value(&r.get::<_, String>(10)?),
-                    kind: None,
+                    ..Default::default()
                 },
             })
         })
