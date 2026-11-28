@@ -462,6 +462,52 @@ fn wire_list_gives_the_length_from_the_panel_layout() {
     assert_eq!(length("3"), "");
 }
 
+/// The cut list has the measured wires, grouped by cross-section, colour and type and longest
+/// first, with the reserve added; the rest are counted.
+#[test]
+fn cut_list_groups_measured_wires_by_spool_longest_first() {
+    let (mut p, s, parts) = fixture();
+    let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 800.0);
+    for (tag, x) in [("=A+C1-K1", 0.0), ("-X1.1", 100.0), ("-X2", 300.0), ("-P1", 150.0)] {
+        panel.items.push(wc_core::panel::PanelItem::Device {
+            tag: DeviceTag::parse(tag).unwrap(),
+            at: Point::new(x, 0.0),
+            width: 20.0,
+            height: 40.0,
+            rotation: Rotation::default(),
+        });
+    }
+    p.panels.push(panel);
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        // w3 is the thinner spool, so it sorts first although it comes between the others.
+        w.spec.section = Some(if w.id == "w3" { "1.0 mm²" } else { "1.5 mm²" }.into());
+        w.spec.colour = Some("BK".into());
+    }
+    let (t, unmeasured) = cut_list(
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+        100.0,
+    );
+    assert_eq!(t.columns, ["Wire", "From", "To", "Section", "Colour", "Type", "Length"]);
+    // The wires come in as w2 (-K1 to -X1.1, 100 mm apart), w3 (-X1.1 to -P1, 50 mm) and
+    // w4 (-K1 to -X2, 300 mm). The 1.0 mm² spool comes first, then the 1.5 mm² wires longest
+    // first: without the spool key w3 would sort last, without the length w2 before w4.
+    let cells: Vec<(&str, &str, &str)> = t
+        .rows
+        .iter()
+        .map(|r| (r[0].as_str(), r[3].as_str(), r[6].as_str()))
+        .collect();
+    assert_eq!(
+        cells,
+        [("3", "1.0 mm²", "150"), ("", "1.5 mm²", "400"), ("2", "1.5 mm²", "200")]
+    );
+    // w1 ends in a junction.
+    assert_eq!(unmeasured, 1);
+}
+
 #[test]
 fn wire_list_shows_section_colour_and_type() {
     let (mut p, s, parts) = fixture();

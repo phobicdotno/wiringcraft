@@ -45,7 +45,8 @@ in right angles. Two ducts are joined where their rectangles overlap or touch (w
 or when the two ducts are not joined, the wire runs straight across in right angles.
 `--reserve` adds a length to every wire for the loops at its ends (0 by default). The wire list
 (`--report wires`) shows the same length, without a reserve, in its `Length` column, and the
-app shows it as the wire's Length in Properties.
+app shows it as the wire's Length in Properties. `export cut-list` writes the measured wires as
+a cut list for wire processing, grouped by cross-section, colour and type.
 
 Only wires whose two ends are on pins of tagged symbols, with both devices placed on one plate,
 are measured; a wire with a junction end, or with a device on no plate, is counted as not

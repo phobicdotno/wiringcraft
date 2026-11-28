@@ -1168,6 +1168,48 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
     t
 }
 
+/// Cut list for wire processing: every wire whose length the panel layouts give
+/// ([`wc_core::wire_length`]), with `reserve` mm added, as one row with its number (the
+/// marking text), both ends, cross-section, colour, type and length in mm. Rows are grouped by
+/// cross-section, colour and type (so each wire spool is cut in one go), longest first.
+/// Wires that cannot be measured are left out: the second value counts them.
+pub fn cut_list(i: &Inputs<'_>, reserve: f64) -> (Table, usize) {
+    let mut t = Table::new(
+        "Cut list",
+        &["Wire", "From", "To", "Section", "Colour", "Type", "Length"],
+    );
+    let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(i.project, reserve, None);
+    // Each row with its spool (cross-section, colour, type), its length and its page.
+    let mut rows: Vec<(Vec<String>, [String; 3], f64, String)> = Vec::new();
+    for l in &lengths {
+        let Some(w) = i
+            .project
+            .page(&l.page)
+            .and_then(|p| p.wires.iter().find(|w| w.id == l.wire))
+        else {
+            continue;
+        };
+        let end = |e: &Endpoint| match e {
+            Endpoint::Pin { item, pin } => pin_label_described(i, &l.page, item, pin),
+            Endpoint::Point { at } => format!("junction {:.1},{:.1}", at.x, at.y),
+        };
+        let spool = [
+            w.spec.section.clone().unwrap_or_default(),
+            w.spec.colour.clone().unwrap_or_default(),
+            w.spec.kind.clone().unwrap_or_default(),
+        ];
+        let mut row = vec![w.number.clone().unwrap_or_default(), end(&w.from), end(&w.to)];
+        row.extend(spool.iter().cloned());
+        row.push(format!("{:.0}", l.length));
+        rows.push((row, spool, l.length, l.page.clone()));
+    }
+    rows.sort_by(|(_, a, la, _), (_, b, lb, _)| a.cmp(b).then(lb.total_cmp(la)));
+    for (row, _, _, page) in rows {
+        t.push_linked(row, &page);
+    }
+    (t, unmeasured)
+}
+
 fn cable_core_label(c: &wc_core::CableCore) -> String {
     if c.core.is_empty() {
         c.cable.to_string()

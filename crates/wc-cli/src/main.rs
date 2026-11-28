@@ -561,6 +561,17 @@ enum ExportCmd {
         /// The CSV file to write.
         out: PathBuf,
     },
+    /// Cut list for wire processing: a semicolon-separated CSV (UTF-8, with a byte order mark
+    /// for Excel) with one row per wire whose length the panel layouts give (as `panel
+    /// lengths`): its number, both ends, cross-section, colour, type and length in mm, grouped
+    /// by cross-section, colour and type, longest first.
+    CutList {
+        /// The CSV file to write.
+        out: PathBuf,
+        /// Added to each wire, in mm (the loops at its two ends).
+        #[arg(long, default_value_t = 0.0)]
+        reserve: f64,
+    },
 }
 
 /// Options of `export wago-marking`.
@@ -5050,6 +5061,33 @@ fn run(mut cli: Cli) -> Res<()> {
                 eprintln!("warning: {}", escape_field(w));
             }
             println!("wrote {} ({} markers)", out.display(), done.markers);
+        }
+        Cmd::Export(ExportCmd::CutList { out, reserve }) => {
+            if !reserve.is_finite() || reserve < 0.0 {
+                return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
+            }
+            let p = load(dir)?;
+            // Pin descriptions come from the symbols; a missing copy leaves them out, so it is
+            // warned about as `report` does.
+            let (symbols, missing) = store::vendored_symbols(dir, &p);
+            warn(
+                missing
+                    .iter()
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+            );
+            let parts = vendored_parts(dir, &p);
+            let inputs = wc_report::Inputs {
+                project: &p,
+                symbols: &symbols,
+                parts: &parts,
+            };
+            let (t, unmeasured) = wc_report::cut_list(&inputs, reserve);
+            write_out(dir, &out, format!("\u{feff}{}", t.to_csv_with(';'))).map_err(e)?;
+            println!(
+                "wrote {} ({} wires; {unmeasured} not measured: an end on no device, or its devices not on one plate)",
+                out.display(),
+                t.rows.len()
+            );
         }
         Cmd::Export(ExportCmd::WagoConfigurator { out }) => {
             let done = export_wago_configurator(dir, &out)?;
