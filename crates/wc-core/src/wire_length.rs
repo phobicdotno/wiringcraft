@@ -226,6 +226,21 @@ pub fn route_length(panel: &Panel, from: Point, to: Point) -> f64 {
     dist.get(1).copied().filter(|d| d.is_finite()).unwrap_or(direct)
 }
 
+/// The device tags at the two ends of `w` on `page`, when both are pins of tagged symbols.
+fn end_tags<'p>(page: &'p crate::project::Page, w: &crate::project::Wire) -> Option<(&'p DeviceTag, &'p DeviceTag)> {
+    let tag_of = |e: &Endpoint| match e {
+        Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
+        Endpoint::Point { .. } => None,
+    };
+    Some((tag_of(&w.from)?, tag_of(&w.to)?))
+}
+
+/// The middle of a panel device's outline.
+fn middle(item: &PanelItem) -> Option<Point> {
+    let (min, max) = item.device_bounds()?;
+    Some(Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0))
+}
+
 /// A wire's estimated length from a panel layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireLength {
@@ -252,9 +267,8 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
     let mut placed: BTreeMap<&DeviceTag, Vec<(&Panel, Point)>> = BTreeMap::new();
     for panel in project.panels.iter().filter(|p| only.is_none_or(|id| p.id == id)) {
         for item in &panel.items {
-            if let (PanelItem::Device { tag, .. }, Some((min, max))) = (item, item.device_bounds()) {
-                let middle = Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
-                placed.entry(tag).or_default().push((panel, middle));
+            if let (PanelItem::Device { tag, .. }, Some(at)) = (item, middle(item)) {
+                placed.entry(tag).or_default().push((panel, at));
             }
         }
     }
@@ -262,11 +276,7 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
     let mut unmeasured = 0;
     for page in project.pages.iter().filter(|p| !p.overview) {
         for w in &page.wires {
-            let tag_of = |e: &Endpoint| match e {
-                Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
-                Endpoint::Point { .. } => None,
-            };
-            let (Some(from), Some(to)) = (tag_of(&w.from), tag_of(&w.to)) else {
+            let Some((from, to)) = end_tags(page, w) else {
                 unmeasured += 1;
                 continue;
             };
@@ -300,17 +310,9 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
 pub fn wire_length(project: &Project, page_id: &str, wire_id: &str) -> Option<WireLength> {
     let page = project.page(page_id).filter(|p| !p.overview)?;
     let w = page.wires.iter().find(|w| w.id == wire_id)?;
-    let tag_of = |e: &Endpoint| match e {
-        Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
-        Endpoint::Point { .. } => None,
-    };
-    let (from, to) = (tag_of(&w.from)?, tag_of(&w.to)?);
-    let middle = |panel: &Panel, tag: &DeviceTag| {
-        let (min, max) = panel.device(tag)?.device_bounds()?;
-        Some(Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0))
-    };
+    let (from, to) = end_tags(page, w)?;
     project.panels.iter().find_map(|panel| {
-        let (pa, pb) = (middle(panel, from)?, middle(panel, to)?);
+        let (pa, pb) = (middle(panel.device(from)?)?, middle(panel.device(to)?)?);
         Some(WireLength {
             page: page.id.clone(),
             wire: w.id.clone(),
