@@ -36,6 +36,21 @@ ducts yourself before arranging. You can add and remove
 rails and ducts afterwards, and change the plate size. A new size that would leave a rail, duct
 or device sticking out of the plate is refused.
 
+## Wire lengths
+
+`panel lengths` estimates how long each wire is from where its two devices sit on a plate. The
+wire leaves the first device's middle into the duct nearest it, runs along the ducts the
+shortest way to the duct nearest the second device, and comes out to that device's middle, all
+in right angles. Two ducts are joined where their rectangles overlap or touch (within 1 mm): at the crossing of their centre lines, or for ducts side by side at each end. Without ducts,
+or when the two ducts are not joined, the wire runs straight across in right angles.
+`--reserve` adds a length to every wire for the loops at its ends (0 by default).
+
+Only wires whose two ends are on pins of tagged symbols, with both devices placed on one plate,
+are measured; a wire with a junction end, or with a device on no plate, is counted as not
+measured. Overview pages are left out, as in the wire list. This is an estimate on the plate in
+2D: wires up and down to the duct over a device's depth, and routing in the 3D cabinet, belong
+to the SolidCraft export.
+
 ## Devices come from the schematic
 
 Devices on a plate are named by their device tag, the same tag the schematic and the device

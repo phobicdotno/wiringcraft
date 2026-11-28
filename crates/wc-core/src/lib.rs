@@ -33,6 +33,7 @@ pub mod symbol;
 pub mod tag;
 pub mod template;
 pub mod translate;
+pub mod wire_length;
 pub mod xref;
 
 pub use error::{Error, Result};

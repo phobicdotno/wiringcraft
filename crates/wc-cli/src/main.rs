@@ -751,6 +751,17 @@ enum PanelCmd {
     },
     /// List the layouts and what is on them.
     List,
+    /// Estimate wire lengths from the layouts: for each wire between two devices on one plate,
+    /// from the first device's middle into the duct nearest it, along the joined ducts and out
+    /// to the second (in right angles; straight across when no ducts join them), plus
+    /// `--reserve`. Prints page, wire, from, to, plate and length in mm, tab-separated.
+    Lengths {
+        /// Only wires on this layout's plate.
+        id: Option<String>,
+        /// Added to each wire, in mm (the loops at its two ends).
+        #[arg(long, default_value_t = 0.0)]
+        reserve: f64,
+    },
     /// Delete a layout.
     Remove {
         /// The layout's id.
@@ -3312,6 +3323,43 @@ fn run(mut cli: Cli) -> Res<()> {
                         return Err(format!("no panel {id:?}"));
                     };
                     print!("{}", panel_show(panel));
+                    return Ok(());
+                }
+                PanelCmd::Lengths { id, reserve } => {
+                    if let Some(id) = &id
+                        && !p.panels.iter().any(|x| x.id == *id)
+                    {
+                        return Err(format!("no panel {id:?}"));
+                    }
+                    if !reserve.is_finite() || reserve < 0.0 {
+                        return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
+                    }
+                    let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(&p, reserve, id.as_deref());
+                    let number = |page: &str| {
+                        p.pages
+                            .iter()
+                            .find(|pg| pg.id == page)
+                            .map(|pg| pg.number.clone())
+                            .unwrap_or_default()
+                    };
+                    let mut shown = 0;
+                    for w in &lengths {
+                        println!(
+                            "{}\t{}\t{}\t{}\t{}\t{}",
+                            escape_field(&number(&w.page)),
+                            escape_field(&w.wire),
+                            w.from,
+                            w.to,
+                            escape_field(&w.panel),
+                            w.length.round()
+                        );
+                        shown += 1;
+                    }
+                    let total: f64 = lengths.iter().map(|w| w.length).sum();
+                    println!(
+                        "{shown} wire(s), {} mm in all; {unmeasured} not measured (an end on no device, or its devices not on one plate)",
+                        total.round()
+                    );
                     return Ok(());
                 }
                 PanelCmd::List => {
