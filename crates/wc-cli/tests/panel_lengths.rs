@@ -67,6 +67,13 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
         .ok_or("no length")?
         .parse()?;
     assert!((with - plain - 150.0).abs() < 1.0, "{out}");
+    // The same devices on a second plate: `panel lengths <second>` measures them there.
+    run(&dir, &["panel", "new", "second"])?;
+    run(&dir, &["panel", "device", "second", "-K1", "--at", "100,100"])?;
+    run(&dir, &["panel", "device", "second", "-K2", "--at", "100,300"])?;
+    let out = run(&dir, &["panel", "lengths", "second"])?;
+    let cells: Vec<&str> = out.lines().next().ok_or("no line")?.split('\t').collect();
+    assert_eq!(cells.get(4), Some(&"second"), "{out}");
     // An unknown plate and a negative reserve are refused.
     assert!(run(&dir, &["panel", "lengths", "other"]).is_err());
     assert!(run(&dir, &["panel", "lengths", "--reserve", "-5"]).is_err());

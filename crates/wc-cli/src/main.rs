@@ -3334,7 +3334,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     if !reserve.is_finite() || reserve < 0.0 {
                         return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
                     }
-                    let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(&p, reserve);
+                    let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(&p, reserve, id.as_deref());
                     let number = |page: &str| {
                         p.pages
                             .iter()
@@ -3343,7 +3343,7 @@ fn run(mut cli: Cli) -> Res<()> {
                             .unwrap_or_default()
                     };
                     let mut shown = 0;
-                    for w in lengths.iter().filter(|w| id.as_ref().is_none_or(|id| w.panel == *id)) {
+                    for w in &lengths {
                         println!(
                             "{}\t{}\t{}\t{}\t{}\t{}",
                             escape_field(&number(&w.page)),
@@ -3355,11 +3355,7 @@ fn run(mut cli: Cli) -> Res<()> {
                         );
                         shown += 1;
                     }
-                    let total: f64 = lengths
-                        .iter()
-                        .filter(|w| id.as_ref().is_none_or(|id| w.panel == *id))
-                        .map(|w| w.length)
-                        .sum();
+                    let total: f64 = lengths.iter().map(|w| w.length).sum();
                     println!(
                         "{shown} wire(s), {} mm in all; {unmeasured} not measured (an end on no device, or its devices not on one plate)",
                         total.round()
