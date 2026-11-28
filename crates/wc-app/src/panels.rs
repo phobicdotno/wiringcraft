@@ -61,9 +61,9 @@ pub struct PanelState {
     tag_error: Option<String>,
     /// A reply being written to the comment shown.
     reply: String,
-    /// Edit state for the selected wires' section, colour and type, in `SpecPart::ALL` order, and
+    /// Edit state for the selected wires' section, colour, type and end treatments, in `SpecPart::ALL` order, and
     /// the wires it belongs to.
-    spec: [SpecField; 3],
+    spec: [SpecField; 5],
     spec_for: (usize, Vec<String>),
     /// The form for the selected black box's size and points: the page, item and symbol
     /// version it was read from (another version, after an Undo say, reads it again).
@@ -3364,6 +3364,43 @@ mod tests {
         }
         assert!(ps.reply.ends_with('x'), "the reply field took no typing");
         Ok(())
+    }
+
+    #[test]
+    fn a_wire_shows_its_end_treatments_after_its_type() {
+        use wc_core::geom::Point;
+        let (_tmp, mut o) = crate::state::tests::project();
+        let at = |x: f64| wc_core::Endpoint::Point {
+            at: Point::new(x, 10.0),
+        };
+        o.add_wire(0, at(10.0), at(20.0), Vec::new());
+        let ids: Vec<String> = o.project.pages[0].wires.iter().map(|w| w.id.clone()).collect();
+        assert_eq!(o.set_wire_spec(0, &ids, SpecPart::ToEnd, Some("ring lug M5".into())), 1);
+        assert_eq!(o.project.pages[0].wires[0].spec.to_end.as_deref(), Some("ring lug M5"));
+        let mut ed = Editor::default();
+        ed.selection = ids.iter().map(|id| Selection::Wire(id.clone())).collect();
+        let mut ps = PanelState::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| properties(ui, &mut o, &mut ed, &mut ps));
+        });
+        assert_eq!(ps.spec[4].buffer, "ring lug M5");
+        assert_eq!(ps.spec[3].buffer, "");
+        let texts: Vec<String> = out
+            .shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        let row = |label: &str| texts.iter().position(|t| t == label);
+        assert!(
+            row("Wire type") < row("From end") && row("From end") < row("To end"),
+            "{texts:?}"
+        );
+        assert!(row("Wire type").is_some(), "{texts:?}");
     }
 
     #[test]

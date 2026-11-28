@@ -25,7 +25,9 @@ Cross-section, colour, type and the end treatments are free text, stored as type
 them are dropped). They do not change the connections. Cross-section, colour and type show in
 the wire list (`report wires`) and feed the WAGO configurator export; all five show in the cut
 list (`export cut-list`), the end treatments in its `From end` and `To end` columns. A macro's
-`{{placeholder}}` works in each of them. A pin end names the placed symbol by its id on the page (`s1`), not
+`{{placeholder}}` works in each of them. In the app, the selected wires' Properties have a row
+for each, the end treatments as From end and To end; the assistant sets them with
+`update_wire`. A pin end names the placed symbol by its id on the page (`s1`), not
 by its device tag.
 
 ## How connections are computed

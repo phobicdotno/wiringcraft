@@ -111,7 +111,7 @@ them show on the canvas as they happen.
 | `add_wire` | Draw a wire between two pins or points on one page. |
 | `update_symbol` | Move, rotate, mirror, retag or swap the drawing of a placed symbol. |
 | `black_box` | Add or edit a black box (device box) with connection points that wires attach to. |
-| `update_wire` | Change a wire's ends, bends, number, potential, cable, cross-section, colour or type. |
+| `update_wire` | Change a wire's ends, bends, number, potential, cable, cross-section, colour, type or end treatments (`from_end`, `to_end`). |
 | `update_graphic` | Replace a free drawing by its id from `get_page`. |
 | `add_graphic` | Add a line, polyline, rectangle, circle, arc, text or dimension to a page. |
 | `delete_items` | Delete symbols, wires and free drawings. |

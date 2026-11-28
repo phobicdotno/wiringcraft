@@ -327,7 +327,7 @@ pub fn specs() -> Vec<Value> {
         ),
         tool(
             "update_wire",
-            "Change a wire: its ends, bends, number, potential, the cable it is a core of, or its cross-section, colour and type. Empty strings clear number, potential, cable, section, colour or type.",
+            "Change a wire: its ends, bends, number, potential, the cable it is a core of, or its cross-section, colour, type and end treatments. Empty strings clear number, potential, cable, section, colour, type, from_end or to_end.",
             json!({
                 "id": {"type": "string"}, "page": page_arg(),
                 "from": end_arg("New start"), "to": end_arg("New end"), "via": point_list(),
@@ -336,7 +336,9 @@ pub fn specs() -> Vec<Value> {
                 "core": {"type": "string", "description": "Core name in the cable, e.g. 1 or BN"},
                 "section": {"type": "string", "description": "Cross-section with unit, e.g. 1.5 mm² or 18 AWG"},
                 "colour": {"type": "string", "description": "Colour code, e.g. BU or GNYE"},
-                "type": {"type": "string", "description": "Wire type, e.g. H07V-K"}
+                "type": {"type": "string", "description": "Wire type, e.g. H07V-K"},
+                "from_end": {"type": "string", "description": "End treatment at the from end, e.g. ferrule 1.5 mm² 8 mm"},
+                "to_end": {"type": "string", "description": "End treatment at the to end, e.g. ring lug M5"}
             }),
             &["id"],
         ),
@@ -2969,6 +2971,12 @@ impl App {
             }
             if let Some(x) = s(v, "type") {
                 w.spec.kind = wc_core::WireSpec::value(x);
+            }
+            if let Some(x) = s(v, "from_end") {
+                w.spec.from_end = wc_core::WireSpec::value(x);
+            }
+            if let Some(x) = s(v, "to_end") {
+                w.spec.to_end = wc_core::WireSpec::value(x);
             }
         }
         if s(v, "cable").is_some() {
@@ -10795,6 +10803,19 @@ mod tests {
             json!({"page": "2", "id": id, "section": "1.5 mm²"}),
         )
         .unwrap();
+        assert_eq!(page2(&a).wires[0].spec.section.as_deref(), Some("1.5 mm²"));
+        // The end treatments, trimmed; an empty one clears it.
+        call(
+            &mut a,
+            "update_wire",
+            json!({"page": "2", "id": id, "from_end": " ferrule 1.5 mm² ", "to_end": "ring lug M5"}),
+        )
+        .unwrap();
+        let spec = &page2(&a).wires[0].spec;
+        assert_eq!(spec.from_end.as_deref(), Some("ferrule 1.5 mm²"));
+        assert_eq!(spec.to_end.as_deref(), Some("ring lug M5"));
+        call(&mut a, "update_wire", json!({"page": "2", "id": id, "to_end": ""})).unwrap();
+        assert_eq!(page2(&a).wires[0].spec.to_end, None);
         assert_eq!(page2(&a).wires[0].spec.section.as_deref(), Some("1.5 mm²"));
     }
 

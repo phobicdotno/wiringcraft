@@ -152,16 +152,27 @@ pub enum SpecPart {
     Section,
     Colour,
     Kind,
+    /// End treatment at the wire's `from` end.
+    FromEnd,
+    ToEnd,
 }
 
 impl SpecPart {
-    pub const ALL: [SpecPart; 3] = [SpecPart::Section, SpecPart::Colour, SpecPart::Kind];
+    pub const ALL: [SpecPart; 5] = [
+        SpecPart::Section,
+        SpecPart::Colour,
+        SpecPart::Kind,
+        SpecPart::FromEnd,
+        SpecPart::ToEnd,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             SpecPart::Section => "Cross-section",
             SpecPart::Colour => "Colour",
             SpecPart::Kind => "Wire type",
+            SpecPart::FromEnd => "From end",
+            SpecPart::ToEnd => "To end",
         }
     }
 
@@ -170,6 +181,8 @@ impl SpecPart {
             SpecPart::Section => "e.g. 1.5 mm²",
             SpecPart::Colour => "e.g. BU",
             SpecPart::Kind => "e.g. H07V-K",
+            SpecPart::FromEnd => "e.g. ferrule 1.5 mm²",
+            SpecPart::ToEnd => "e.g. ring lug M5",
         }
     }
 
@@ -178,6 +191,8 @@ impl SpecPart {
             SpecPart::Section => &s.section,
             SpecPart::Colour => &s.colour,
             SpecPart::Kind => &s.kind,
+            SpecPart::FromEnd => &s.from_end,
+            SpecPart::ToEnd => &s.to_end,
         }
     }
 
@@ -186,6 +201,8 @@ impl SpecPart {
             SpecPart::Section => &mut s.section,
             SpecPart::Colour => &mut s.colour,
             SpecPart::Kind => &mut s.kind,
+            SpecPart::FromEnd => &mut s.from_end,
+            SpecPart::ToEnd => &mut s.to_end,
         }
     }
 }
