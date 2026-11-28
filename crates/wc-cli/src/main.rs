@@ -426,7 +426,7 @@ enum Cmd {
         /// given, e.g. `2026-11-26`.
         #[arg(long, default_value = "")]
         date: String,
-        /// Append report pages: contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks, or all.
+        /// Append report pages: contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks, cut-list, or all (every report but the cut list).
         /// Without it the project's own choice is printed (`pdf-reports`), if it has one;
         /// `none` prints no report.
         #[arg(long = "report")]
@@ -482,7 +482,7 @@ enum Cmd {
         #[arg(long)]
         lang: Option<String>,
     },
-    /// Print a report (contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks) as a table, CSV or Markdown,
+    /// Print a report (contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks, cut-list) as a table, CSV or Markdown,
     /// or save it as an Excel workbook (`--format xlsx --out <file>`, one sheet per report).
     Report {
         /// contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations,
@@ -3606,7 +3606,7 @@ fn run(mut cli: Cli) -> Res<()> {
                             Some(k) => Some(k.name().to_owned()),
                             None => {
                                 return Err(format!(
-                                    "unknown report {name:?}: use contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations or networks"
+                                    "unknown report {name:?}: use contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks or cut-list"
                                 ));
                             }
                         },
@@ -4837,6 +4837,7 @@ fn run(mut cli: Cli) -> Res<()> {
                 .filter(|k| match k {
                     wc_report::Kind::PlcCards => named(*k) || !p.meta.racks.is_empty(),
                     wc_report::Kind::Networks => named(*k) || !p.meta.networks.is_empty(),
+                    _ if !k.printed_unnamed() => named(*k),
                     _ => true,
                 })
                 .collect();
@@ -7101,7 +7102,7 @@ fn report_kinds(names: &[String]) -> Result<Vec<wc_report::Kind>, String> {
         } else {
             vec![wc_report::Kind::parse(n).ok_or_else(|| {
                 format!(
-                    "unknown report {n:?}: use contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks or all"
+                    "unknown report {n:?}: use contents, parts, devices, wires, nets, terminals, cables, plc, plc-cards, locations, networks, cut-list or all"
                 )
             })?]
         };

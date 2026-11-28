@@ -5728,14 +5728,16 @@ fn pdf_report_kinds(meta: &wc_core::project::ProjectMeta) -> Vec<wc_report::Kind
 /// The reports `meta.pdf_reports` names, as [`pdf_report_kinds`] takes them, and the names
 /// that are no report (a hand-edited `project.toml`), which Export PDF refuses.
 fn pdf_report_choice(meta: &wc_core::project::ProjectMeta) -> (Vec<wc_report::Kind>, Vec<String>) {
+    // The cut list prints only when it is named.
+    let unnamed = || wc_report::Kind::ALL.into_iter().filter(|k| k.printed_unnamed());
     let Some(names) = &meta.pdf_reports else {
-        return (wc_report::Kind::ALL.to_vec(), Vec::new());
+        return (unnamed().collect(), Vec::new());
     };
     let mut out = Vec::new();
     let mut unknown = Vec::new();
     for n in names {
         let kinds = match n.trim() {
-            "all" => wc_report::Kind::ALL.to_vec(),
+            "all" => unnamed().collect(),
             n => match wc_report::Kind::parse(n) {
                 Some(k) => vec![k],
                 None => {
@@ -5782,6 +5784,7 @@ fn report_title(k: wc_report::Kind) -> &'static str {
         wc_report::Kind::Contents => "Contents",
         wc_report::Kind::Locations => "Locations",
         wc_report::Kind::Networks => "Networks",
+        wc_report::Kind::CutList => "Cut list",
     }
 }
 
@@ -10240,7 +10243,9 @@ mod nudge_tests {
         use wc_report::Kind;
         let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
         let o = app.open.as_mut().unwrap();
-        assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
+        // Every report but the cut list, which prints only when named.
+        let unnamed: Vec<Kind> = Kind::ALL.into_iter().filter(|k| *k != Kind::CutList).collect();
+        assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
         let before = o.project.clone();
         let name = o.project.meta.name.clone();
         let fields = form_fields(&o.project.meta.title_block);
@@ -10257,6 +10262,8 @@ mod nudge_tests {
         let (_, unknown) = pdf_report_choice(&o.project.meta);
         assert_eq!(unknown, ["\"nonsense\""]);
         o.project.meta.pdf_reports = Some(vec!["all".into()]);
+        assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
+        o.project.meta.pdf_reports = Some(vec!["all".into(), "cut-list".into()]);
         assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
         o.project.meta.pdf_reports = Some(Vec::new());
         assert!(pdf_report_kinds(&o.project.meta).is_empty());

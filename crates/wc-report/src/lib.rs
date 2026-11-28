@@ -496,10 +496,12 @@ pub enum Kind {
     Contents,
     Locations,
     Networks,
+    /// The cut list for wire processing ([`cut_list`], without a reserve).
+    CutList,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -511,7 +513,14 @@ impl Kind {
         Kind::PlcCards,
         Kind::Locations,
         Kind::Networks,
+        Kind::CutList,
     ];
+
+    /// Whether the PDF prints this report when it is not named: every report but the cut list,
+    /// which is for the workshop rather than the drawings.
+    pub fn printed_unnamed(self) -> bool {
+        self != Kind::CutList
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -526,6 +535,7 @@ impl Kind {
             Kind::Contents => "contents",
             Kind::Locations => "locations",
             Kind::Networks => "networks",
+            Kind::CutList => "cut-list",
         }
     }
 
@@ -543,6 +553,7 @@ impl Kind {
             Kind::Contents => "Table of contents",
             Kind::Locations => "Locations",
             Kind::Networks => "Networks",
+            Kind::CutList => "Cut list",
         }
     }
 
@@ -747,6 +758,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Contents => contents(i),
         Kind::Locations => location_list(i),
         Kind::Networks => network_list(i),
+        Kind::CutList => cut_list(i, 0.0).0,
     }
 }
 
