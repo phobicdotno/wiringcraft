@@ -8524,7 +8524,7 @@ mod tests {
             text.starts_with("\u{feff}Wire;From;To;Section;Colour;Type;Length"),
             "{text}"
         );
-        assert!(text.lines().nth(1).is_some_and(|l| l.ends_with(";150")), "{text}");
+        assert!(text.lines().nth(1).is_some_and(|l| l.ends_with(";150;;")), "{text}");
     }
 
     #[test]

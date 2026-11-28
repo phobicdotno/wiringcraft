@@ -19,10 +19,13 @@ Each wire is stored in its page file (`pages/<id>.page.json`) with these fields:
 | `section` | cross-section with its unit, such as `1.5 mm²` or `18 AWG` | `--section` |
 | `colour` | colour code, such as `BU` or `GNYE` | `--colour` |
 | `type` | wire type, such as `H07V-K` | `--type` |
+| `from_end`, `to_end` | end treatment at each end, such as `ferrule 1.5 mm² 8 mm` or `ring lug M5` | `--from-end`, `--to-end` |
 
-Cross-section, colour and type are free text, stored as typed (spaces around them are dropped).
-They do not change the connections. They show in the wire list (`report wires`) and feed the
-WAGO configurator export. A pin end names the placed symbol by its id on the page (`s1`), not
+Cross-section, colour, type and the end treatments are free text, stored as typed (spaces around
+them are dropped). They do not change the connections. Cross-section, colour and type show in
+the wire list (`report wires`) and feed the WAGO configurator export; all five show in the cut
+list (`export cut-list`), the end treatments in its `From end` and `To end` columns. A macro's
+`{{placeholder}}` works in each of them. A pin end names the placed symbol by its id on the page (`s1`), not
 by its device tag.
 
 ## How connections are computed

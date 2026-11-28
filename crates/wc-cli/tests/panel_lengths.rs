@@ -37,7 +37,19 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     let k2 = run(&dir, &["place", &page, "wc.coil", "--at", "100,50", "--tag", "-K2"])?;
     run(&dir, &["place", &page, "wc.coil", "--at", "150,50", "--tag", "-K3"])?;
     let (k1, k2) = (k1.trim(), k2.trim());
-    run(&dir, &["wire", &page, &format!("{k1}:A1"), &format!("{k2}:A1")])?;
+    run(
+        &dir,
+        &[
+            "wire",
+            &page,
+            &format!("{k1}:A1"),
+            &format!("{k2}:A1"),
+            "--from-end",
+            " ferrule 1.5 mm² 8 mm ",
+            "--to-end",
+            "ring lug M5",
+        ],
+    )?;
     run(&dir, &["device", "--description", "Relay", "--", "-K1"])?;
     run(&dir, &["device", "--description", "Relay", "--", "-K2"])?;
     run(&dir, &["panel", "new", "main"])?;
@@ -80,13 +92,18 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     let text = std::fs::read_to_string(&csv)?;
     let text = text.strip_prefix('\u{feff}').ok_or("no byte order mark")?;
     let mut lines = text.lines();
-    assert_eq!(lines.next(), Some("Wire;From;To;Section;Colour;Type;Length"));
+    assert_eq!(
+        lines.next(),
+        Some("Wire;From;To;Section;Colour;Type;Length;From end;To end")
+    );
     let row: Vec<&str> = lines.next().ok_or("no row")?.split(';').collect();
     assert_eq!(
         row.get(6).copied(),
         Some(format!("{}", plain + 150.0).as_str()),
         "{text}"
     );
+    // The end treatments, stored trimmed.
+    assert_eq!(&row[7..], ["ferrule 1.5 mm² 8 mm", "ring lug M5"], "{text}");
     assert!(
         run(
             &dir,

@@ -222,7 +222,7 @@ impl Macro {
         // A wire value is stored as typed in anywhere else: trimmed, and no value when empty;
         // a device value that came out empty is no value.
         for w in &mut out.wires {
-            for v in [&mut w.spec.section, &mut w.spec.colour, &mut w.spec.kind] {
+            for v in w.spec.parts_mut() {
                 *v = v.as_deref().and_then(WireSpec::value);
             }
         }
@@ -343,10 +343,7 @@ impl Macro {
             }
         }
         for w in &mut self.wires {
-            for v in [&mut w.spec.section, &mut w.spec.colour, &mut w.spec.kind]
-                .into_iter()
-                .flatten()
-            {
+            for v in w.spec.parts_mut().into_iter().flatten() {
                 f(v);
             }
         }
@@ -679,7 +676,7 @@ mod tests {
                 spec: WireSpec {
                     section: Some("{{section}}".into()),
                     colour: Some("BK".into()),
-                    kind: None,
+                    ..Default::default()
                 },
             }],
             graphics: vec![Shape::Text {
@@ -795,6 +792,20 @@ mod tests {
         let w = &m.apply(Some("3 kW"), &padded)?.wires[0];
         assert_eq!(w.spec.colour.as_deref(), Some("BU"));
         assert_eq!(w.spec.kind.as_deref(), Some("H07V-K"));
+
+        // And the end treatments: a blank one is none.
+        m.wires[0].spec.from_end = Some(" {{lug}} ".into());
+        m.wires[0].spec.to_end = Some("{{ferrule}}".into());
+        m.placeholders.extend(["lug", "ferrule"].map(|name| Placeholder {
+            name: name.into(),
+            ..Default::default()
+        }));
+        let mut ends = padded.clone();
+        ends.insert("lug".into(), " ring lug M5 ".into());
+        ends.insert("ferrule".into(), " ".into());
+        let w = &m.apply(Some("3 kW"), &ends)?.wires[0];
+        assert_eq!(w.spec.from_end.as_deref(), Some("ring lug M5"));
+        assert_eq!(w.spec.to_end, None);
         Ok(())
     }
 
@@ -1338,7 +1349,7 @@ mod edge_tests {
                 spec: WireSpec {
                     section: Some("{{size}}".into()),
                     colour: Some(" {{colour}} ".into()),
-                    kind: None,
+                    ..Default::default()
                 },
             }],
             devices: [(tag, device)].into_iter().collect(),

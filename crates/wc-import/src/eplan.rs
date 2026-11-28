@@ -190,7 +190,7 @@ impl EplanConnection {
         wc_core::WireSpec {
             section,
             colour: wc_core::WireSpec::value(&self.colour),
-            kind: None,
+            ..Default::default()
         }
     }
 }

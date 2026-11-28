@@ -299,6 +299,12 @@ enum Cmd {
         /// Wire type, e.g. `H07V-K`.
         #[arg(long = "type")]
         kind: Option<String>,
+        /// End treatment at the `from` end, e.g. `"ferrule 1.5 mm² 8 mm"` or `"ring lug M5"`.
+        #[arg(long)]
+        from_end: Option<String>,
+        /// End treatment at the `to` end.
+        #[arg(long)]
+        to_end: Option<String>,
     },
     /// Delete symbols and wires from a page by their ids (as `place`, `box` and `wire` print
     /// them). Wires that end on a pin of a deleted symbol go too, as in the app; devices keep
@@ -3969,6 +3975,8 @@ fn run(mut cli: Cli) -> Res<()> {
             section,
             colour,
             kind,
+            from_end,
+            to_end,
         } => {
             let mut p = load(dir)?;
             let cable = match cable {
@@ -4006,6 +4014,8 @@ fn run(mut cli: Cli) -> Res<()> {
                     section: section.as_deref().and_then(wc_core::WireSpec::value),
                     colour: colour.as_deref().and_then(wc_core::WireSpec::value),
                     kind: kind.as_deref().and_then(wc_core::WireSpec::value),
+                    from_end: from_end.as_deref().and_then(wc_core::WireSpec::value),
+                    to_end: to_end.as_deref().and_then(wc_core::WireSpec::value),
                 },
             });
             save(dir, &p)?;

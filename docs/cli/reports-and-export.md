@@ -214,8 +214,9 @@ wiringcraft export cut-list <OUT> [--reserve MM]
 
 A cut list for wire processing: one row per wire whose length the panel layouts give (as
 [`panel lengths`](panel-layouts.md) estimates it), with its number (the marking text), both
-ends, cross-section, colour, type and length in mm. Rows are grouped by cross-section, colour
-and type, so each spool is cut in one go, longest first. `--reserve` adds a length to every wire
+ends, cross-section, colour, type, length in mm and the end treatment at each end (`From end`,
+`To end`: a ferrule or lug, from `wire --from-end/--to-end`). Rows are grouped by cross-section,
+colour and type, so each spool is cut in one go, longest first. `--reserve` adds a length to every wire
 for the loops at its ends (0 by default). Wires that cannot be measured (an end in a junction, or
 devices not on one plate) are left out and counted. The file is semicolon-separated UTF-8 with a
 byte order mark, for Excel; cells that a spreadsheet could run as a formula (an end such as
