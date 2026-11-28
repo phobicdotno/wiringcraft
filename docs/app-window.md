@@ -137,7 +137,8 @@ it. The tabs and their groups are:
   how many symbols and wires it has, and the page's review comments. For one symbol it shows
   its device tag, description, rotation, position and pins, and the device's part,
   accessories and device properties. For a wire it shows its wire number, potential, cable,
-  core and bends. With several items selected it says how many; for several wires a value you
+  core and bends, and its length when both its devices sit on one panel layout (estimated
+  through the ducts, as [`panel lengths`](panel-layouts.md#wire-lengths) does). With several items selected it says how many; for several wires a value you
   type is set on all of them. With a panel layout shown it shows the layout's name and plate
   size. On a page someone else has open the values are shown but cannot be changed.
 

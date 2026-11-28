@@ -226,6 +226,21 @@ pub fn route_length(panel: &Panel, from: Point, to: Point) -> f64 {
     dist.get(1).copied().filter(|d| d.is_finite()).unwrap_or(direct)
 }
 
+/// The device tags at the two ends of `w` on `page`, when both are pins of tagged symbols.
+fn end_tags<'p>(page: &'p crate::project::Page, w: &crate::project::Wire) -> Option<(&'p DeviceTag, &'p DeviceTag)> {
+    let tag_of = |e: &Endpoint| match e {
+        Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
+        Endpoint::Point { .. } => None,
+    };
+    Some((tag_of(&w.from)?, tag_of(&w.to)?))
+}
+
+/// The middle of a panel device's outline.
+fn middle(item: &PanelItem) -> Option<Point> {
+    let (min, max) = item.device_bounds()?;
+    Some(Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0))
+}
+
 /// A wire's estimated length from a panel layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireLength {
@@ -252,9 +267,8 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
     let mut placed: BTreeMap<&DeviceTag, Vec<(&Panel, Point)>> = BTreeMap::new();
     for panel in project.panels.iter().filter(|p| only.is_none_or(|id| p.id == id)) {
         for item in &panel.items {
-            if let (PanelItem::Device { tag, .. }, Some((min, max))) = (item, item.device_bounds()) {
-                let middle = Point::new((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
-                placed.entry(tag).or_default().push((panel, middle));
+            if let (PanelItem::Device { tag, .. }, Some(at)) = (item, middle(item)) {
+                placed.entry(tag).or_default().push((panel, at));
             }
         }
     }
@@ -262,11 +276,7 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
     let mut unmeasured = 0;
     for page in project.pages.iter().filter(|p| !p.overview) {
         for w in &page.wires {
-            let tag_of = |e: &Endpoint| match e {
-                Endpoint::Pin { item, .. } => page.symbol(item).and_then(|s| s.tag.as_ref()),
-                Endpoint::Point { .. } => None,
-            };
-            let (Some(from), Some(to)) = (tag_of(&w.from), tag_of(&w.to)) else {
+            let Some((from, to)) = end_tags(page, w) else {
                 unmeasured += 1;
                 continue;
             };
@@ -292,6 +302,26 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
         }
     }
     (out, unmeasured)
+}
+
+/// The length of wire `wire_id` on page `page_id` alone, as [`wire_lengths`] gives it (no
+/// reserve): `None` when the page is an overview, the wire is not there, an end is on no
+/// tagged symbol's pin, or no panel holds both devices.
+pub fn wire_length(project: &Project, page_id: &str, wire_id: &str) -> Option<WireLength> {
+    let page = project.page(page_id).filter(|p| !p.overview)?;
+    let w = page.wires.iter().find(|w| w.id == wire_id)?;
+    let (from, to) = end_tags(page, w)?;
+    project.panels.iter().find_map(|panel| {
+        let (pa, pb) = (middle(panel.device(from)?)?, middle(panel.device(to)?)?);
+        Some(WireLength {
+            page: page.id.clone(),
+            wire: w.id.clone(),
+            from: from.clone(),
+            to: to.clone(),
+            panel: panel.id.clone(),
+            length: route_length(panel, pa, pb),
+        })
+    })
 }
 
 #[cfg(test)]
@@ -377,6 +407,11 @@ mod tests {
         assert!((w.length - 630.0).abs() < 1e-9, "{}", w.length);
         // -K3 is on no panel, and w3 ends in a junction.
         assert_eq!(unmeasured, 2);
+        // One wire alone gives the same, without the reserve.
+        let one = wire_length(&p, "p1", "w1").ok_or(crate::Error::Invalid("w1".into()))?;
+        assert!((one.length - 480.0).abs() < 1e-9, "{}", one.length);
+        assert!(wire_length(&p, "p1", "w2").is_none());
+        assert!(wire_length(&p, "p1", "w3").is_none());
         Ok(())
     }
 

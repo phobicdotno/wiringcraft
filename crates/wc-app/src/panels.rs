@@ -1665,6 +1665,25 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                     ui.label("Bends");
                     ui.label(wire.via.len().to_string());
                     ui.end_row();
+                    // Estimated from the panel layout both its devices sit on (#1917).
+                    ui.label("Length");
+                    let length = open
+                        .project
+                        .pages
+                        .get(page_idx)
+                        .and_then(|p| wc_core::wire_length::wire_length(&open.project, &p.id, &id));
+                    match length {
+                        Some(l) => ui
+                            .label(format!("{:.0} mm", l.length))
+                            .on_hover_text(format!(
+                                "Estimated on panel layout {}: from {} into the nearest duct, along the ducts and out to {}.",
+                                l.panel, l.from, l.to
+                            )),
+                        None => ui
+                            .label(RichText::new("—").color(t.muted))
+                            .on_hover_text("Measured when both its devices sit on one panel layout."),
+                    };
+                    ui.end_row();
                 });
         }
     }
@@ -2615,6 +2634,66 @@ mod tests {
             shown.iter().any(|t| t == second),
             "a pin without one shows its name: {shown:?}"
         );
+        Ok(())
+    }
+
+    /// A selected wire's Properties show its length when both its devices sit on one panel
+    /// layout, and a dash otherwise (#1917).
+    #[test]
+    fn a_wire_shows_its_length_from_the_panel_layout() -> Result<(), Box<dyn std::error::Error>> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let page = o
+            .project
+            .pages
+            .iter()
+            .position(|p| p.id == "p0002")
+            .ok_or("no page p0002")?;
+        let a = o.place(page, "wc.coil", wc_core::geom::Point::new(50.0, 50.0))?;
+        let b = o.place(page, "wc.coil", wc_core::geom::Point::new(90.0, 50.0))?;
+        let pin = |item: &str| wc_core::Endpoint::Pin {
+            item: item.into(),
+            pin: "A1".into(),
+        };
+        o.add_wire(page, pin(&a), pin(&b), Vec::new());
+        let wire = o.project.pages[page].wires.last().ok_or("no wire")?.id.clone();
+        let tag_of = |o: &Open, id: &str| o.project.pages[page].symbol(id).and_then(|s| s.tag.clone());
+        let (ta, tb) = (tag_of(&o, &a).ok_or("untagged")?, tag_of(&o, &b).ok_or("untagged")?);
+        let mut ed = Editor::default();
+        ed.page = page;
+        ed.selection = vec![Selection::Wire(wire)];
+        let mut ps = PanelState::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut texts = |o: &mut Open| {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| properties(ui, o, &mut ed, &mut ps));
+            });
+            let mut texts = Vec::new();
+            for clipped in out.shapes {
+                if let egui::Shape::Text(t) = clipped.shape {
+                    texts.push(t.galley.text().to_owned());
+                }
+            }
+            texts
+        };
+        // No panel layout yet: a dash.
+        let shown = texts(&mut o);
+        assert!(shown.iter().any(|t| t == "Length"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "—"), "{shown:?}");
+        // Both devices 100 mm apart (middles) on a plate without ducts: 100 mm.
+        let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 800.0);
+        for (tag, x) in [(ta, 100.0), (tb, 200.0)] {
+            panel.items.push(wc_core::panel::PanelItem::Device {
+                tag,
+                at: wc_core::geom::Point::new(x, 100.0),
+                width: 20.0,
+                height: 40.0,
+                rotation: Default::default(),
+            });
+        }
+        o.project.panels.push(panel);
+        let shown = texts(&mut o);
+        assert!(shown.iter().any(|t| t == "100 mm"), "{shown:?}");
         Ok(())
     }
 
