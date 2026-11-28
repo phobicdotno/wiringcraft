@@ -44,11 +44,13 @@ cores. A tag used only by interruption points is left out. `Part` is the part id
 
 ### wires: Wire list
 
-Columns: `Page`, `Wire`, `Potential`, `Cable`, `From`, `To`, `Section`, `Colour`, `Type`.
+Columns: `Page`, `Wire`, `Potential`, `Cable`, `From`, `To`, `Section`, `Colour`, `Type`, `Length`.
 
 One row per drawn wire. `Potential` is the wire's own potential, else its net's name (a generated
 one is `N1`, `N2`, ...). `Cable` is `<cable>:<core>`. A free wire end shows as
-`junction <x>,<y>`, and a pin on an untagged symbol as `page <n> <item>:<pin>`.
+`junction <x>,<y>`, and a pin on an untagged symbol as `page <n> <item>:<pin>`. `Length` is the
+wire's length in mm when both its devices sit on one panel layout, estimated through the ducts
+as [`panel lengths`](panel-layouts.md#wire-lengths) does (without a reserve); empty otherwise.
 
 ### nets: Net list
 
