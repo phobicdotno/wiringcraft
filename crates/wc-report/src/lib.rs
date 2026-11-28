@@ -1117,7 +1117,7 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
     );
     // A wire's length in mm, estimated from the panel layouts when both its devices are on
     // one plate (`wc_core::wire_length`).
-    let lengths: BTreeMap<(String, String), f64> = wc_core::wire_length::wire_lengths(i.project, 0.0)
+    let lengths: BTreeMap<(String, String), f64> = wc_core::wire_length::wire_lengths(i.project, 0.0, None)
         .0
         .into_iter()
         .map(|w| ((w.page, w.wire), w.length))
