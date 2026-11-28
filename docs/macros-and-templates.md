@@ -40,7 +40,7 @@ Placing a macro works like a paste:
   code. A macro drawn with `-K1` is placed as `-K2` when `-K1` is taken, then `-K3`, and so on.
 - The placed devices get the macro's device data (description, part, properties), not the data
   of a device in the project that happens to have the old tag.
-- Wires follow their symbols, keep their cross-section, colour and type, and have no number.
+- Wires follow their symbols, keep their cross-section, colour, type and end treatments, and have no number.
   Number them afterwards with `number-wires` or by hand.
 - Drawings move along with the group.
 
@@ -59,7 +59,7 @@ A symbol already pinned keeps its pinned version.
 A macro can leave values open as placeholders, written `{{name}}`. They can be used in:
 
 - the devices' descriptions, parts, accessories and properties,
-- the wires' cross-section, colour and type,
+- the wires' cross-section, colour, type and end treatments,
 - the macro's drawn texts.
 
 Device tags cannot hold placeholders; tags are renumbered as described above.

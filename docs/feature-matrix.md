@@ -136,7 +136,7 @@ For the other areas, the chapter to read in each help is:
 | Interruption points between pages | yes | yes (origin/destination arrows) | yes | done |
 | Wire numbering by rule | yes | yes | yes | done |
 | Wire properties: cross-section, colour, wire type | yes | yes (wire styles) | yes: wire properties, wire list columns, from EPLAN and SolidWorks imports | done (#107) |
-| Wire end treatment (ferrules, cable lugs) per wire end | yes | yes | partly: `from_end` and `to_end` on each wire (`wire --from-end/--to-end`, macro placeholders), in the cut list's `From end` and `To end` columns; app and assistant editing next | partly (#1924) |
+| Wire end treatment (ferrules, cable lugs) per wire end | yes | yes | yes: `from_end` and `to_end` on each wire (`wire --from-end/--to-end`, macro placeholders), in the cut list's `From end` and `To end` columns, edited in the app's wire Properties and by the assistant (`update_wire`) | done (#1924) |
 | Net list and connection list | yes | yes | yes | done |
 | Shorts and open pins check | yes | yes | yes | done |
 
