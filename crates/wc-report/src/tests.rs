@@ -462,6 +462,46 @@ fn wire_list_gives_the_length_from_the_panel_layout() {
     assert_eq!(length("3"), "");
 }
 
+/// The cut list has the measured wires, grouped by cross-section, colour and type and longest
+/// first, with the reserve added; the rest are counted.
+#[test]
+fn cut_list_groups_measured_wires_by_spool_longest_first() {
+    let (mut p, s, parts) = fixture();
+    let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 800.0);
+    for (tag, x) in [("=A+C1-K1", 0.0), ("-X1.1", 300.0), ("-X2", 100.0)] {
+        panel.items.push(wc_core::panel::PanelItem::Device {
+            tag: DeviceTag::parse(tag).unwrap(),
+            at: Point::new(x, 0.0),
+            width: 20.0,
+            height: 40.0,
+            rotation: Rotation::default(),
+        });
+    }
+    p.panels.push(panel);
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        w.spec.section = Some("1.5 mm²".into());
+        w.spec.colour = Some(if w.id == "w4" { "BU" } else { "BK" }.into());
+    }
+    let (t, unmeasured) = cut_list(
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+        100.0,
+    );
+    assert_eq!(t.columns, ["Wire", "From", "To", "Section", "Colour", "Type", "Length"]);
+    // w2 (-K1 to -X1.1, 300 mm apart) is black, w4 (-K1 to -X2, 100 apart) blue: black first.
+    let cells: Vec<(&str, &str, &str)> = t
+        .rows
+        .iter()
+        .map(|r| (r[0].as_str(), r[4].as_str(), r[6].as_str()))
+        .collect();
+    assert_eq!(cells, [("2", "BK", "400"), ("", "BU", "200")]);
+    // w1 ends in a junction and w3 goes to -P1, on no plate.
+    assert_eq!(unmeasured, 2);
+}
+
 #[test]
 fn wire_list_shows_section_colour_and_type() {
     let (mut p, s, parts) = fixture();

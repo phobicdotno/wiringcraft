@@ -206,6 +206,26 @@ $ wiringcraft export wago-configurator strips.csv
 wrote strips.csv (4 rows)
 ```
 
+### export cut-list
+
+```
+wiringcraft export cut-list <OUT> [--reserve MM]
+```
+
+A cut list for wire processing: one row per wire whose length the panel layouts give (as
+[`panel lengths`](panel-layouts.md) estimates it), with its number (the marking text), both
+ends, cross-section, colour, type and length in mm. Rows are grouped by cross-section, colour
+and type, so each spool is cut in one go, longest first. `--reserve` adds a length to every wire
+for the loops at its ends (0 by default). Wires that cannot be measured (an end in a junction, or
+devices not on one plate) are left out and counted. The file is semicolon-separated UTF-8 with a
+byte order mark, for Excel; cells that a spreadsheet could run as a formula (an end such as
+`-K1:A1`) are written with a leading `'`, as in the other exports.
+
+```
+$ wiringcraft export cut-list cut.csv --reserve 150
+wrote cut.csv (42 wires; 3 not measured: an end on no device, or its devices not on one plate)
+```
+
 ## report-layout
 
 A report's layout is a `[[report]]` table in `project.toml`: the columns in their order and

@@ -67,6 +67,33 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
         .ok_or("no length")?
         .parse()?;
     assert!((with - plain - 150.0).abs() < 1.0, "{out}");
+    // The cut list has the wire with its length and the reserve, as a `;` CSV for Excel.
+    let csv = tmp.path().join("cut.csv");
+    let out = run(
+        &dir,
+        &["export", "cut-list", csv.to_str().ok_or("path")?, "--reserve", "150"],
+    )?;
+    assert!(
+        out.starts_with("wrote ") && out.contains("(1 wires; 0 not measured"),
+        "{out}"
+    );
+    let text = std::fs::read_to_string(&csv)?;
+    let text = text.strip_prefix('\u{feff}').ok_or("no byte order mark")?;
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("Wire;From;To;Section;Colour;Type;Length"));
+    let row: Vec<&str> = lines.next().ok_or("no row")?.split(';').collect();
+    assert_eq!(
+        row.get(6).copied(),
+        Some(format!("{}", plain + 150.0).as_str()),
+        "{text}"
+    );
+    assert!(
+        run(
+            &dir,
+            &["export", "cut-list", csv.to_str().ok_or("path")?, "--reserve", "-1"]
+        )
+        .is_err()
+    );
     // The same devices on a second plate: `panel lengths <second>` measures them there.
     run(&dir, &["panel", "new", "second"])?;
     run(&dir, &["panel", "device", "second", "-K1", "--at", "100,100"])?;
