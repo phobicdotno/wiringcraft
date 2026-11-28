@@ -32,6 +32,25 @@ for each, the end treatments as From end and To end; the assistant sets them wit
 `update_wire`. A pin end names the placed symbol by its id on the page (`s1`), not
 by its device tag.
 
+## Wire values by potential
+
+A project can give each potential its wire values, as EPLAN's potential definitions do: blue
+0.75 mm² for `24V`, green-yellow for `PE`. The table is `[[potential_spec]]` in `project.toml`,
+one entry per potential with any of `section`, `colour`, `type`, `from_end` and `to_end`.
+
+```sh
+wiringcraft potential-spec set 24V --section "0.75 mm²" --colour BU
+wiringcraft potential-spec set PE --colour GNYE --section "2.5 mm²"
+wiringcraft potential-spec            # list the table
+wiringcraft potential-spec apply      # fill the wires
+```
+
+`apply` gives every wire of a listed potential the table's values: the wire's own potential
+name, else the name of the net it is on. Values a wire already has are kept; `--overwrite`
+replaces them. A net that carries two names (a short) and overview pages are left alone. Names
+match without regard to case or spaces around them. `set` keeps the values it is not given and
+clears one given empty; `remove` takes a potential out of the table.
+
 ## How connections are computed
 
 The code (`crates/wc-core/src/connectivity.rs`) puts every pin, free point and potential name

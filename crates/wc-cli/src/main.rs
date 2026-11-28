@@ -437,6 +437,14 @@ enum Cmd {
         #[arg(long)]
         lang: Option<String>,
     },
+    /// Wire values by potential (`[[potential_spec]]` in project.toml): the cross-section,
+    /// colour, type and end treatments the wires of a potential get, e.g.
+    /// `potential-spec set 24V --section "0.75 mm²" --colour BU`, then `potential-spec apply`.
+    /// With no subcommand it lists the table.
+    PotentialSpec {
+        #[command(subcommand)]
+        cmd: Option<PotentialSpecCmd>,
+    },
     /// The report pages `pdf` prints when no `--report` is given, kept in `project.toml`. With
     /// no name it prints the choice; names (contents, parts, ..., `all`, or `none` for no
     /// report) replace it; `--clear` removes it, so `pdf` prints only the reports it is asked for.
@@ -693,6 +701,46 @@ enum CommentCmd {
         /// Resolved comments too.
         #[arg(long)]
         all: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PotentialSpecCmd {
+    /// List the table: potential, section, colour, type, from end, to end, tab-separated.
+    List,
+    /// Set a potential's values; values left out are kept, an empty one clears it, and a
+    /// potential left with no value is taken out of the table.
+    Set {
+        /// The potential, e.g. `24V` or `PE`.
+        potential: String,
+        /// Cross-section with its unit.
+        #[arg(long)]
+        section: Option<String>,
+        /// Colour code.
+        #[arg(long)]
+        colour: Option<String>,
+        /// Wire type.
+        #[arg(long = "type")]
+        kind: Option<String>,
+        /// End treatment at the `from` end.
+        #[arg(long)]
+        from_end: Option<String>,
+        /// End treatment at the `to` end.
+        #[arg(long)]
+        to_end: Option<String>,
+    },
+    /// Take a potential out of the table.
+    Remove {
+        /// The potential.
+        potential: String,
+    },
+    /// Give the wires of each potential in the table its values: a wire's own potential name,
+    /// else its net's. Values a wire already has are kept unless `--overwrite`. Prints how
+    /// many wires changed.
+    Apply {
+        /// Replace values the wires already have.
+        #[arg(long)]
+        overwrite: bool,
     },
 }
 
@@ -5056,6 +5104,83 @@ fn run(mut cli: Cli) -> Res<()> {
                 eprintln!("warning: {}", escape_field(w));
             }
             println!("wrote {} {ext} file(s) to {}", drawings.len(), out.display());
+        }
+        Cmd::PotentialSpec { cmd } => {
+            use wc_core::potential_spec::{PotentialSpec, same_potential};
+            let mut p = load(dir)?;
+            match cmd.unwrap_or(PotentialSpecCmd::List) {
+                PotentialSpecCmd::List => {
+                    for s in &p.meta.potential_specs {
+                        let cells: Vec<String> = std::iter::once(s.potential.as_str())
+                            .chain(s.spec.parts().map(|v| v.as_deref().unwrap_or("")))
+                            .map(escape_field)
+                            .collect();
+                        println!("{}", cells.join("\t"));
+                    }
+                }
+                PotentialSpecCmd::Set {
+                    potential,
+                    section,
+                    colour,
+                    kind,
+                    from_end,
+                    to_end,
+                } => {
+                    let name = potential.trim();
+                    if name.is_empty() {
+                        return Err("the potential's name is empty".into());
+                    }
+                    let given = [section, colour, kind, from_end, to_end];
+                    if given.iter().all(Option::is_none) {
+                        return Err("nothing to set: give --section, --colour, --type, --from-end or --to-end".into());
+                    }
+                    let specs = &mut p.meta.potential_specs;
+                    let at = match specs.iter().position(|s| same_potential(&s.potential, name)) {
+                        Some(at) => at,
+                        None => {
+                            specs.push(PotentialSpec {
+                                potential: name.to_owned(),
+                                ..Default::default()
+                            });
+                            specs.len() - 1
+                        }
+                    };
+                    let Some(entry) = specs.get_mut(at) else {
+                        return Err(format!("{name}: the table changed while it was set"));
+                    };
+                    for (part, v) in entry.spec.parts_mut().into_iter().zip(&given) {
+                        if let Some(v) = v {
+                            *part = wc_core::WireSpec::value(v);
+                        }
+                    }
+                    if entry.spec.is_empty() {
+                        specs.remove(at);
+                        println!("{name}: no values left, taken out of the table");
+                    }
+                    save(dir, &p)?;
+                }
+                PotentialSpecCmd::Remove { potential } => {
+                    let before = p.meta.potential_specs.len();
+                    p.meta
+                        .potential_specs
+                        .retain(|s| !same_potential(&s.potential, &potential));
+                    if p.meta.potential_specs.len() == before {
+                        return Err(format!("no potential {:?} in the table", potential.trim()));
+                    }
+                    save(dir, &p)?;
+                }
+                PotentialSpecCmd::Apply { overwrite } => {
+                    if p.meta.potential_specs.is_empty() {
+                        return Err("the table is empty: add a potential with `potential-spec set`".into());
+                    }
+                    let (symbols, _) = store::vendored_symbols(dir, &p);
+                    let changed = wc_core::potential_spec::apply(&mut p, |id| symbols.get(id), overwrite);
+                    if !changed.is_empty() {
+                        save(dir, &p)?;
+                    }
+                    println!("{} wire(s) changed", changed.len());
+                }
+            }
         }
         Cmd::NumberWires { rule, overwrite } => {
             let rule = wc_core::numbering::Rule::parse(&rule)
