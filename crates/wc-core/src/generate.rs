@@ -595,7 +595,73 @@ pub struct Generated {
     pub macros: Vec<(String, usize)>,
     /// How many wires [`generate_joined`] drew between copies side by side.
     pub joins: usize,
+    /// How many rails [`generate_joined`] carried on over a row or page break, each with a
+    /// pair of interruption points ([`BREAK_SYMBOL`]).
+    pub breaks: usize,
 }
+
+/// The library symbol [`generate_joined`] places where a rail goes on over a row or page
+/// break: callers that join copies take it into the project with the macro's symbols.
+pub const BREAK_SYMBOL: &str = "wc.interruption";
+
+/// The room in mm [`generate_joined`] keeps free at each side of the drawing area beyond
+/// [`INSET`], for the interruption points at a break and their tags.
+pub const BREAK_ROOM: f64 = 10.0;
+
+/// A macro holding only a [`BREAK_SYMBOL`], for a caller that takes the symbols of a list of
+/// macros into the project: listed with the copies, it takes the break symbol too.
+pub fn break_macro() -> Macro {
+    Macro {
+        name: "Interruption point".into(),
+        symbols: vec![crate::project::PlacedSymbol {
+            id: "s1".into(),
+            symbol: BREAK_SYMBOL.into(),
+            at: Point::default(),
+            rotation: Default::default(),
+            mirror: false,
+            tag: None,
+        }],
+        ..Default::default()
+    }
+}
+
+/// Put an interruption point tagged `tag` on the free wire end at `at` on `sheet`, turned so
+/// its arrow points `right` (away from a copy's right edge) or left, and end the wires there
+/// on its pin.
+fn put_break(sheet: &mut Page, at: Point, tag: &crate::DeviceTag, right: bool) {
+    let id = sheet.next_id("s");
+    for w in &mut sheet.wires {
+        for e in [&mut w.from, &mut w.to] {
+            if let Endpoint::Point { at: p } = e
+                && p.distance(at) < 1e-6
+            {
+                *e = Endpoint::Pin {
+                    item: id.clone(),
+                    pin: "1".into(),
+                };
+            }
+        }
+    }
+    // The symbol's arrow hangs down from its pin: a quarter turn the other way points it right.
+    let rotation = if right {
+        crate::geom::Rotation::R270
+    } else {
+        crate::geom::Rotation::R90
+    };
+    sheet.symbols.push(crate::project::PlacedSymbol {
+        id,
+        symbol: BREAK_SYMBOL.into(),
+        at,
+        rotation,
+        mirror: false,
+        tag: Some(tag.clone()),
+    });
+}
+
+/// A free wire end on a copy's right edge: where it is on the page, how far it lies below the
+/// copy's place, the break tag its rail carries (from a break before it), if any, and whether
+/// it is a T ([`tee_ends`]), which a break leaves alone.
+type RailEnd = (Point, f64, Option<crate::DeviceTag>, bool);
 
 /// The free wire ends of `m` on its left and on its right edge: the ends on no pin that lie
 /// furthest left and furthest right of them all, where a rail a copy draws runs on into the
@@ -623,6 +689,138 @@ fn open_ends(m: &Macro) -> (Vec<Point>, Vec<Point>) {
         out
     };
     (at(left), at(right))
+}
+
+/// The free ends of `m` that lie on another wire's segment or bend where that wire has no
+/// end: a T. A join wire may start there, but an interruption pin there would part the end
+/// from the wire it meets, so a break leaves such an end alone.
+fn tee_ends(m: &Macro) -> Vec<Point> {
+    let paths = wire_paths(m);
+    m.wires
+        .iter()
+        .enumerate()
+        .flat_map(|(wi, w)| [(wi, &w.from), (wi, &w.to)])
+        .filter_map(|(wi, e)| match e {
+            Endpoint::Point { at } => Some((wi, *at)),
+            _ => None,
+        })
+        .filter(|&(wi, q)| {
+            paths.iter().enumerate().any(|(oi, path)| {
+                oi != wi
+                    && !path.ends.iter().any(|e| e.distance(q) < 1e-6)
+                    && path.runs.iter().any(|run| on_run(q, run))
+            })
+        })
+        .map(|(_, q)| q)
+        .collect()
+}
+
+/// Where a macro wire runs: its free ends, and its runs of known points (free ends and bends;
+/// an end on a pin breaks a run, its place being unknown here).
+struct WirePath {
+    ends: Vec<Point>,
+    runs: Vec<Vec<Point>>,
+}
+
+fn wire_paths(m: &Macro) -> Vec<WirePath> {
+    m.wires
+        .iter()
+        .map(|w| {
+            let free = |e: &Endpoint| match e {
+                Endpoint::Point { at } => Some(*at),
+                Endpoint::Pin { .. } => None,
+            };
+            let ends: Vec<Point> = [free(&w.from), free(&w.to)].into_iter().flatten().collect();
+            let mut run: Vec<Point> = free(&w.from).into_iter().collect();
+            run.extend(w.via.iter().copied());
+            run.extend(free(&w.to));
+            // A wire from a pin starts its run at its first bend: the segment to the pin is
+            // not known, but the bends and the free end are.
+            WirePath { ends, runs: vec![run] }
+        })
+        .collect()
+}
+
+/// Whether `p` lies on one of the segments of `run`, or on its one point.
+fn on_run(p: Point, run: &[Point]) -> bool {
+    let on = |a: Point, b: Point| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-9 {
+            return p.distance(a) < 1e-6;
+        }
+        let cross = ((p.x - a.x) * dy - (p.y - a.y) * dx).abs() / len;
+        let along = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len;
+        cross < 1e-6 && along > -1e-6 && along < len + 1e-6
+    };
+    match run {
+        [one] => on(*one, *one),
+        _ => run.windows(2).any(|ab| on(ab[0], ab[1])),
+    }
+}
+
+/// For each of `right` (free ends on a copy's right edge), the indexes of `left` (on its left
+/// edge) its wires reach inside `m`: through wires that share a free end, a pin, or a T.
+fn rails_through(m: &Macro, left: &[Point], right: &[Point]) -> Vec<Vec<usize>> {
+    let n = m.wires.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while let Some(&p) = parent.get(i) {
+            if p == i {
+                break;
+            }
+            let up = parent.get(p).copied().unwrap_or(p);
+            if let Some(slot) = parent.get_mut(i) {
+                *slot = up;
+            }
+            i = p;
+        }
+        i
+    }
+    let paths = wire_paths(m);
+    let pins = |w: &crate::project::Wire| -> Vec<(String, String)> {
+        [&w.from, &w.to]
+            .into_iter()
+            .filter_map(|e| match e {
+                Endpoint::Pin { item, pin } => Some((item.clone(), pin.clone())),
+                Endpoint::Point { .. } => None,
+            })
+            .collect()
+    };
+    for (a, wa) in m.wires.iter().enumerate() {
+        for (b, wb) in m.wires.iter().enumerate().skip(a + 1) {
+            let (Some(pa), Some(pb)) = (paths.get(a), paths.get(b)) else {
+                continue;
+            };
+            let touch = pa.ends.iter().any(|q| pb.runs.iter().any(|run| on_run(*q, run)))
+                || pb.ends.iter().any(|q| pa.runs.iter().any(|run| on_run(*q, run)))
+                || pins(wa).iter().any(|x| pins(wb).contains(x));
+            if touch {
+                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                if let Some(slot) = parent.get_mut(ra) {
+                    *slot = rb;
+                }
+            }
+        }
+    }
+    // The group of the wire ending at a point.
+    let mut group_at = |q: Point| -> Option<usize> {
+        let wi = paths.iter().position(|p| p.ends.iter().any(|e| e.distance(q) < 1e-6))?;
+        Some(find(&mut parent, wi))
+    };
+    let left_groups: Vec<Option<usize>> = left.iter().map(|q| group_at(*q)).collect();
+    right
+        .iter()
+        .map(|q| {
+            let g = group_at(*q);
+            left_groups
+                .iter()
+                .enumerate()
+                .filter(|(_, lg)| g.is_some() && **lg == g)
+                .map(|(i, _)| i)
+                .collect()
+        })
+        .collect()
 }
 
 impl Generated {
@@ -699,7 +897,11 @@ pub fn generate_titled(
 /// [`generate_titled`], with `join` drawing a wire between two copies side by side on a page
 /// row for each free wire end on the right edge of the first (its free ends furthest right) that has one at the
 /// same height on the left edge of the second: rails (L1, L2, L3, N, PE) a macro draws run on
-/// through the row. Copies on different rows or pages are not joined.
+/// through the row. Where the next copy starts a new row or page, each such pair of ends (at
+/// the same height in their copies) gets a pair of interruption points ([`BREAK_SYMBOL`]) with
+/// one tag per rail, `-JOIN1`, `-JOIN2`, ... (the first the project does not use), so the rail
+/// goes on there. The break symbol must be in the project when copies are joined; joined
+/// copies keep [`BREAK_ROOM`] more free at both sides of the page.
 pub fn generate_joined(
     project: &mut Project,
     copies: &[Macro],
@@ -714,8 +916,10 @@ pub fn generate_joined(
     };
     let (w, h) = size.mm();
     let band = project.meta.template.band_height();
-    let (x0, y0) = (FRAME_MARGIN + INSET, FRAME_MARGIN + INSET);
-    let (x1, y1) = (w - FRAME_MARGIN - INSET, h - FRAME_MARGIN - band - INSET);
+    // Joined copies keep room at the sides for the interruption points and their tags.
+    let side = if join { INSET + BREAK_ROOM } else { INSET };
+    let (x0, y0) = (FRAME_MARGIN + side, FRAME_MARGIN + INSET);
+    let (x1, y1) = (w - FRAME_MARGIN - side, h - FRAME_MARGIN - band - INSET);
     let area = (x1 - x0, y1 - y0);
     let too_large = |(min, max): (Point, Point), name: &str, which: String| {
         Error::Invalid(format!(
@@ -786,8 +990,12 @@ pub fn generate_joined(
     let mut page_id = String::new();
     let mut page_title = title;
     let mut slot = 0;
-    // The copy before: its page, its page row and its right edge's free ends on the page.
-    let mut before: Option<(String, usize, Vec<Point>)> = None;
+    // The copy before: its page, its page row, its right edge's free ends on the page and how
+    // far each lies below that copy's place.
+    let mut before: Option<(String, usize, Vec<RailEnd>)> = None;
+    // The last break tag number tried: each rail that breaks for the first time takes the
+    // next one the project does not use.
+    let mut next_tag = 0usize;
     for (i, (m, &(dx, dy, step_x, step_y))) in copies.iter().zip(&offsets).enumerate() {
         if let Some(Some(asked)) = pages.get(i)
             && asked.as_str() != page_title
@@ -826,19 +1034,66 @@ pub fn generate_joined(
         if join {
             let on_page = |p: Point| Point::new(p.x - m.anchor.x + at.x, p.y - m.anchor.y + at.y);
             let (left, right) = open_ends(m);
+            let tees = tee_ends(m);
+            let is_tee = |p: &Point| tees.iter().any(|t| t.distance(*p) < 1e-6);
+            // The break tag each left end's rail brings into this copy.
+            let mut entering: Vec<Option<crate::DeviceTag>> = vec![None; left.len()];
             if let Some((page, before_row, ends)) = &before
-                && *page == page_id
-                && *before_row == row
-                && let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id)
+                && (*page != page_id || *before_row != row)
             {
-                for from in ends {
-                    let Some(to) = left
+                // A break: each rail that goes on gets an interruption point on both sides,
+                // with the tag the rail took at its first break.
+                for (from, below, carried, tee) in ends {
+                    let Some((j, to)) = left
                         .iter()
-                        .map(|p| on_page(*p))
-                        .find(|p| (p.y - from.y).abs() < 1e-6 && p.x > from.x)
+                        .enumerate()
+                        .map(|(j, p)| (j, *p, on_page(*p)))
+                        .find(|(_, _, p)| (p.y - at.y - below).abs() < 1e-6)
+                        .filter(|(_, own, _)| !*tee && !is_tee(own))
+                        .map(|(j, _, p)| (j, p))
                     else {
                         continue;
                     };
+                    let tag = match carried {
+                        Some(tag) => tag.clone(),
+                        None => {
+                            // Every tag the project holds now, the copies placed so far too.
+                            let used = crate::placement::used_tags(&work);
+                            loop {
+                                next_tag += 1;
+                                let tag = crate::DeviceTag::parse(&format!("-JOIN{next_tag}"))?;
+                                if !used.contains(&tag) {
+                                    break tag;
+                                }
+                            }
+                        }
+                    };
+                    if let Some(slot) = entering.get_mut(j) {
+                        *slot = Some(tag.clone());
+                    }
+                    for (sheet_id, end, right) in [(page.as_str(), *from, true), (page_id.as_str(), to, false)] {
+                        if let Some(sheet) = work.pages.iter_mut().find(|p| p.id == sheet_id) {
+                            put_break(sheet, end, &tag, right);
+                        }
+                    }
+                    out.breaks += 1;
+                }
+            } else if let Some((_, _, ends)) = &before
+                && let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id)
+            {
+                for (from, _, carried, _) in ends {
+                    let Some((j, to)) = left
+                        .iter()
+                        .map(|p| on_page(*p))
+                        .enumerate()
+                        .find(|(_, p)| (p.y - from.y).abs() < 1e-6 && p.x > from.x)
+                    else {
+                        continue;
+                    };
+                    // A joined rail keeps the tag it took at a break before.
+                    if let Some(slot) = entering.get_mut(j) {
+                        *slot = carried.clone();
+                    }
                     let id = sheet.next_id("w");
                     sheet.wires.push(crate::project::Wire {
                         id,
@@ -854,7 +1109,22 @@ pub fn generate_joined(
                     out.joins += 1;
                 }
             }
-            before = Some((page_id.clone(), row, right.into_iter().map(on_page).collect()));
+            // A rail leaving this copy carries the tag of a rail its wires bring in.
+            let through = rails_through(m, &left, &right);
+            before = Some((
+                page_id.clone(),
+                row,
+                right
+                    .into_iter()
+                    .zip(through)
+                    .map(|(p, from)| {
+                        let tee = is_tee(&p);
+                        let p = on_page(p);
+                        let tag = from.iter().find_map(|&j| entering.get(j).cloned().flatten());
+                        (p, p.y - at.y, tag, tee)
+                    })
+                    .collect(),
+            ));
         }
         out.copies += 1;
         match out.macros.iter_mut().find(|(name, _)| *name == m.name) {
@@ -1417,6 +1687,184 @@ mod tests {
         let mut mixed = Project::new("x");
         let done = generate_joined(&mut mixed, &[rail, low], &[], |_| None, PageSize::A3, "Rails", true)?;
         assert_eq!(done.joins, 0);
+        Ok(())
+    }
+
+    /// A rail goes on over a row or page break through a pair of interruption points per rail,
+    /// one tag per rail for all its breaks, the first tag the project does not use.
+    #[test]
+    fn joined_rails_go_on_over_a_row_break_through_interruption_points() -> Result<()> {
+        let free = |x: f64, y: f64| Endpoint::Point { at: Point::new(x, y) };
+        let wire = |id: &str, from: Endpoint, to: Endpoint| Wire {
+            id: id.into(),
+            from,
+            to,
+            via: Vec::new(),
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        };
+        // 250 mm rails: one copy to a row of an A3 page.
+        let rail = Macro {
+            name: "Rail".into(),
+            wires: vec![
+                wire("w1", free(0.0, 10.0), free(250.0, 10.0)),
+                wire("w2", free(0.0, 20.0), free(250.0, 20.0)),
+            ],
+            ..Default::default()
+        };
+        let mut project = Project::new("x");
+        project.devices.insert(DeviceTag::parse("-JOIN1")?, Device::default());
+        let done = generate_joined(
+            &mut project,
+            &vec![rail.clone(); 3],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rails",
+            true,
+        )?;
+        assert_eq!((done.pages.len(), done.joins, done.breaks), (1, 0, 4));
+        let page = project
+            .page(&done.pages[0])
+            .ok_or_else(|| Error::Invalid("page".into()))?;
+        let breaks: Vec<&PlacedSymbol> = page.symbols.iter().filter(|s| s.symbol == BREAK_SYMBOL).collect();
+        assert_eq!(breaks.len(), 8);
+        let tags: BTreeMap<String, usize> = breaks.iter().fold(BTreeMap::new(), |mut n, s| {
+            *n.entry(s.tag.as_ref().map(|t| t.to_string()).unwrap_or_default())
+                .or_default() += 1;
+            n
+        });
+        assert_eq!(
+            tags,
+            BTreeMap::from([("-JOIN2".to_owned(), 4), ("-JOIN3".to_owned(), 4)])
+        );
+        // Every rail end at a break ends on its interruption point's pin; the outer ends stay free.
+        let on_pins = page
+            .wires
+            .iter()
+            .flat_map(|w| [&w.from, &w.to])
+            .filter(|e| matches!(e, Endpoint::Pin { pin, .. } if pin == "1"))
+            .count();
+        assert_eq!(on_pins, 8);
+        for b in &breaks {
+            let ends_here = page.wires.iter().any(|w| {
+                [&w.from, &w.to]
+                    .iter()
+                    .any(|e| matches!(e, Endpoint::Pin { item, .. } if *item == b.id))
+            });
+            assert!(ends_here, "{}", b.id);
+        }
+        // An arrow on a right edge points right; one on a left edge points left.
+        let right = breaks
+            .iter()
+            .filter(|s| s.rotation == crate::geom::Rotation::R270)
+            .count();
+        assert_eq!(right, 4);
+        // A rail whose copies swap its height keeps its one tag at each break: the tags of
+        // the right-hand points of rows 1 and 2, top to bottom, are X Y then Y X.
+        let crossed = Macro {
+            name: "Crossed".into(),
+            wires: vec![
+                wire("w1", free(0.0, 10.0), free(250.0, 20.0)),
+                wire("w2", free(0.0, 20.0), free(250.0, 10.0)),
+            ],
+            ..Default::default()
+        };
+        let mut swapped = Project::new("x");
+        let done = generate_joined(
+            &mut swapped,
+            &vec![crossed; 3],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rails",
+            true,
+        )?;
+        let page = swapped
+            .page(&done.pages[0])
+            .ok_or_else(|| Error::Invalid("page".into()))?;
+        let mut right_side: Vec<(f64, String)> = page
+            .symbols
+            .iter()
+            .filter(|s| s.symbol == BREAK_SYMBOL && s.rotation == crate::geom::Rotation::R270)
+            .map(|s| (s.at.y, s.tag.as_ref().map(|t| t.to_string()).unwrap_or_default()))
+            .collect();
+        right_side.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let tags: Vec<&str> = right_side.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(tags, ["-JOIN1", "-JOIN2", "-JOIN2", "-JOIN1"]);
+        // A rail end that meets another wire's segment (a T) is no open end: no interruption
+        // point parts it from that wire.
+        let tee = Macro {
+            name: "Tee".into(),
+            wires: vec![
+                wire("w1", free(0.0, 10.0), free(250.0, 10.0)),
+                wire("w2", free(250.0, 0.0), free(250.0, 20.0)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(tee_ends(&tee), vec![Point::new(250.0, 10.0)]);
+        let mut teed = Project::new("x");
+        let done = generate_joined(&mut teed, &vec![tee; 2], &[], |_| None, PageSize::A3, "Rails", true)?;
+        assert_eq!(done.breaks, 0);
+        // On one row a T end on the right edge is still joined to the next copy.
+        let short_tee = Macro {
+            name: "Short tee".into(),
+            wires: vec![
+                wire("w1", free(0.0, 10.0), free(40.0, 10.0)),
+                wire("w2", free(40.0, 0.0), free(40.0, 20.0)),
+            ],
+            ..Default::default()
+        };
+        let mut row = Project::new("x");
+        let done = generate_joined(
+            &mut row,
+            &vec![short_tee; 2],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rails",
+            true,
+        )?;
+        assert_eq!((done.joins, done.breaks), (1, 0));
+        let page = row.page(&done.pages[0]).ok_or_else(|| Error::Invalid("page".into()))?;
+        let join = page.wires.last().ok_or_else(|| Error::Invalid("no join".into()))?;
+        let (Endpoint::Point { at: a }, Endpoint::Point { at: b }) = (&join.from, &join.to) else {
+            return Err(Error::Invalid("a join ends on a pin".into()));
+        };
+        assert!((a.y - b.y).abs() < 1e-9 && b.x > a.x, "{a:?} {b:?}");
+        // A tag a placed copy takes is not given to an interruption point.
+        let mut tagged = rail.clone();
+        tagged.symbols.push(PlacedSymbol {
+            id: "s1".into(),
+            symbol: "wc.coil".into(),
+            at: Point::new(100.0, 30.0),
+            rotation: Default::default(),
+            mirror: false,
+            tag: Some(DeviceTag::parse("-JOIN1")?),
+        });
+        let mut own = Project::new("x");
+        let done = generate_joined(&mut own, &vec![tagged; 2], &[], |_| None, PageSize::A3, "Rails", true)?;
+        let page = own.page(&done.pages[0]).ok_or_else(|| Error::Invalid("page".into()))?;
+        let tags_of = |kind: &str| -> BTreeSet<String> {
+            page.symbols
+                .iter()
+                .filter(|s| s.symbol == kind)
+                .filter_map(|s| s.tag.as_ref().map(|t| t.to_string()))
+                .collect()
+        };
+        assert_eq!(tags_of(BREAK_SYMBOL).len(), 2);
+        assert!(
+            tags_of(BREAK_SYMBOL).is_disjoint(&tags_of("wc.coil")),
+            "{:?}",
+            tags_of("wc.coil")
+        );
+        // Without join no break is drawn.
+        let mut plain = Project::new("x");
+        let done = generate_titled(&mut plain, &vec![rail; 3], &[], |_| None, PageSize::A3, "Rails")?;
+        assert_eq!(done.breaks, 0);
         Ok(())
     }
 
