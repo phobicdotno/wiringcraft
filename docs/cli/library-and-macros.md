@@ -263,7 +263,7 @@ Set;kW;Section
   full, or a `page` cell starts one), each such pair of ends (at the same height in their
   copies) gets a pair of interruption points (`wc.interruption`, taken from a library then),
   arrows pointing out of the copies, with one tag per rail for all its breaks: `-JOIN1`,
-  `-JOIN2`, ..., the first the project does not use (a rail that changes height inside a copy keeps its tag). A free end that meets another wire's segment (a T) is no rail end and is not joined. So the rail goes on there, and the
+  `-JOIN2`, ..., the first the project does not use (a rail that changes height inside a copy keeps its tag). A free end that meets another wire's segment (a T) is joined on a row but gets no interruption point at a break. So the rail goes on there, and the
   interruption points show where. Ends at different heights are not joined. Joined copies keep
   10 mm more free at both sides of the page for the interruption points. The output says how
   many wires were added and how many rails were carried over a break.
