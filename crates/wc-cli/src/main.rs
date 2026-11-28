@@ -5145,12 +5145,15 @@ fn run(mut cli: Cli) -> Res<()> {
                             specs.len() - 1
                         }
                     };
-                    for (part, v) in specs[at].spec.parts_mut().into_iter().zip(&given) {
+                    let Some(entry) = specs.get_mut(at) else {
+                        return Err(format!("{name}: the table changed while it was set"));
+                    };
+                    for (part, v) in entry.spec.parts_mut().into_iter().zip(&given) {
                         if let Some(v) = v {
                             *part = wc_core::WireSpec::value(v);
                         }
                     }
-                    if specs[at].spec.is_empty() {
+                    if entry.spec.is_empty() {
                         specs.remove(at);
                         println!("{name}: no values left, taken out of the table");
                     }

@@ -54,9 +54,15 @@ pub fn apply<'s>(
         }
         for (wi, w) in page.wires.iter_mut().enumerate() {
             let own = w.potential.as_deref().map(str::trim).filter(|n| !n.is_empty());
-            let name = own.or_else(|| match net_of.get(&(pi, wi)).map(|n| &nets[*n].names[..]) {
-                Some([one]) => Some(one.as_str()),
-                _ => None,
+            let name = own.or_else(|| {
+                match net_of
+                    .get(&(pi, wi))
+                    .and_then(|n| nets.get(*n))
+                    .map(|net| &net.names[..])
+                {
+                    Some([one]) => Some(one.as_str()),
+                    _ => None,
+                }
             });
             let Some(spec) = name.and_then(|n| spec_for(&specs, n)) else {
                 continue;
