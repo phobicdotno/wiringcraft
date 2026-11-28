@@ -541,6 +541,7 @@ enum Export {
     Drawings,
     Aml,
     WagoConfigurator,
+    CutList,
 }
 
 struct StatusView<'a> {
@@ -1129,6 +1130,9 @@ impl App {
                     open,
                     &open.dir.join("export"),
                 )));
+            }
+            Pending::Export(Export::CutList) if nothing_for_cut_list(open) => {
+                self.dialog = Some(Dialog::Message(export_cut_list_to(open, &open.dir.join("export"))));
             }
             Pending::Marking(options) if !marking_strip_listed(open, &options) => {
                 self.dialog = Some(Dialog::Message(export_wago_marking_to(
@@ -2323,6 +2327,7 @@ impl App {
                 self.dialog = Some(wago_marking_dialog(open, strip));
             }
             Action::ExportWagoConfigurator => self.pending = Some(Pending::Export(Export::WagoConfigurator)),
+            Action::ExportCutList => self.pending = Some(Pending::Export(Export::CutList)),
             Action::ImportWagoConfigurator => self.pending = Some(Pending::WagoList),
             Action::NumberWires => {
                 let done = open.number_wires(wc_core::numbering::Rule::PageColumn);
@@ -5311,6 +5316,11 @@ fn export_whole(open: &Open, kind: Export, pick: PickSave<'_>) -> Option<String>
             export_file(open, "aml"),
             ("AutomationML", &["aml"]),
         ),
+        Export::CutList => (
+            "Export cut list",
+            open.dir.join("export").join("cut-list.csv"),
+            ("CSV list", &["csv"]),
+        ),
         _ => (
             "Export for the WAGO configurator",
             open.dir.join("export").join("wago-configurator.csv"),
@@ -5324,6 +5334,7 @@ fn export_whole(open: &Open, kind: Export, pick: PickSave<'_>) -> Option<String>
     let msg = match kind {
         Export::Pdf(langs) => export_pdf_to(open, &langs, &path),
         Export::Aml => export_aml_to(open, &path),
+        Export::CutList => export_cut_list_to(open, &path),
         _ => export_wago_configurator_to(open, &path),
     };
     Some(note + &msg)
@@ -5344,6 +5355,14 @@ fn report_csv(table: &wc_report::Table, excel: bool) -> String {
 fn write_creating(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d)?;
+    }
+    // A link in the project's export folder (it may come with a cloned project) would have the
+    // export overwrite whatever file it points to.
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::other(format!(
+            "{} is a symbolic link; nothing is written through it",
+            path.display()
+        )));
     }
     std::fs::write(path, bytes)
 }
@@ -6172,6 +6191,53 @@ fn wago_marking_dialog(open: &Open, strip: Option<String>) -> Dialog {
 /// `export/wago-configurator.csv`.
 fn export_wago_configurator(open: &Open) -> String {
     export_wago_configurator_to(open, &open.dir.join("export").join("wago-configurator.csv"))
+}
+
+/// The cut list into the project's export folder, as `wiringcraft export cut-list` writes it.
+fn export_cut_list(open: &Open) -> String {
+    export_cut_list_to(open, &open.dir.join("export").join("cut-list.csv"))
+}
+
+/// Whether no wire can be measured for the cut list (the export then says so without asking
+/// where to save).
+fn nothing_for_cut_list(open: &Open) -> bool {
+    let inputs = wc_report::Inputs {
+        project: &open.project,
+        symbols: &open.symbols,
+        parts: &open.parts,
+    };
+    wc_report::cut_list(&inputs, 0.0).0.rows.is_empty()
+}
+
+/// The cut list (as `export_cut_list` writes it) to the file `path`: `;`-separated with a
+/// leading byte order mark, for Excel and wire processing machines alike.
+fn export_cut_list_to(open: &Open, path: &Path) -> String {
+    let inputs = wc_report::Inputs {
+        project: &open.project,
+        symbols: &open.symbols,
+        parts: &open.parts,
+    };
+    let (t, unmeasured) = wc_report::cut_list(&inputs, 0.0);
+    if t.rows.is_empty() {
+        return format!(
+            "Nothing exported: no wire could be measured ({unmeasured} wires). A wire is measured when \
+             both its ends are devices placed on the same panel layout."
+        );
+    }
+    match write_creating(path, format!("\u{feff}{}", t.to_csv_with(';'))) {
+        Ok(()) => {
+            let mut msg = format!("Exported {} wires to\n{}", t.rows.len(), path.display());
+            if unmeasured > 0 {
+                msg.push_str(&format!(
+                    "\n\n{unmeasured} wires are not in it: an end is on no device, or its devices are not \
+                     on one panel layout."
+                ));
+            }
+            msg.push_str("\n\nThe lengths have no reserve added; `wiringcraft export cut-list --reserve MM` adds one.");
+            msg
+        }
+        Err(e) => format!("Export failed: {e}"),
+    }
 }
 
 /// Whether the project has no terminal strip for the configurator list (the export then says
@@ -8137,6 +8203,25 @@ mod marking_tests {
         let msg = export_whole(&o, Export::Aml, &failed).unwrap();
         assert!(msg.contains("So it goes to the usual place"), "{msg}");
         assert!(usual.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_does_not_write_through_a_link_in_the_export_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("elsewhere.txt");
+        std::fs::write(&target, "keep").unwrap();
+        let link = tmp.path().join("export").join("cut-list.csv");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = write_creating(&link, "new").unwrap_err();
+        assert!(err.to_string().contains("cut-list.csv is a symbolic link"), "{err}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        // A plain file is still replaced.
+        let plain = tmp.path().join("export").join("plain.csv");
+        std::fs::write(&plain, "old").unwrap();
+        write_creating(&plain, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&plain).unwrap(), "new");
     }
 
     #[test]

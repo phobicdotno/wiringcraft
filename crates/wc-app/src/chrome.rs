@@ -70,6 +70,7 @@ const MENUS: &[(&str, &[Option<Action>])] = &[
             Some(Action::ExportAml),
             Some(Action::ExportWagoMarking),
             Some(Action::ExportWagoConfigurator),
+            Some(Action::ExportCutList),
             Some(Action::ImportWagoConfigurator),
             None,
             Some(Action::ImportEplan),

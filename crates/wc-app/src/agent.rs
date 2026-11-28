@@ -622,9 +622,9 @@ pub fn specs() -> Vec<Value> {
         ),
         tool(
             "export",
-            "Export into the project's export folder: pdf (all pages and the reports the project chooses: every report with rows unless Project properties or `pdf-reports` sets a choice), drawings (SVG and DXF per page), aml (AutomationML), wago-marking (WAGO smartScript marker list CSV) or wago-configurator (terminal strips as a WAGO configurator article list CSV).",
+            "Export into the project's export folder: pdf (all pages and the reports the project chooses: every report with rows unless Project properties or `pdf-reports` sets a choice), drawings (SVG and DXF per page), aml (AutomationML), wago-marking (WAGO smartScript marker list CSV), wago-configurator (terminal strips as a WAGO configurator article list CSV) or cut-list (wires with their lengths from the panel layout, by section, colour and type, CSV).",
             json!({
-                "format": {"type": "string", "enum": ["pdf", "drawings", "aml", "wago-marking", "wago-configurator"]},
+                "format": {"type": "string", "enum": ["pdf", "drawings", "aml", "wago-marking", "wago-configurator", "cut-list"]},
                 "lang": {"type": "string", "description": "pdf: print the texts in this language from translations.toml, e.g. \"nb\", or two as \"nb,en\" (default: as drawn). wago-marking: language of the header row and type column: en (default), de or nb."},
                 "kinds": {"type": "array", "items": {"type": "string", "enum": ["terminals", "wires", "devices", "cables"]}, "description": "wago-marking: only these marker kinds (default: all)."},
                 "lines": {"type": "array", "items": {"type": "string", "enum": ["marker", "tag", "description", "location"]}, "description": "wago-marking: the text lines of each marker, one column each (default: marker)."},
@@ -669,7 +669,7 @@ pub fn specs() -> Vec<Value> {
              Panels: panel (new, arrange, step, device, show, list, remove). PLC: rack (list, add, set, remove, card add/set/remove: PLC racks and their cards by slot). \
              Libraries: lib (add, sync, status, update, lock, search, propose). \
              Import: import (symbol-dxf, symbol-svg, symbol-kicad, symbol-qet, footprint-dxf, model-step, parts-csv, parts-bmecat, parts-edz, plc-csv, wago, archive, page-dxf, page-dwg, pdf, eplan, swe, swe-library, aml). \
-             Output: pdf (--page, --report, --lang for a translated print), pdf-reports (the reports pdf prints without --report), drawing (SVG/DXF per page), report, report-layout (show, set, reset: a report's columns, sorting, grouping and title-block values), nets, aml, plc-vars, export (wago-marking, wago-configurator), translations (texts missing a translation, --lang). \
+             Output: pdf (--page, --report, --lang for a translated print), pdf-reports (the reports pdf prints without --report), drawing (SVG/DXF per page), report, report-layout (show, set, reset: a report's columns, sorting, grouping and title-block values), nets, aml, plc-vars, export (wago-marking, wago-configurator, cut-list), translations (texts missing a translation, --lang). \
              Checks and history: check, rules (list, set, off, on: the check rules and library rules the project turns off), inspect (another tool's archive), vcs (init, commit, branch, switch, merge, log, changes, page-log), comment (add, reply, resolve, reopen, remove, list). \
              Use [\"--help\"] or [\"<command>\", \"--help\"] for the arguments.",
             json!({"args": {"type": "array", "items": {"type": "string"}, "description": "Arguments, e.g. [\"plc-vars\", \"export/io.st\"]. The project folder is passed for you."}}),
@@ -2304,6 +2304,7 @@ impl App {
                         crate::export_wago_marking(open, &options)
                     }
                     "wago-configurator" => crate::export_wago_configurator(open),
+                    "cut-list" => crate::export_cut_list(open),
                     f => return Err(format!("Unknown format {f}.")),
                 })
             }
@@ -8488,6 +8489,42 @@ mod tests {
         let closed = view(&mut a);
         assert_eq!(closed["auto_wire"], json!(true));
         assert_eq!(closed["grid"], json!(false));
+    }
+
+    #[test]
+    fn the_assistant_exports_a_cut_list_from_the_panel_layout() {
+        let (_tmp, mut a) = app(vec![]);
+        let file = a.open.as_ref().unwrap().dir.join("export").join("cut-list.csv");
+        let m = call(&mut a, "export", json!({"format": "cut-list"})).unwrap();
+        assert!(m.starts_with("Nothing exported"), "{m}");
+        assert!(!file.exists());
+        let open = a.open.as_mut().unwrap();
+        let a1 = open.place(1, "wc.coil", Point::new(50.0, 50.0)).unwrap();
+        let b1 = open.place(1, "wc.coil", Point::new(90.0, 50.0)).unwrap();
+        let pin = |item: &str| wc_core::Endpoint::Pin {
+            item: item.into(),
+            pin: "A1".into(),
+        };
+        open.add_wire(1, pin(&a1), pin(&b1), Vec::new());
+        let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 800.0);
+        for (id, x) in [(&a1, 100.0), (&b1, 250.0)] {
+            panel.items.push(wc_core::panel::PanelItem::Device {
+                tag: open.project.pages[1].symbol(id).and_then(|s| s.tag.clone()).unwrap(),
+                at: Point::new(x, 100.0),
+                width: 20.0,
+                height: 40.0,
+                rotation: Default::default(),
+            });
+        }
+        open.project.panels.push(panel);
+        let m = call(&mut a, "export", json!({"format": "cut-list"})).unwrap();
+        assert!(m.starts_with("Exported 1 wires"), "{m}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.starts_with("\u{feff}Wire;From;To;Section;Colour;Type;Length"),
+            "{text}"
+        );
+        assert!(text.lines().nth(1).is_some_and(|l| l.ends_with(";150")), "{text}");
     }
 
     #[test]

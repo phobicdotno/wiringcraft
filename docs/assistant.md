@@ -145,7 +145,7 @@ them show on the canvas as they happen.
 | `report_layouts` | Get, set or reset report layouts. |
 | `panels` | Get, create, arrange, delete or replace cabinet panel layouts. |
 | `library` | Library status, or take newer library versions. |
-| `export` | Export PDF, SVG and DXF drawings, AutomationML, WAGO marking or WAGO configurator lists. |
+| `export` | Export PDF, SVG and DXF drawings, AutomationML, WAGO marking or WAGO configurator lists, or a cut list. |
 | `versions` | Save, commit, branch, version history and page history. |
 | `undo` | Undo or redo the last change. |
 | `open_project` | Open a project folder, or create a new one. |
