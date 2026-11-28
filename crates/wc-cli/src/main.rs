@@ -614,9 +614,10 @@ enum ExportCmd {
     CutList {
         /// The CSV file to write.
         out: PathBuf,
-        /// Added to each wire, in mm (the loops at its two ends).
-        #[arg(long, default_value_t = 0.0)]
-        reserve: f64,
+        /// Added to each wire, in mm (the loops at its two ends). Default: the project's
+        /// reserve (`panel reserve`), else 0.
+        #[arg(long)]
+        reserve: Option<f64>,
     },
 }
 
@@ -815,9 +816,21 @@ enum PanelCmd {
     Lengths {
         /// Only wires on this layout's plate.
         id: Option<String>,
-        /// Added to each wire, in mm (the loops at its two ends).
-        #[arg(long, default_value_t = 0.0)]
-        reserve: f64,
+        /// Added to each wire, in mm (the loops at its two ends). Default: the project's
+        /// reserve (`panel reserve`), else 0.
+        #[arg(long)]
+        reserve: Option<f64>,
+    },
+    /// The length added to every wire on the cut list and in `panel lengths` for the loops at
+    /// its two ends, kept in `project.toml`. With no length it prints the reserve; `--clear`
+    /// removes it (0 mm).
+    Reserve {
+        /// The reserve in mm, 0 or more.
+        #[arg(conflicts_with = "clear")]
+        mm: Option<f64>,
+        /// Remove the project's reserve.
+        #[arg(long)]
+        clear: bool,
     },
     /// Delete a layout.
     Remove {
@@ -3388,9 +3401,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     {
                         return Err(format!("no panel {id:?}"));
                     }
-                    if !reserve.is_finite() || reserve < 0.0 {
-                        return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
-                    }
+                    let reserve = reserve_or_project(reserve, &p)?;
                     let (lengths, unmeasured) = wc_core::wire_length::wire_lengths(&p, reserve, id.as_deref());
                     let number = |page: &str| {
                         p.pages
@@ -3429,6 +3440,24 @@ fn run(mut cli: Cli) -> Res<()> {
                             x.height,
                             x.device_tags().len()
                         );
+                    }
+                    return Ok(());
+                }
+                PanelCmd::Reserve { mm, clear } => {
+                    let chosen = match mm {
+                        Some(mm) => Some(Some(check_reserve(mm).map_err(|e| e.replace("--reserve ", ""))?)),
+                        None if clear => Some(None),
+                        None => None,
+                    };
+                    if let Some(chosen) = chosen
+                        && p.meta.wire_reserve != chosen
+                    {
+                        p.meta.wire_reserve = chosen;
+                        save(dir, &p)?;
+                    }
+                    match p.meta.wire_reserve {
+                        Some(_) => println!("{} mm", p.meta.reserve()),
+                        None => println!("no reserve: 0 mm"),
                     }
                     return Ok(());
                 }
@@ -5208,10 +5237,11 @@ fn run(mut cli: Cli) -> Res<()> {
             println!("wrote {} ({} markers)", out.display(), done.markers);
         }
         Cmd::Export(ExportCmd::CutList { out, reserve }) => {
-            if !reserve.is_finite() || reserve < 0.0 {
-                return Err(format!("--reserve {reserve}: give a length of 0 mm or more"));
+            if let Some(r) = reserve {
+                check_reserve(r)?;
             }
             let p = load(dir)?;
+            let reserve = reserve_or_project(reserve, &p)?;
             // Pin descriptions come from the symbols; a missing copy leaves them out, so it is
             // warned about as `report` does.
             let (symbols, missing) = store::vendored_symbols(dir, &p);
@@ -7094,6 +7124,20 @@ fn pdf_report_names(names: &[String]) -> Result<Vec<String>, String> {
 
 /// The reports `names` asks for, in order. A report named twice (or named besides `all`) is
 /// kept once, where it is first asked for, so it does not print twice.
+/// A reserve given on the command line: a length of 0 mm or more.
+fn check_reserve(mm: f64) -> Res<f64> {
+    if mm.is_finite() && mm >= 0.0 {
+        Ok(mm)
+    } else {
+        Err(format!("--reserve {mm}: give a length of 0 mm or more"))
+    }
+}
+
+/// The reserve `--reserve` gives, else the project's (`panel reserve`).
+fn reserve_or_project(reserve: Option<f64>, p: &Project) -> Res<f64> {
+    reserve.map_or(Ok(p.meta.reserve()), check_reserve)
+}
+
 fn report_kinds(names: &[String]) -> Result<Vec<wc_report::Kind>, String> {
     let mut out = Vec::new();
     for n in names {

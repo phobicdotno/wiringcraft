@@ -496,7 +496,8 @@ pub enum Kind {
     Contents,
     Locations,
     Networks,
-    /// The cut list for wire processing ([`cut_list`], without a reserve).
+    /// The cut list for wire processing ([`cut_list`], with the project's reserve,
+    /// [`wc_core::project::ProjectMeta::reserve`]).
     CutList,
 }
 
@@ -758,7 +759,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Contents => contents(i),
         Kind::Locations => location_list(i),
         Kind::Networks => network_list(i),
-        Kind::CutList => cut_list(i, 0.0).0,
+        Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
     }
 }
 

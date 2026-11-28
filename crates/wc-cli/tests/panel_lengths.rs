@@ -104,7 +104,8 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     );
     // The end treatments, stored trimmed.
     assert_eq!(&row[7..], ["ferrule 1.5 mm² 8 mm", "ring lug M5"], "{text}");
-    // The same list as a report, without a reserve; the PDF prints it only when named.
+    // The same list as a report, with the project's reserve (none yet); the PDF prints it only
+    // when named.
     let out = run(&dir, &["report", "cut-list", "--format", "csv"])?;
     assert!(out.contains("From end"), "{out}");
     assert!(out.contains(&format!("{plain}")), "{out}");
@@ -122,6 +123,38 @@ fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     assert!(!pdf(&[])?.contains(&hex), "not printed unnamed");
     assert!(!pdf(&["--report", "all"])?.contains(&hex), "not in all");
     assert!(pdf(&["--report", "cut-list"])?.contains(&hex), "printed when named");
+
+    // The project's reserve: printed, used when --reserve is left out, and cleared.
+    assert_eq!(run(&dir, &["panel", "reserve"])?.trim(), "no reserve: 0 mm");
+    assert_eq!(run(&dir, &["panel", "reserve", "120"])?.trim(), "120 mm");
+    assert!(run(&dir, &["panel", "reserve", "--", "-5"]).is_err());
+    let length = |out: &str| -> Result<f64, Box<dyn std::error::Error>> {
+        Ok(out
+            .lines()
+            .next()
+            .ok_or("no line")?
+            .split('\t')
+            .nth(5)
+            .ok_or("no length")?
+            .parse()?)
+    };
+    let with = length(&run(&dir, &["panel", "lengths"])?)?;
+    assert!((with - plain - 120.0).abs() < 1.0, "{with}");
+    let given = length(&run(&dir, &["panel", "lengths", "--reserve", "0"])?)?;
+    assert!((given - plain).abs() < 1.0, "--reserve wins: {given}");
+    run(&dir, &["export", "cut-list", csv.to_str().ok_or("path")?])?;
+    let text = std::fs::read_to_string(&csv)?;
+    let row: Vec<String> = text
+        .lines()
+        .nth(1)
+        .ok_or("no row")?
+        .split(';')
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(row[6], format!("{}", plain + 120.0), "{text}");
+    let out = run(&dir, &["report", "cut-list", "--format", "csv"])?;
+    assert!(out.contains(&format!("{}", plain + 120.0)), "{out}");
+    assert_eq!(run(&dir, &["panel", "reserve", "--clear"])?.trim(), "no reserve: 0 mm");
     assert!(
         run(
             &dir,

@@ -29,7 +29,7 @@ wiringcraft report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep ,|;]
 | `plc-cards` | the PLC cards by rack and slot, channel by channel (see `wiringcraft rack`) |
 | `locations` | the locations (`+` part of the tags) and how many devices each holds |
 | `networks` | the network ports of devices: network, address, station, port, cable |
-| `cut-list` | the cut list for wire processing, as [`export cut-list`](#export-cut-list) writes it without a reserve |
+| `cut-list` | the cut list for wire processing, as [`export cut-list`](#export-cut-list) writes it, with the project's reserve (`panel reserve`) |
 
 `--format` picks the output:
 
@@ -218,7 +218,7 @@ A cut list for wire processing: one row per wire whose length the panel layouts 
 ends, cross-section, colour, type, length in mm and the end treatment at each end (`From end`,
 `To end`: a ferrule or lug, from `wire --from-end/--to-end`). Rows are grouped by cross-section,
 colour and type, so each spool is cut in one go, longest first. `--reserve` adds a length to every wire
-for the loops at its ends (0 by default). Wires that cannot be measured (an end in a junction, or
+for the loops at its ends (default: the project's reserve, `panel reserve`, else 0). Wires that cannot be measured (an end in a junction, or
 devices not on one plate) are left out and counted. The file is semicolon-separated UTF-8 with a
 byte order mark, for Excel; cells that a spreadsheet could run as a formula (an end such as
 `-K1:A1`) are written with a leading `'`, as in the other exports.

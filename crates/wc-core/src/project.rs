@@ -91,6 +91,18 @@ pub struct ProjectMeta {
     /// report that has rows); an empty list prints none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_reports: Option<Vec<String>>,
+    /// The length in mm added to every wire on the cut list for the loops at its two ends
+    /// (`wiringcraft panel reserve`). `None` adds nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_reserve: Option<f64>,
+}
+
+impl ProjectMeta {
+    /// The cut list's reserve in mm: [`ProjectMeta::wire_reserve`], or 0 when it is unset, or
+    /// not a length of 0 or more (a hand-edited `project.toml`).
+    pub fn reserve(&self) -> f64 {
+        self.wire_reserve.filter(|r| r.is_finite() && *r >= 0.0).unwrap_or(0.0)
+    }
 }
 
 /// The project's logo: a JPEG or PNG file in the project folder. The title block shows it in
@@ -881,6 +893,7 @@ impl ProjectMeta {
             racks: Vec::new(),
             networks: Vec::new(),
             pdf_reports: None,
+            wire_reserve: None,
         }
     }
 

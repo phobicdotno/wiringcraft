@@ -8533,6 +8533,12 @@ mod tests {
             "{text}"
         );
         assert!(text.lines().nth(1).is_some_and(|l| l.ends_with(";150;;")), "{text}");
+        // The project's reserve is added to each length.
+        a.open.as_mut().unwrap().project.meta.wire_reserve = Some(100.0);
+        let m = call(&mut a, "export", json!({"format": "cut-list"})).unwrap();
+        assert!(m.contains("reserve of 100 mm"), "{m}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.lines().nth(1).is_some_and(|l| l.ends_with(";250;;")), "{text}");
     }
 
     #[test]
