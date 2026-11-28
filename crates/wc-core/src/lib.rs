@@ -23,6 +23,7 @@ pub mod panel;
 pub mod part;
 pub mod placement;
 pub mod plc_rack;
+pub mod potential_spec;
 pub mod project;
 pub mod report_layout;
 pub mod review;

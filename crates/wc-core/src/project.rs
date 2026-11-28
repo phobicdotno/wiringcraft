@@ -95,6 +95,10 @@ pub struct ProjectMeta {
     /// (`wiringcraft panel reserve`). `None` adds nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire_reserve: Option<f64>,
+    /// Wire values by potential (`[[potential_spec]]`): the cross-section, colour, type and end
+    /// treatments the wires of a potential get ([`crate::potential_spec`]).
+    #[serde(default, rename = "potential_spec", skip_serializing_if = "Vec::is_empty")]
+    pub potential_specs: Vec<crate::potential_spec::PotentialSpec>,
 }
 
 impl ProjectMeta {
@@ -894,6 +898,7 @@ impl ProjectMeta {
             networks: Vec::new(),
             pdf_reports: None,
             wire_reserve: None,
+            potential_specs: Vec::new(),
         }
     }
 
