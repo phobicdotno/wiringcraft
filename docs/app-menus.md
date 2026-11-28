@@ -29,7 +29,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **AutomationML**: export devices, part data and connections as AutomationML.
 - **WAGO marking**: export terminal, wire, device and cable markers for WAGO smartScript (CSV).
 - **WAGO configurator**: export terminal strips with jumpers, accessories and rails for the WAGO configurator (CSV).
-- **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set with `wiringcraft panel reserve MM`, for example `panel reserve 150`).
+- **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set in Project properties (Cut list reserve per wire) or with `wiringcraft panel reserve MM`).
 - **WAGO articles back**: read a WAGO configurator list with the chosen articles back onto the terminals and strips.
 - ---
 - **EPLAN project**: import an EPLAN Electric P8 project (`.elk` or a zip of it).

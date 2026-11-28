@@ -4167,6 +4167,9 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         (Some("rules"), Some("list")) => true,
         // `pdf-reports` with names or `--clear` changes the choice; alone it prints it.
         (Some("pdf-reports"), None) => true,
+        // Wire lengths only read; the reserve alone is printed, with a length or `--clear` set.
+        (Some("panel"), Some("lengths")) => true,
+        (Some("panel"), Some("reserve")) => arg(2).is_none(),
         (
             Some(
                 "page" | "panel" | "location" | "jumper" | "strip" | "macro" | "revision" | "template" | "lib"
@@ -11871,6 +11874,12 @@ mod tests {
         // The PDF report choice prints alone, but setting or clearing it is a change.
         assert!(classify(&["pdf-reports"]).is_none());
         for words in [&["pdf-reports", "parts"][..], &["pdf-reports", "--clear"]] {
+            assert!(classify(words).is_some(), "{words:?}");
+        }
+        // So do wire lengths and the reserve, which is set with a length or cleared.
+        assert!(classify(&["panel", "lengths", "--reserve", "100"]).is_none());
+        assert!(classify(&["panel", "reserve"]).is_none());
+        for words in [&["panel", "reserve", "100"][..], &["panel", "reserve", "--clear"]] {
             assert!(classify(words).is_some(), "{words:?}");
         }
     }

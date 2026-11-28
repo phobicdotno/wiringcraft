@@ -81,6 +81,10 @@ enum Dialog {
         /// Names in the stored choice that are no report (a hand-edited `project.toml`): the
         /// dialog says so, and OK saves the choice it shows in their place.
         pdf_reports_unknown: Vec<String>,
+        /// The cut list's reserve per wire in mm, as typed (empty: none), and as loaded; left
+        /// alone on OK while unchanged.
+        reserve: String,
+        loaded_reserve: String,
     },
     /// The cover page form: changes show on the page as they are typed; `since` is the undo
     /// mark from when it opened, so OK keeps them as one undo step and Cancel takes them back.
@@ -2198,6 +2202,8 @@ impl App {
                         .as_ref()
                         .map(|_| pdf_report_kinds(&open.project.meta)),
                     pdf_reports_unknown: pdf_report_choice(&open.project.meta).1,
+                    reserve: reserve_text(open.project.meta.wire_reserve),
+                    loaded_reserve: reserve_text(open.project.meta.wire_reserve),
                 });
             }
             Action::CoverPage => {
@@ -3301,6 +3307,8 @@ impl App {
                     pdf_reports,
                     loaded_pdf_reports,
                     pdf_reports_unknown,
+                    reserve,
+                    loaded_reserve,
                 } => {
                     egui::Grid::new("projprops")
                         .num_columns(2)
@@ -3398,7 +3406,13 @@ impl App {
                         .checkbox(&mut choose, "Print only these reports (otherwise every report with rows)")
                         .changed()
                     {
-                        *pdf_reports = choose.then(|| wc_report::Kind::ALL.to_vec());
+                        // The reports Export PDF prints now: the cut list only when chosen.
+                        *pdf_reports = choose.then(|| {
+                            wc_report::Kind::ALL
+                                .into_iter()
+                                .filter(|k| k.printed_unnamed())
+                                .collect()
+                        });
                     }
                     if !pdf_reports_unknown.is_empty() {
                         ui.colored_label(
@@ -3425,11 +3439,21 @@ impl App {
                             }
                         });
                     }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Cut list reserve per wire (mm)");
+                        ui.add(egui::TextEdit::singleline(reserve).hint_text("0").desired_width(60.0))
+                            .on_hover_text("Added to every wire's length on the cut list, for the loops at its two ends");
+                    });
                     let rev_bad = self
                         .open
                         .as_ref()
                         .and_then(|o| o.revision_draft_problem(loaded_revisions, revisions));
-                    let bad = wc_core::project::location_rows(locations).err().or(rev_bad);
+                    let reserve_bad = parse_reserve(reserve).err();
+                    let bad = wc_core::project::location_rows(locations)
+                        .err()
+                        .or(rev_bad)
+                        .or(reserve_bad);
                     if let Some(why) = &bad {
                         ui.colored_label(theme::Theme::of(ui.ctx()).error, why);
                     }
@@ -3445,6 +3469,7 @@ impl App {
                             let r = (revisions != loaded_revisions).then(|| revisions.clone());
                             let loaded = loaded_revisions.clone();
                             let pdf = pdf_choice_change(pdf_reports, loaded_pdf_reports, pdf_reports_unknown);
+                            let res = (reserve != loaded_reserve).then(|| parse_reserve(reserve).ok()).flatten();
                             then = Some(Box::new(move |app: &mut App| {
                                 let Some(o) = app.open.as_mut() else {
                                     return;
@@ -3452,7 +3477,7 @@ impl App {
                                 // Checked again: a sync may have come in since the dialog was drawn.
                                 if let Some(why) = r.as_deref().and_then(|r| o.revision_draft_problem(&loaded, r)) {
                                     app.ed.message = why;
-                                } else if let Err(e) = o.set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf) {
+                                } else if let Err(e) = o.set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, res) {
                                     app.ed.message = e;
                                 }
                             }));
@@ -5725,6 +5750,26 @@ fn pdf_report_kinds(meta: &wc_core::project::ProjectMeta) -> Vec<wc_report::Kind
     pdf_report_choice(meta).0
 }
 
+/// The project's cut list reserve as the Project properties field shows it: empty for none.
+fn reserve_text(reserve: Option<f64>) -> String {
+    reserve.map(|r| r.to_string()).unwrap_or_default()
+}
+
+/// The Project properties reserve field as typed: empty for none, else a length of 0 mm or
+/// more (a decimal comma is read as a point).
+fn parse_reserve(text: &str) -> Result<Option<f64>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match text.replace(',', ".").parse::<f64>() {
+        Ok(mm) if mm.is_finite() && mm >= 0.0 => Ok(Some(mm)),
+        _ => Err(format!(
+            "Cut list reserve {text:?}: give a length in mm, 0 or more, or leave it empty."
+        )),
+    }
+}
+
 /// The reports `meta.pdf_reports` names, as [`pdf_report_kinds`] takes them, and the names
 /// that are no report (a hand-edited `project.toml`), which Export PDF refuses.
 fn pdf_report_choice(meta: &wc_core::project::ProjectMeta) -> (Vec<wc_report::Kind>, Vec<String>) {
@@ -6243,7 +6288,7 @@ fn export_cut_list_to(open: &Open, path: &Path) -> String {
                 ));
             } else {
                 msg.push_str(
-                    "\n\nThe lengths have no reserve added; `wiringcraft panel reserve MM` sets one for the project.",
+                    "\n\nThe lengths have no reserve added; Project properties (or `wiringcraft panel reserve MM`) sets one for the project.",
                 );
             }
             msg
@@ -10245,6 +10290,42 @@ mod nudge_tests {
         assert_eq!(o.project.pages[app.ed.page].id, shown);
     }
 
+    /// Project properties' cut list reserve: typed as text, empty for none, one undo step, and
+    /// refused when it is no length of 0 mm or more.
+    #[test]
+    fn project_properties_keep_the_cut_list_reserve() {
+        assert_eq!(parse_reserve(" "), Ok(None));
+        assert_eq!(parse_reserve("150"), Ok(Some(150.0)));
+        assert_eq!(parse_reserve(" 12,5 "), Ok(Some(12.5)));
+        for bad in ["-1", "ten", "inf", "NaN"] {
+            assert!(parse_reserve(bad).is_err(), "{bad}");
+        }
+        assert_eq!(reserve_text(None), "");
+        assert_eq!(reserve_text(Some(12.5)), "12.5");
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let o = app.open.as_mut().unwrap();
+        let before = o.project.clone();
+        let name = o.project.meta.name.clone();
+        let fields = form_fields(&o.project.meta.title_block);
+        o.set_project_props_with(&name, &fields, None, None, None, Some(Some(150.0)))
+            .unwrap();
+        assert_eq!(o.project.meta.reserve(), 150.0);
+        // Left out, it stays; a negative one is refused and nothing changes.
+        o.set_project_props(&name, &fields, None, None).unwrap();
+        assert_eq!(o.project.meta.wire_reserve, Some(150.0));
+        assert!(
+            o.set_project_props_with(&name, &fields, None, None, None, Some(Some(-1.0)))
+                .is_err()
+        );
+        assert_eq!(o.project.meta.wire_reserve, Some(150.0));
+        o.set_project_props_with(&name, &fields, None, None, None, Some(None))
+            .unwrap();
+        assert_eq!(o.project.meta.wire_reserve, None);
+        assert!(o.undo());
+        assert!(o.undo());
+        assert_eq!(o.project, before);
+    }
+
     /// Project properties' report choice: Export PDF prints those reports in their order,
     /// every report without one, and the choice is one undo step (#1882).
     #[test]
@@ -10264,7 +10345,7 @@ mod nudge_tests {
             "terminals".to_owned(),
             "nonsense".to_owned(),
         ];
-        o.set_project_props_with(&name, &fields, None, None, Some(Some(chosen)))
+        o.set_project_props_with(&name, &fields, None, None, Some(Some(chosen)), None)
             .unwrap();
         assert_eq!(pdf_report_kinds(&o.project.meta), [Kind::Terminals, Kind::Parts]);
         // The name that is no report is what Export PDF refuses.
@@ -10329,7 +10410,8 @@ mod nudge_tests {
         let shown = Some(shown);
         let change = pdf_choice_change(&shown, &shown, &unknown);
         assert_eq!(change, Some(Some(vec!["parts".to_owned()])));
-        o.set_project_props_with(&name, &fields, None, None, change).unwrap();
+        o.set_project_props_with(&name, &fields, None, None, change, None)
+            .unwrap();
         assert_eq!(o.project.meta.pdf_reports, Some(vec!["parts".into()]));
         assert!(o.undo());
         assert_eq!(o.project.meta.pdf_reports, before.meta.pdf_reports);
