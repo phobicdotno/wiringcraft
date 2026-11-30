@@ -5987,7 +5987,7 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
 
 #[test]
 fn check_warns_about_a_device_deeper_than_its_enclosure() {
-    use wc_core::panel::{Enclosure, Panel, PanelItem};
+    use wc_core::panel::{Enclosure, Panel};
     let (mut p, s, _) = fixture();
     let tag = |t: &str| {
         let Ok(tag) = DeviceTag::parse(t) else {
