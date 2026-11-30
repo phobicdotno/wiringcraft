@@ -6534,14 +6534,19 @@ fn saves_project(a: Action) -> bool {
 }
 
 /// A value typed in a field (a Properties field, say) is entered when the field is left or on
-/// Enter. When this frame's actions save the project, or open another one (which asks about
-/// unsaved changes, #1019), while a field still has the keyboard (Ctrl+S typed in it), that
+/// Enter. When this frame's actions save the project, open another one (which asks about
+/// unsaved changes, #1019) or copy the panel layout shown, while a field still has the keyboard (Ctrl+S typed in it), that
 /// action and those after it are taken out of `actions` and returned, to wait one frame: the
 /// field keeps the keyboard for this frame, so text typed in the same frame as Ctrl+S still
 /// reaches it. `App::update` takes them up in the next frame
 /// with [`enter_typed_value`] (#932).
 fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>) -> Vec<Action> {
-    let Some(at) = actions.iter().position(|a| saves_project(*a) || *a == Action::Open) else {
+    // Copy panel layout copies the layout as the project has it, so a value typed in its
+    // fields is entered first.
+    let Some(at) = actions
+        .iter()
+        .position(|a| saves_project(*a) || matches!(*a, Action::Open | Action::CopyPanel))
+    else {
         return Vec::new();
     };
     if ctx.memory(|m| m.focused()).is_none() {
@@ -11297,6 +11302,22 @@ mod nudge_tests {
         assert!(o.undo());
         assert!(o.undo());
         assert_eq!(o.project, before);
+    }
+
+    /// Copy panel layout waits a frame while a field has the keyboard, so a location typed in
+    /// the layout's properties is entered before the copy takes it.
+    #[test]
+    fn copy_panel_layout_waits_for_a_typed_value() {
+        let ctx = egui::Context::default();
+        let mut actions = vec![Action::ZoomIn, Action::CopyPanel];
+        assert!(
+            wait_for_typed_value(&ctx, &mut actions).is_empty(),
+            "no field has the keyboard"
+        );
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("location")));
+        let waits = wait_for_typed_value(&ctx, &mut actions);
+        assert_eq!(waits, [Action::CopyPanel]);
+        assert_eq!(actions, [Action::ZoomIn]);
     }
 
     /// Copy panel layout adds a layout with the shown one's plate and location but none of its
