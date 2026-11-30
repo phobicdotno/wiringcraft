@@ -94,6 +94,9 @@ enum Dialog {
         /// alone on OK while unchanged.
         reserve: String,
         loaded_reserve: String,
+        /// The ducts' depth in mm, as typed (empty: 60 mm), and as loaded.
+        depth: String,
+        loaded_depth: String,
     },
     /// The cover page form: changes show on the page as they are typed; `since` is the undo
     /// mark from when it opened, so OK keeps them as one undo step and Cancel takes them back.
@@ -2213,6 +2216,8 @@ impl App {
                     pdf_reports_unknown: pdf_report_choice(&open.project.meta).1,
                     reserve: reserve_text(open.project.meta.wire_reserve),
                     loaded_reserve: reserve_text(open.project.meta.wire_reserve),
+                    depth: reserve_text(open.project.meta.duct_depth),
+                    loaded_depth: reserve_text(open.project.meta.duct_depth),
                 });
             }
             Action::CoverPage => {
@@ -3413,6 +3418,8 @@ impl App {
                     pdf_reports_unknown,
                     reserve,
                     loaded_reserve,
+                    depth,
+                    loaded_depth,
                 } => {
                     egui::Grid::new("projprops")
                         .num_columns(2)
@@ -3549,15 +3556,22 @@ impl App {
                         ui.add(egui::TextEdit::singleline(reserve).hint_text("0").desired_width(60.0))
                             .on_hover_text("Added to every wire's length on the cut list, for the loops at its two ends");
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("Wire duct depth (mm)");
+                        ui.add(egui::TextEdit::singleline(depth).hint_text("60").desired_width(60.0))
+                            .on_hover_text("How deep the wire ducts are, for how full they are (panel view, project check)");
+                    });
                     let rev_bad = self
                         .open
                         .as_ref()
                         .and_then(|o| o.revision_draft_problem(loaded_revisions, revisions));
                     let reserve_bad = parse_reserve(reserve).err();
+                    let depth_bad = parse_depth(depth).err();
                     let bad = wc_core::project::location_rows(locations)
                         .err()
                         .or(rev_bad)
-                        .or(reserve_bad);
+                        .or(reserve_bad)
+                        .or(depth_bad);
                     if let Some(why) = &bad {
                         ui.colored_label(theme::Theme::of(ui.ctx()).error, why);
                     }
@@ -3573,7 +3587,10 @@ impl App {
                             let r = (revisions != loaded_revisions).then(|| revisions.clone());
                             let loaded = loaded_revisions.clone();
                             let pdf = pdf_choice_change(pdf_reports, loaded_pdf_reports, pdf_reports_unknown);
-                            let res = (reserve != loaded_reserve).then(|| parse_reserve(reserve).ok()).flatten();
+                            let panel = state::PanelSettings {
+                                wire_reserve: (reserve != loaded_reserve).then(|| parse_reserve(reserve).ok()).flatten(),
+                                duct_depth: (depth != loaded_depth).then(|| parse_depth(depth).ok()).flatten(),
+                            };
                             then = Some(Box::new(move |app: &mut App| {
                                 let Some(o) = app.open.as_mut() else {
                                     return;
@@ -3581,7 +3598,7 @@ impl App {
                                 // Checked again: a sync may have come in since the dialog was drawn.
                                 if let Some(why) = r.as_deref().and_then(|r| o.revision_draft_problem(&loaded, r)) {
                                     app.ed.message = why;
-                                } else if let Err(e) = o.set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, res) {
+                                } else if let Err(e) = o.set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, panel) {
                                     app.ed.message = e;
                                 }
                             }));
@@ -5913,6 +5930,21 @@ fn parse_reserve(text: &str) -> Result<Option<f64>, String> {
         Ok(mm) if mm.is_finite() && mm >= 0.0 => Ok(Some(mm)),
         _ => Err(format!(
             "Cut list reserve {text:?}: give a length in mm, 0 or more, or leave it empty."
+        )),
+    }
+}
+
+/// The Project properties duct depth field as typed: empty for none (60 mm), else a depth above
+/// 0 mm (a decimal comma is read as a point).
+fn parse_depth(text: &str) -> Result<Option<f64>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match text.replace(',', ".").parse::<f64>() {
+        Ok(mm) if mm.is_finite() && mm > 0.0 => Ok(Some(mm)),
+        _ => Err(format!(
+            "Wire duct depth {text:?}: give a depth in mm above 0, or leave it empty for 60 mm."
         )),
     }
 }
@@ -10579,20 +10611,85 @@ mod nudge_tests {
         let before = o.project.clone();
         let name = o.project.meta.name.clone();
         let fields = form_fields(&o.project.meta.title_block);
-        o.set_project_props_with(&name, &fields, None, None, None, Some(Some(150.0)))
-            .unwrap();
+        o.set_project_props_with(
+            &name,
+            &fields,
+            None,
+            None,
+            None,
+            state::PanelSettings {
+                wire_reserve: Some(Some(150.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(o.project.meta.reserve(), 150.0);
         // Left out, it stays; a negative one is refused and nothing changes.
         o.set_project_props(&name, &fields, None, None).unwrap();
         assert_eq!(o.project.meta.wire_reserve, Some(150.0));
         assert!(
-            o.set_project_props_with(&name, &fields, None, None, None, Some(Some(-1.0)))
-                .is_err()
+            o.set_project_props_with(
+                &name,
+                &fields,
+                None,
+                None,
+                None,
+                state::PanelSettings {
+                    wire_reserve: Some(Some(-1.0)),
+                    ..Default::default()
+                }
+            )
+            .is_err()
         );
         assert_eq!(o.project.meta.wire_reserve, Some(150.0));
-        o.set_project_props_with(&name, &fields, None, None, None, Some(None))
-            .unwrap();
+        o.set_project_props_with(
+            &name,
+            &fields,
+            None,
+            None,
+            None,
+            state::PanelSettings {
+                wire_reserve: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(o.project.meta.wire_reserve, None);
+        assert!(o.undo());
+        assert!(o.undo());
+        assert_eq!(o.project, before);
+    }
+
+    /// Project properties' duct depth: empty for 60 mm, above 0 mm, one undo step.
+    #[test]
+    fn project_properties_keep_the_duct_depth() {
+        assert_eq!(parse_depth(""), Ok(None));
+        assert_eq!(parse_depth(" 80 "), Ok(Some(80.0)));
+        assert_eq!(parse_depth("72,5"), Ok(Some(72.5)));
+        for bad in ["0", "-5", "deep", "inf"] {
+            assert!(parse_depth(bad).is_err(), "{bad}");
+        }
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let o = app.open.as_mut().unwrap();
+        let before = o.project.clone();
+        let name = o.project.meta.name.clone();
+        let fields = form_fields(&o.project.meta.title_block);
+        let depth = |d: Option<f64>| state::PanelSettings {
+            duct_depth: Some(d),
+            ..Default::default()
+        };
+        o.set_project_props_with(&name, &fields, None, None, None, depth(Some(80.0)))
+            .unwrap();
+        assert_eq!(o.project.meta.duct_depth(), 80.0);
+        assert!(
+            o.set_project_props_with(&name, &fields, None, None, None, depth(Some(0.0)))
+                .is_err()
+        );
+        o.set_project_props(&name, &fields, None, None).unwrap();
+        assert_eq!(o.project.meta.duct_depth, Some(80.0));
+        o.set_project_props_with(&name, &fields, None, None, None, depth(None))
+            .unwrap();
+        assert_eq!(o.project.meta.duct_depth(), 60.0);
         assert!(o.undo());
         assert!(o.undo());
         assert_eq!(o.project, before);
@@ -10617,8 +10714,15 @@ mod nudge_tests {
             "terminals".to_owned(),
             "nonsense".to_owned(),
         ];
-        o.set_project_props_with(&name, &fields, None, None, Some(Some(chosen)), None)
-            .unwrap();
+        o.set_project_props_with(
+            &name,
+            &fields,
+            None,
+            None,
+            Some(Some(chosen)),
+            state::PanelSettings::default(),
+        )
+        .unwrap();
         assert_eq!(pdf_report_kinds(&o.project.meta), [Kind::Terminals, Kind::Parts]);
         // The name that is no report is what Export PDF refuses.
         let (_, unknown) = pdf_report_choice(&o.project.meta);
@@ -10682,7 +10786,7 @@ mod nudge_tests {
         let shown = Some(shown);
         let change = pdf_choice_change(&shown, &shown, &unknown);
         assert_eq!(change, Some(Some(vec!["parts".to_owned()])));
-        o.set_project_props_with(&name, &fields, None, None, change, None)
+        o.set_project_props_with(&name, &fields, None, None, change, state::PanelSettings::default())
             .unwrap();
         assert_eq!(o.project.meta.pdf_reports, Some(vec!["parts".into()]));
         assert!(o.undo());

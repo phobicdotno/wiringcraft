@@ -67,7 +67,8 @@ cross-section, 2.9 mm for 1.5 mm², 3.5 mm for 2.5 mm². A wire without a cross-
 one that cannot be read as mm² or AWG, is taken as 1.5 mm², and the line says how many were. The
 duct's room is its width (the shorter side on the plate) times its depth: `--depth`, else the
 project's depth (`wiringcraft panel depth 80` keeps 80 mm in `project.toml` as `duct_depth`,
-`panel depth` prints it and `panel depth --clear` removes it), else 60 mm.
+`panel depth` prints it and `panel depth --clear` removes it; in the app, Project properties →
+Wire duct depth), else 60 mm.
 
 ```console
 $ wiringcraft panel fill main
