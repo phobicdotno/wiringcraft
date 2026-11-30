@@ -143,6 +143,7 @@ const MENUS: &[(&str, &[Option<Action>])] = &[
             None,
             Some(Action::NewPanel),
             Some(Action::ArrangePanel),
+            Some(Action::CopyPanel),
             Some(Action::DeletePanel),
         ],
     ),

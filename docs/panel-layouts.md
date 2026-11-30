@@ -215,6 +215,12 @@ location's devices, `panel show`, `panel list` and the layout's PDF sheet captio
 device of another location (or of none) on the plate. Devices already on the plate stay where they are, so you can arrange again after
 adding devices to the schematic. A device that fits on no rail is listed as not fitting.
 
+To start another cabinet built like one you have, copy its layout: `panel copy plate1 plate2
+--location +CAB2`, or Page menu → Copy panel layout in the app (also in the layout's right-click
+menu in the navigator). The copy has the same plate, rails, ducts, enclosure and location (the
+CLI's `--location` sets another), but none of the devices, since a device is mounted on one
+layout only; arrange the other cabinet's devices onto it.
+
 You can also put one device on the plate yourself, move it or turn it (`panel device`). That
 works for a device without a part too.
 
