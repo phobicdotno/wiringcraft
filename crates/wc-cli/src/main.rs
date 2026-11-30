@@ -1088,6 +1088,12 @@ enum MacroCmd {
         /// rails a macro draws run on through the row.
         #[arg(long)]
         join: bool,
+        /// Feed the joined rails from the project's interruption points with these tags, top
+        /// to bottom, e.g. `--feed=-L1,-L2,-L3,-N,-PE`: the first copy's free wire ends on its
+        /// left edge get interruption points with them, which join the project's own (on a
+        /// supply page, say), and the rails keep them at every break. Implies `--join`.
+        #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
+        feed: Vec<String>,
     },
     /// Show a macro: its description, placeholders (name, default, description), value sets,
     /// the placeholders its texts use, and a problem `edit` would refuse to save.
@@ -4757,7 +4763,16 @@ fn run(mut cli: Cli) -> Res<()> {
                     size,
                     rules,
                     join,
+                    feed,
                 } => {
+                    let feed = feed
+                        .iter()
+                        .map(|t| {
+                            wc_core::DeviceTag::parse(t.trim())
+                                .map_err(|x| format!("--feed {:?}: {x}", escape_field(t)))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let join = join || !feed.is_empty();
                     let path = find_macro(&found, &name)?.path.clone();
                     let size = PageSize::parse(&size)?;
                     let rules = rules
@@ -4784,12 +4799,12 @@ fn run(mut cli: Cli) -> Res<()> {
                     let title = title.unwrap_or_else(|| m.name.clone());
                     let symbol = |id: &str| store::read_vendored_symbol(dir, id).ok();
                     let generated =
-                        wc_core::generate::generate_joined(&mut p, &copies, &pages, symbol, size, &title, join)
+                        wc_core::generate::generate_fed(&mut p, &copies, &pages, symbol, size, &title, join, &feed)
                             .map_err(|x| vendored.undo(e(x)))?;
                     // Joined copies can need an interruption point at a row or page break: taken
                     // only when a rail breaks, its copy read just before (unless a row's macro
                     // took it already, whose copy was read before the run).
-                    if generated.breaks > 0 {
+                    if generated.breaks + generated.feeds > 0 {
                         let breaks = [wc_core::generate::break_macro()];
                         let symbol = wc_core::generate::BREAK_SYMBOL;
                         if !copies.iter().any(|c| c.symbols.iter().any(|s| s.symbol == symbol)) {
@@ -4818,6 +4833,9 @@ fn run(mut cli: Cli) -> Res<()> {
                             plural(generated.joins, "wire", "wires"),
                             plural(generated.breaks, "rail", "rails")
                         );
+                    }
+                    if !feed.is_empty() {
+                        println!("{} fed from the project", plural(generated.feeds, "rail", "rails"));
                     }
                 }
                 MacroCmd::Place {

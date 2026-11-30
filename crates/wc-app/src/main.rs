@@ -3148,6 +3148,22 @@ impl App {
                              through the row. Where the next copy starts a new row or page, each rail goes on \
                              through a pair of interruption points with one tag per rail.",
                         );
+                        ui.horizontal(|ui| {
+                            ui.label("Feed rails from").on_hover_text(
+                                "The tags of the project's interruption points the joined rails come from, top to \
+                                 bottom (a supply page's -L1, -L2, -L3, say): the first copy's free wire ends on \
+                                 its left edge get interruption points with them, and the rails keep them at every \
+                                 break. Joins the copies too.",
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut open.table_feed)
+                                    .desired_width(200.0)
+                                    .hint_text("-L1, -L2, -L3, -N, -PE"),
+                            );
+                        });
+                        if let Err(e) = open.parsed_table_feed() {
+                            ui.colored_label(theme::Theme::of(ui.ctx()).error, e);
+                        }
                     }
                     if list.is_empty() {
                         ui.label(

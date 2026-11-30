@@ -707,6 +707,9 @@ pub struct Open {
     pub table_rules: String,
     /// Insert > Macro's "Join copies side by side" for From table…, as `macro generate --join`.
     pub table_join: bool,
+    /// Insert > Macro's "Feed rails from" for From table…: the interruption point tags the
+    /// joined rails come from, top to bottom, as `macro generate --feed` takes them.
+    pub table_feed: String,
     /// The undo mark of the assistant turn running ([`Open::start_turn`]): while its first
     /// step is the oldest, a full history folds the steps after it into it instead of
     /// dropping it, so [`Open::squash_undo`] still makes the turn one step (#641).
@@ -800,6 +803,7 @@ impl Open {
             command_translations: None,
             table_rules: String::new(),
             table_join: false,
+            table_feed: String::new(),
             marks: 0,
             turn: None,
             #[cfg(test)]
@@ -4331,6 +4335,15 @@ impl Open {
             .collect()
     }
 
+    /// [`Open::table_feed`] as tags: separated by commas or spaces, empty for none.
+    pub fn parsed_table_feed(&self) -> Result<Vec<wc_core::DeviceTag>, String> {
+        self.table_feed
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(|t| wc_core::DeviceTag::parse(t).map_err(|e| format!("Feed rails from {t:?}: {e}")))
+            .collect()
+    }
+
     pub fn insert_macro(
         &mut self,
         page: usize,
@@ -4365,7 +4378,8 @@ impl Open {
 
     /// Insert > Macro, From table…, with `rules` picking the macro of each row that names
     /// none in a `macro` column, as `macro generate --rule` does, and the copies side by side
-    /// joined when [`Open::table_join`] is set.
+    /// joined when [`Open::table_join`] is set, and fed from [`Open::table_feed`]'s
+    /// interruption points when it names some.
     pub fn generate_from_table_ruled(
         &mut self,
         page: usize,
@@ -4396,6 +4410,9 @@ impl Open {
             wc_core::macros::read_macro(&entry.path).map_err(|e| e.to_string())
         };
         let (copies, pages) = wc_import::run::macro_table(&m, &bytes, &shown, default_set, rules, other)?;
+        // Fed rails are joined rails.
+        let feed = self.parsed_table_feed()?;
+        let join = self.table_join || !feed.is_empty();
         if copies.is_empty() {
             return Ok(generate::Generated::default());
         }
@@ -4405,7 +4422,7 @@ impl Open {
             .collect();
         // Joined copies can need an interruption point at a row or page break: taken with the
         // rest when a library has it; generating refuses a break without one below.
-        if self.table_join
+        if join
             && (self.symbols.contains_key(generate::BREAK_SYMBOL)
                 || self.library.iter().any(|e| e.id == generate::BREAK_SYMBOL))
         {
@@ -4452,19 +4469,20 @@ impl Open {
         self.follow_terminals();
         let size = self.project.pages.get(page).map(|p| p.size).unwrap_or_default();
         let mut project = self.project.clone();
-        match generate::generate_joined(
+        match generate::generate_fed(
             &mut project,
             &copies,
             &pages,
             |id| self.symbols.get(id).cloned(),
             size,
             &m.name,
-            self.table_join,
+            join,
+            &feed,
         )
         .and_then(|done| {
-            if done.breaks > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
+            if done.breaks + done.feeds > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
                 Err(wc_core::Error::Invalid(format!(
-                    "a rail goes on over a row or page break, and no library has the interruption point symbol {}",
+                    "a rail is fed or goes on over a row or page break, and no library has the interruption point symbol {}",
                     generate::BREAK_SYMBOL
                 )))
             } else {
