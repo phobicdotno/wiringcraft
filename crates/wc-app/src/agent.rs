@@ -4167,8 +4167,9 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         (Some("rules"), Some("list")) => true,
         // `pdf-reports` with names or `--clear` changes the choice; alone it prints it.
         (Some("pdf-reports"), None) => true,
-        // Wire lengths only read; the reserve alone is printed, with a length or `--clear` set.
-        (Some("panel"), Some("lengths")) => true,
+        // Wire lengths and duct fill only read; the reserve alone is printed, with a length or
+        // `--clear` set.
+        (Some("panel"), Some("lengths" | "fill")) => true,
         // The potential table alone or `list` is printed; `set`, `remove` and `apply` change.
         (Some("potential-spec"), None | Some("list")) => true,
         (Some("panel"), Some("reserve")) => arg(2).is_none(),
@@ -4196,9 +4197,10 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     let layout_kind = arg(0) == Some("report-layout")
         && arg(1) == Some("show")
         && arg(2).is_some_and(|k| wc_report::Kind::parse(k).is_some());
-    // `panel lengths [ID] [--reserve MM]` and a bare `panel reserve` write no file at all: a
-    // plate id or a length is a word of the command, not an output path.
-    let panel_read = arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "reserve"));
+    // `panel lengths [ID] [--reserve MM]`, `panel fill [ID] [--depth MM]` and a bare
+    // `panel reserve` write no file at all: a plate id or a length is a word of the command,
+    // not an output path.
+    let panel_read = arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "fill" | "reserve"));
     let words = match arg(0) {
         Some("vcs") => 2,
         _ if panel_read => args.len(),
@@ -11889,7 +11891,7 @@ mod tests {
         for words in [&["pdf-reports", "parts"][..], &["pdf-reports", "--clear"]] {
             assert!(classify(words).is_some(), "{words:?}");
         }
-        // So do wire lengths and the reserve, which is set with a length or cleared, also run
+        // So do wire lengths, duct fill and the reserve, which is set with a length or cleared, also run
         // from inside the project folder (a plate id or a length is no output file).
         let inside = |words: &[&str]| {
             let args: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
@@ -11898,6 +11900,8 @@ mod tests {
         for words in [
             &["panel", "lengths"][..],
             &["panel", "lengths", "main", "--reserve", "100"],
+            &["panel", "fill"],
+            &["panel", "fill", "main", "--depth", "80"],
             &["panel", "reserve"],
         ] {
             assert!(classify(words).is_none(), "{words:?}");

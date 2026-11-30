@@ -58,6 +58,25 @@ measured. Overview pages are left out, as in the wire list. This is an estimate 
 2D: wires up and down to the duct over a device's depth, and routing in the 3D cabinet, belong
 to the SolidCraft export.
 
+## Duct fill
+
+`panel fill` says how full each wire duct is, from the same routes `panel lengths` takes. Each
+measured wire runs along the ducts on its way from one device to the other, and takes a square of
+its outer diameter in each of them: the diameter of a single-core PVC wire (H05V-K, H07V-K) of its
+cross-section, 2.9 mm for 1.5 mm², 3.5 mm for 2.5 mm². A wire without a cross-section, or with
+one that cannot be read as mm² or AWG, is taken as 1.5 mm², and the line says how many were. The
+duct's room is its width (the shorter side on the plate) times its depth, 60 mm unless `--depth`
+gives another.
+
+```console
+$ wiringcraft panel fill main
+main	duct 1	40 x 60 mm	2 wire(s) (1 without a cross-section, 1.5 mm² taken)	1% full
+main	duct 2	40 x 60 mm	0 wire(s)	0% full
+```
+
+Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
+above that is worth a wider one.
+
 ## Devices come from the schematic
 
 Devices on a plate are named by their device tag, the same tag the schematic and the device

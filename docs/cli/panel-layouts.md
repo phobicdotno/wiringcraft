@@ -27,6 +27,7 @@ running down the plate.
 | `panel device <ID> <TAG> --remove` | Take the device off the plate |
 | `panel step <ID> <OUT>` | Write the layout as a 3D STEP model (plate, rails, ducts and devices as solids) |
 | `panel lengths [ID] [--reserve MM]` | Estimate wire lengths from the layouts (or only plate `ID`): one tab-separated line per wire between two devices on one plate (page, wire, from, to, plate, length in mm), then the count, the total and how many wires could not be measured. `--reserve` left out adds the project's reserve. See [Wire lengths](../panel-layouts.md#wire-lengths) |
+| `panel fill [ID] [--depth MM]` | How full each wire duct is (or only those on plate `ID`): one tab-separated line per duct (plate, duct number as `panel show` lists it, width x depth, wires along it, how full). Ducts are 60 mm deep unless `--depth` says otherwise. See [Duct fill](../panel-layouts.md#duct-fill) |
 | `panel reserve [MM] [--clear]` | The project's reserve in mm, added to every wire on the cut list and in `panel lengths` for the loops at its ends: set it, print it (no length), or remove it |
 | `panel remove <ID>` | Delete the layout |
 

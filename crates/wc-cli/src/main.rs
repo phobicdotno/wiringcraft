@@ -869,6 +869,17 @@ enum PanelCmd {
         #[arg(long)]
         reserve: Option<f64>,
     },
+    /// How full the wire ducts are: each wire between two devices on one plate runs along the
+    /// ducts `panel lengths` routes it through, and takes a square of its outer diameter
+    /// (single-core PVC wire of its cross-section; 1.5 mm² when it has none). Prints plate,
+    /// duct (numbered as `panel show` lists them), size, wires and how full, tab-separated.
+    Fill {
+        /// Only this layout's ducts.
+        id: Option<String>,
+        /// How deep the ducts are, in mm.
+        #[arg(long, default_value_t = wc_core::wire_length::DUCT_DEPTH)]
+        depth: f64,
+    },
     /// The length added to every wire on the cut list and in `panel lengths` for the loops at
     /// its two ends, kept in `project.toml`. With no length it prints the reserve; `--clear`
     /// removes it (0 mm).
@@ -3476,6 +3487,41 @@ fn run(mut cli: Cli) -> Res<()> {
                         "{shown} wire(s), {} mm in all; {unmeasured} not measured (an end on no device, or its devices not on one plate)",
                         total.round()
                     );
+                    return Ok(());
+                }
+                PanelCmd::Fill { id, depth } => {
+                    if let Some(id) = &id
+                        && !p.panels.iter().any(|x| x.id == *id)
+                    {
+                        return Err(format!("no panel {id:?}"));
+                    }
+                    if !(depth.is_finite() && depth > 0.0) {
+                        return Err(format!("--depth {depth}: give a depth above 0 mm"));
+                    }
+                    let fill = wc_core::wire_length::duct_fill(&p, id.as_deref(), depth);
+                    for f in &fill {
+                        let guessed = if f.guessed > 0 {
+                            format!(
+                                " ({} without a cross-section, {} mm² taken)",
+                                f.guessed,
+                                wc_core::wire_length::GUESSED_SECTION
+                            )
+                        } else {
+                            String::new()
+                        };
+                        println!(
+                            "{}\tduct {}\t{} x {} mm\t{} wire(s){guessed}\t{}% full",
+                            escape_field(&f.panel),
+                            f.duct,
+                            f.width,
+                            f.depth,
+                            f.wires,
+                            (f.fill() * 100.0).round()
+                        );
+                    }
+                    if fill.is_empty() {
+                        println!("no ducts");
+                    }
                     return Ok(());
                 }
                 PanelCmd::List => {
