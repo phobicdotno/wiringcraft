@@ -1668,6 +1668,7 @@ pub fn draw_card_page(
 /// One panel layout page: frame and title block, the mounting plate scaled to fit the drawing
 /// area with its ducts (hatched grey, each with wires along it marked with how full it is), DIN
 /// rails and device footprints labelled with their tags, and the scale and plate size under it.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_panel_page(
     project: &Project,
     page: &Page,
@@ -1675,6 +1676,7 @@ pub fn draw_panel_page(
     total: usize,
     panel: &wc_core::panel::Panel,
     footprints: &BTreeMap<String, wc_core::Footprint>,
+    cables: &BTreeMap<wc_core::DeviceTag, f64>,
     date: &str,
 ) -> Drawn {
     use wc_core::panel::PanelItem;
@@ -1721,7 +1723,7 @@ pub fn draw_panel_page(
     }
     // How full each duct with wires along it is, at its middle where there is room; red beyond
     // the limit, as the app shows it.
-    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth());
+    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth(), cables);
     let ducts = panel.items.iter().filter_map(|item| match item {
         PanelItem::Duct { .. } => Some(item.bounds()),
         _ => None,

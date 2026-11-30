@@ -128,12 +128,13 @@ type, longest first.
 
 ### duct-fill: Duct fill
 
-Columns: `Panel`, `Duct`, `Width`, `Depth`, `Wires`, `No section`, `Fill %`.
+Columns: `Panel`, `Duct`, `Width`, `Depth`, `Wires`, `No section`, `Cables`, `Fill %`.
 
 One row per wire duct on the panel layouts: the panel's name, the duct's number on it (as `panel
 show` numbers them), its width (the shorter side on the plate) and depth in mm (the project's
 duct depth, `panel depth`, else 60), how many measured wires run along it, how many of those
-have no cross-section that can be read (1.5 mm² is taken for them), and how full it is in %.
+have no cross-section that can be read (1.5 mm² is taken for them), how many cables are taken by
+their own outer diameter instead of their cores, and how full it is in %.
 See [Duct fill](panel-layouts.md#duct-fill).
 
 ## Empty reports

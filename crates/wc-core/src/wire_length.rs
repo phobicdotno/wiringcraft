@@ -7,10 +7,11 @@
 //! A duct is taken as its centre line along its longer side. Two ducts that overlap or touch
 //! are joined where their centre lines cross, or where one line's end meets the other duct.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geom::Point;
 use crate::panel::{Panel, PanelItem};
+use crate::part::Part;
 use crate::project::{Endpoint, Project};
 use crate::tag::DeviceTag;
 
@@ -463,9 +464,13 @@ pub struct DuctFill {
     pub width: f64,
     pub depth: f64,
     /// The wires that run along it, and how many of those had no cross-section that could be
-    /// read ([`GUESSED_SECTION`] is taken for them).
+    /// read ([`GUESSED_SECTION`] is taken for them). Cores of a cable whose outer diameter is
+    /// known count among the wires but not among the guessed ones.
     pub wires: usize,
     pub guessed: usize,
+    /// The cables along it taken by their own outer diameter ([`cable_diameters`]), each once
+    /// however many of its cores run there.
+    pub cables: usize,
     /// The space the wires take: the sum of their outer diameters' squares (mm²), as round
     /// wires lying side by side take a square each.
     pub area: f64,
@@ -479,11 +484,63 @@ impl DuctFill {
     }
 }
 
+/// The names of the property that gives a cable's outer diameter (mm), compared without case.
+const DIAMETER_KEYS: [&str; 8] = [
+    "outer diameter",
+    "outer diameter mm",
+    "outside diameter",
+    "cable diameter",
+    "diameter",
+    "außendurchmesser",
+    "aussendurchmesser",
+    "ytre diameter",
+];
+
+/// Thickest cable taken (mm): a larger number is more likely a typing slip.
+const MAX_CABLE: f64 = 200.0;
+
+/// The outer diameter (mm) of each device that has one: its own `Outer diameter` property
+/// (also `Cable diameter`, `Diameter`, `Außendurchmesser`, `Ytre diameter`, with or without
+/// ` mm`), else its part's (from `parts`). Only a number above 0 and up to 200 mm counts. A
+/// cable with one takes that much room in a duct ([`duct_fill`]) instead of its cores each.
+pub fn cable_diameters(project: &Project, parts: &BTreeMap<String, Part>) -> BTreeMap<DeviceTag, f64> {
+    let find = |props: &BTreeMap<String, String>| {
+        props
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.trim().to_lowercase();
+                DIAMETER_KEYS.contains(&k.as_str())
+            })
+            .find_map(|(_, v)| crate::panel::leading_number(v).filter(|d| *d > 0.0 && *d <= MAX_CABLE))
+    };
+    project
+        .devices
+        .iter()
+        .filter_map(|(tag, d)| {
+            let own = find(&d.properties);
+            let part = || {
+                d.part
+                    .as_ref()
+                    .and_then(|id| parts.get(id))
+                    .and_then(|p| find(&p.properties))
+            };
+            Some((tag.clone(), own.or_else(part)?))
+        })
+        .collect()
+}
+
 /// How full each wire duct on the panels is (with `only`, that panel's), from the wires that
 /// [`wire_lengths`] measures: each runs along the ducts of its [`route`], and takes a square of
-/// its outer diameter ([`outer_diameter`] of its cross-section). Ducts are `depth` mm deep.
-/// Every duct is listed, the empty ones too.
-pub fn duct_fill(project: &Project, only: Option<&str>, depth: f64) -> Vec<DuctFill> {
+/// its outer diameter ([`outer_diameter`] of its cross-section). A wire that is a core of a
+/// cable in `cables` (outer diameters by cable tag, from [`cable_diameters`]) takes no room of
+/// its own: the cable takes a square of its diameter once in each duct a core of it runs
+/// along. Ducts are `depth` mm deep. Every duct is listed, the empty ones too.
+pub fn duct_fill(
+    project: &Project,
+    only: Option<&str>,
+    depth: f64,
+    cables: &BTreeMap<DeviceTag, f64>,
+) -> Vec<DuctFill> {
     let mut out: Vec<DuctFill> = Vec::new();
     for panel in project.panels.iter().filter(|p| only.is_none_or(|id| p.id == id)) {
         for (n, (_, (min, max))) in ducts(panel).into_iter().enumerate() {
@@ -494,19 +551,35 @@ pub fn duct_fill(project: &Project, only: Option<&str>, depth: f64) -> Vec<DuctF
                 depth,
                 wires: 0,
                 guessed: 0,
+                cables: 0,
                 area: 0.0,
             });
         }
     }
+    // The cables already counted in each duct (index into `out`).
+    let mut counted: BTreeSet<(usize, &DeviceTag)> = BTreeSet::new();
     let (placed, _) = placed_wires(project, only);
     for (_, w, _, _, panel, pa, pb) in placed {
+        let cable = w.cable.as_ref().and_then(|c| Some((&c.cable, *cables.get(&c.cable)?)));
         let section = w.spec.section_mm2();
         let d = outer_diameter(section.unwrap_or(GUESSED_SECTION));
         for duct in route(panel, pa, pb).1 {
-            if let Some(f) = out.iter_mut().find(|f| f.panel == panel.id && f.duct == duct + 1) {
-                f.wires += 1;
-                f.guessed += usize::from(section.is_none());
-                f.area += d * d;
+            let Some(n) = out.iter().position(|f| f.panel == panel.id && f.duct == duct + 1) else {
+                continue;
+            };
+            let f = &mut out[n];
+            f.wires += 1;
+            match cable {
+                Some((tag, cd)) => {
+                    if counted.insert((n, tag)) {
+                        f.cables += 1;
+                        f.area += cd * cd;
+                    }
+                }
+                None => {
+                    f.guessed += usize::from(section.is_none());
+                    f.area += d * d;
+                }
             }
         }
     }
@@ -828,7 +901,7 @@ mod tests {
         // A third duct no wire runs along.
         panel.items.push(duct(560.0, 400.0, 600.0, 800.0));
         p.panels.push(panel);
-        let fill = duct_fill(&p, None, DUCT_DEPTH);
+        let fill = duct_fill(&p, None, DUCT_DEPTH, &BTreeMap::new());
         assert_eq!(fill.len(), 3);
         let [top, side, empty] = &fill[..] else {
             unreachable!("three ducts");
@@ -839,13 +912,116 @@ mod tests {
         assert_eq!((side.duct, side.wires, side.guessed), (2, 1, 1));
         assert!((side.area - 2.9 * 2.9).abs() < 1e-9);
         assert_eq!((empty.duct, empty.wires, empty.fill()), (3, 0, 0.0));
-        assert!(duct_fill(&p, Some("other"), DUCT_DEPTH).is_empty());
+        assert!(duct_fill(&p, Some("other"), DUCT_DEPTH, &BTreeMap::new()).is_empty());
         // -K1's two wires, from its middle (500, 100); -K3 has one.
         let routes = device_routes(&p, "panel1", &tag("-K1")?);
         assert_eq!(routes.len(), 2);
         assert!(routes.iter().all(|r| r.first() == Some(&Point::new(500.0, 100.0))));
         assert_eq!(device_routes(&p, "panel1", &tag("-K3")?).len(), 1);
         assert!(device_routes(&p, "other", &tag("-K1")?).is_empty());
+        Ok(())
+    }
+
+    /// A cable with a known outer diameter takes that room once per duct, not its cores each.
+    #[test]
+    fn a_cable_takes_its_own_room_in_a_duct() -> crate::Result<()> {
+        use crate::project::{CableCore, Device, Page, PlacedSymbol, Wire};
+        let tag = |t: &str| DeviceTag::parse(t);
+        let symbol = |id: &str, t: &str| -> crate::Result<PlacedSymbol> {
+            Ok(PlacedSymbol {
+                id: id.into(),
+                symbol: "wc.coil".into(),
+                at: Point::default(),
+                rotation: Default::default(),
+                mirror: false,
+                tag: Some(tag(t)?),
+            })
+        };
+        let wire = |id: &str, pin: &str, cable: Option<(&str, &str)>| -> crate::Result<Wire> {
+            Ok(Wire {
+                id: id.into(),
+                from: Endpoint::Pin {
+                    item: "s1".into(),
+                    pin: pin.into(),
+                },
+                to: Endpoint::Pin {
+                    item: "s2".into(),
+                    pin: pin.into(),
+                },
+                via: Vec::new(),
+                number: None,
+                potential: None,
+                cable: match cable {
+                    Some((c, core)) => Some(CableCore {
+                        cable: tag(c)?,
+                        core: core.into(),
+                    }),
+                    None => None,
+                },
+                route: Default::default(),
+                spec: crate::project::WireSpec {
+                    section: Some("1.5".into()),
+                    ..Default::default()
+                },
+            })
+        };
+        let mut p = Project::new("x");
+        let mut page = Page::new("p1", "1", "Control");
+        page.symbols = vec![symbol("s1", "-K1")?, symbol("s2", "-K2")?];
+        page.wires = vec![
+            wire("w1", "A1", Some(("-W1", "1")))?,
+            wire("w2", "A2", Some(("-W1", "2")))?,
+            wire("w3", "13", Some(("-W2", "1")))?,
+            wire("w4", "14", None)?,
+        ];
+        p.pages.push(page);
+        let mut panel = Panel::new("panel1", "Main", 600.0, 800.0);
+        for (t, x) in [("-K1", 490.0), ("-K2", 290.0)] {
+            panel.items.push(PanelItem::Device {
+                tag: tag(t)?,
+                at: Point::new(x, 80.0),
+                width: 20.0,
+                height: 40.0,
+                rotation: Default::default(),
+            });
+        }
+        panel.items.push(duct(0.0, 0.0, 600.0, 40.0));
+        p.panels.push(panel);
+        // -W1's part says 9.6 mm; -W2 has no diameter, so its core counts as a wire.
+        let mut part = Part {
+            id: "olflex".into(),
+            ..Default::default()
+        };
+        part.properties.insert("Outer diameter".into(), "9,6 mm".into());
+        let parts = BTreeMap::from([(part.id.clone(), part)]);
+        p.devices.insert(
+            tag("-W1")?,
+            Device {
+                part: Some("olflex".into()),
+                ..Default::default()
+            },
+        );
+        p.devices.insert(tag("-W2")?, Device::default());
+        let cables = cable_diameters(&p, &parts);
+        assert_eq!(cables, BTreeMap::from([(tag("-W1")?, 9.6)]));
+        let fill = duct_fill(&p, None, DUCT_DEPTH, &cables);
+        let [top] = &fill[..] else {
+            unreachable!("one duct");
+        };
+        assert_eq!((top.wires, top.cables, top.guessed), (4, 1, 0));
+        assert!((top.area - (9.6 * 9.6 + 2.0 * 2.9 * 2.9)).abs() < 1e-9, "{}", top.area);
+        // The device's own property wins over its part's; a nonsense value is not taken.
+        if let Some(d) = p.devices.get_mut(&tag("-W1")?) {
+            d.properties.insert("Cable diameter".into(), "12 mm".into());
+        }
+        if let Some(d) = p.devices.get_mut(&tag("-W2")?) {
+            d.properties.insert("Diameter".into(), "0".into());
+        }
+        assert_eq!(cable_diameters(&p, &parts), BTreeMap::from([(tag("-W1")?, 12.0)]));
+        // Without diameters every core counts by its cross-section, as before.
+        let plain = duct_fill(&p, None, DUCT_DEPTH, &BTreeMap::new());
+        assert_eq!((plain[0].wires, plain[0].cables), (4, 0));
+        assert!((plain[0].area - 4.0 * 2.9 * 2.9).abs() < 1e-9);
         Ok(())
     }
 

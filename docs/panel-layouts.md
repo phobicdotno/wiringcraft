@@ -80,7 +80,20 @@ main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
 The same table is the `duct-fill` report (`wiringcraft report duct-fill`, the Reports window, or
-a PDF report page). Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
+a PDF report page). Cable cores count as wires of their own, unless the cable has an outer
+diameter: then the cable takes a square of that diameter once in each duct a core of it runs
+along, and its cores take no room of their own (they still count among the wires). The diameter
+is the cable device's `Outer diameter` property, else its part's (also read as `Outside
+diameter`, `Cable diameter`, `Diameter`, `Außendurchmesser` or `Ytre diameter`, with or without
+` mm`; a number above 0 and up to 200). The line then says how many cables were taken by it,
+and the report has a `Cables` column:
+
+```console
+$ wiringcraft panel fill main
+main	duct 1	40 x 60 mm	2 wire(s) (1 cable(s) by outer diameter)	4% full
+```
+
+Ducts are usually filled to about 60 to 70 %, so a duct
 above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (as deep
 as the project's depth, else 60 mm). In the app, each duct with wires along it shows how full it is (red, and tinted, beyond
 70 %), and a picked duct shows its wires and how full it is in the line at the bottom of the
