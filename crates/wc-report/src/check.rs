@@ -703,6 +703,45 @@ pub fn check_with_unreadable(
         }
     }
 
+    // Devices deeper than the enclosure their plate is mounted in: they cannot fit inside. A
+    // device mounted on the door is left out, as its depth is not taken from the plate.
+    for panel in &p.panels {
+        let Some(e) = &panel.enclosure else { continue };
+        let mut seen = BTreeSet::new();
+        for item in &panel.items {
+            let wc_core::panel::PanelItem::Device { tag, .. } = item else {
+                continue;
+            };
+            if !seen.insert(tag) {
+                continue;
+            }
+            let Some(part) = p
+                .devices
+                .get(tag)
+                .and_then(|d| d.part.as_deref())
+                .and_then(|id| i.parts.get(id))
+            else {
+                continue;
+            };
+            if wc_core::panel::on_door(part) {
+                continue;
+            }
+            if let Some(depth) = wc_core::panel::part_depth(part)
+                && depth > e.depth
+            {
+                out.push(Finding {
+                    severity: Severity::Warning,
+                    page_id: None,
+                    item: None,
+                    message: format!(
+                        "panel {}: {tag} is {depth} mm deep, deeper than its {} x {} x {} mm enclosure; use a deeper enclosure or a flatter part",
+                        panel.name, e.width, e.height, e.depth
+                    ),
+                });
+            }
+        }
+    }
+
     // Rails with almost no room left for later changes (`panel rails`).
     for panel in &p.panels {
         for r in panel.rail_fill() {

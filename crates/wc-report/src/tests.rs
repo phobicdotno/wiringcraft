@@ -5984,3 +5984,70 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
     assert_eq!(Kind::parse("panel-devices"), Some(Kind::PanelDevices));
     assert!(!Kind::PanelDevices.printed_unnamed());
 }
+
+#[test]
+fn check_warns_about_a_device_deeper_than_its_enclosure() {
+    use wc_core::panel::{Enclosure, Panel, PanelItem};
+    let (mut p, s, _) = fixture();
+    let tag = |t: &str| {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        tag
+    };
+    let part = |id: &str, depth: &str, door: bool| {
+        let mut part = Part {
+            id: id.into(),
+            ..Default::default()
+        };
+        part.properties.insert("Depth".into(), depth.into());
+        if door {
+            part.properties.insert("Mounting".into(), "door".into());
+        }
+        (part.id.clone(), part)
+    };
+    let parts = BTreeMap::from([
+        part("acme.vfd", "300", false),
+        part("acme.relay", "75", false),
+        part("acme.lamp", "300", true),
+    ]);
+    let mut plate = Panel::new("p1", "Main", 600.0, 800.0);
+    for (n, (t, id)) in [("-T9", "acme.vfd"), ("-K9", "acme.relay"), ("-P9", "acme.lamp")]
+        .into_iter()
+        .enumerate()
+    {
+        p.devices.entry(tag(t)).or_default().part = Some(id.into());
+        let Ok(()) = plate.place_device(
+            tag(t),
+            Point::new(100.0 * n as f64 + 50.0, 100.0),
+            (40.0, 80.0),
+            Rotation::R0,
+        ) else {
+            unreachable!()
+        };
+    }
+    p.panels.push(plate);
+    let found = |p: &Project| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: &s,
+            parts: &parts,
+        })
+        .into_iter()
+        .filter(|f| f.message.contains(" deep, deeper than"))
+        .map(|f| f.message)
+        .collect()
+    };
+    // Without an enclosure there is nothing to compare with.
+    assert!(found(&p).is_empty());
+    p.panels[0].enclosure = Enclosure::new(600.0, 800.0, 250.0).ok();
+    // The drive does not fit; the relay does, and the lamp on the door is not counted.
+    assert_eq!(
+        found(&p),
+        [
+            "panel Main: -T9 is 300 mm deep, deeper than its 600 x 800 x 250 mm enclosure; use a deeper enclosure or a flatter part"
+        ]
+    );
+    p.panels[0].enclosure = Enclosure::new(600.0, 800.0, 400.0).ok();
+    assert!(found(&p).is_empty());
+}
