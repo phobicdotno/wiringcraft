@@ -1865,8 +1865,15 @@ pub fn draw_panel_page(
     }
     let devices = panel.device_tags().len();
     // A long panel name is cut short so the plate size and scale stay on the sheet.
+    // The location the plate is mounted in, when it has one, before its size.
+    let location = panel
+        .location
+        .as_deref()
+        .and_then(wc_core::panel::location_text)
+        .map(|l| format!("  ·  +{l}"))
+        .unwrap_or_default();
     let facts = format!(
-        "  ·  plate {} x {} mm  ·  scale 1:{}  ·  {} device(s)",
+        "{location}  ·  plate {} x {} mm  ·  scale 1:{}  ·  {} device(s)",
         panel.width, panel.height, scale, devices
     );
     let name = fit_at(&panel.name, ax1 - ax0 - text_width_mm(&facts, 2.5), 2.5);

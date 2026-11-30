@@ -3745,12 +3745,13 @@ fn run(mut cli: Cli) -> Res<()> {
                 PanelCmd::List => {
                     for x in &p.panels {
                         println!(
-                            "{:<10} {} ({} x {} mm, {} device(s))",
+                            "{:<10} {} ({} x {} mm, {} device(s){})",
                             x.id,
                             escape_field(&x.name),
                             x.width,
                             x.height,
-                            x.device_tags().len()
+                            x.device_tags().len(),
+                            panel_location_text(x)
                         );
                     }
                     return Ok(());
