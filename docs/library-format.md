@@ -302,5 +302,5 @@ without regard to case. A small example:
 Placing a macro gives its symbols fresh ids and the next free tags. Macros themselves have no
 hash and are not pinned: they are read from the source when placed. The symbols a placed macro
 uses are copied and pinned like any other symbol. The parts named in its `devices` are not
-copied or pinned yet (#1418): until `wiringcraft lib lock` is run, `lib status` shows them as not
+copied or pinned yet (#1418): until `wiringcraft-cli lib lock` is run, `lib status` shows them as not
 pinned and `check` warns that they are missing from the project's library copy.

@@ -29,9 +29,9 @@ Tags that differ in any part are different devices. `-K3` and `+CAB1-K3` are two
 A bad tag is refused with a message that names the problem:
 
 ```
-$ wiringcraft place p1 wc.coil --at 60,140 --tag K2
+$ wiringcraft-cli place p1 wc.coil --at 60,140 --tag K2
 error: invalid device tag "K2": must start with =, + or -
-$ wiringcraft place p1 wc.coil --at 60,140 --tag "-K 2"
+$ wiringcraft-cli place p1 wc.coil --at 60,140 --tag "-K 2"
 error: invalid device tag "-K 2": only letters, digits, '.', '_' allowed
 ```
 
@@ -43,7 +43,7 @@ drawing order.
 
 ### Locations
 
-`wiringcraft location set +CAB1 "Main cabinet"` gives a location a description. The list of
+`wiringcraft-cli location set +CAB1 "Main cabinet"` gives a location a description. The list of
 locations is only for descriptions and the `locations` report. A tag can use a location that
 is not in the list, and `location remove` leaves device tags as they are.
 
@@ -53,12 +53,12 @@ All symbols with the same tag are one device. A relay coil `=PUMP+CAB1-K1` and i
 tagged `=PUMP+CAB1-K1` on any page are the same relay, so the PDF draws cross-references
 between them. The device's data (description, part) is stored once per tag in `devices.json`.
 
-`wiringcraft check` reports a device drawn twice: one tag on two coils, or on two copies of
+`wiringcraft-cli check` reports a device drawn twice: one tag on two coils, or on two copies of
 the same standalone symbol or terminal. Contacts may repeat. Overview pages do not count.
 
 ## How the next free tag is picked
 
-The CLI never picks a tag for you. `wiringcraft place` without `--tag` places an untagged
+The CLI never picks a tag for you. `wiringcraft-cli place` without `--tag` places an untagged
 symbol, and an untagged symbol does not show in the device list.
 
 The app picks tags in two ways:
@@ -89,7 +89,7 @@ tag is shown.
 Reports list devices by their full tag:
 
 ```
-$ wiringcraft report devices
+$ wiringcraft-cli report devices
 Device list
 Device         Description     Part  Symbols                            Pages
 -------------  --------------  ----  ---------------------------------  -----
@@ -108,7 +108,7 @@ on the command line. Replacing a device tag renames the device entry, every symb
 tag, the cable cores of a cable, panel items, terminal-strip jumpers and fieldbus networks.
 
 ```
-$ wiringcraft find =PUMP+CAB1-K1 --replace =PUMP+CAB1-K5
+$ wiringcraft-cli find =PUMP+CAB1-K1 --replace =PUMP+CAB1-K5
 2	Device tag	=PUMP+CAB1-K1
 2	Device tag	=PUMP+CAB1-K1
 replaced 2 value(s)

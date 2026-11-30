@@ -29,7 +29,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **AutomationML**: export devices, part data and connections as AutomationML.
 - **WAGO marking**: export terminal, wire, device and cable markers for WAGO smartScript (CSV).
 - **WAGO configurator**: export terminal strips with jumpers, accessories and rails for the WAGO configurator (CSV).
-- **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set in Project properties (Cut list reserve per wire) or with `wiringcraft panel reserve MM`).
+- **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set in Project properties (Cut list reserve per wire) or with `wiringcraft-cli panel reserve MM`).
 - **WAGO articles back**: read a WAGO configurator list with the chosen articles back onto the terminals and strips.
 - ---
 - **EPLAN project**: import an EPLAN Electric P8 project (`.elk` or a zip of it).
@@ -84,9 +84,9 @@ the schematic behind it.
 - **Cover page**: open the cover page and edit the project's name and fields; they show on the cover and every title block.
 - **Page template**: edit the frame's reference columns and the title block's boxes, shared by every page.
 - **Duplicate page**: copy this page; its devices get the next free tags.
-- **Save page as macro**: save everything on this page as a project macro, kept where it is: Insert > Macro places it at the page's top-left corner, so each item lands where it was, with the next free tags. The `{{placeholders}}` its texts use are declared, as `wiringcraft macro save` does.
+- **Save page as macro**: save everything on this page as a project macro, kept where it is: Insert > Macro places it at the page's top-left corner, so each item lands where it was, with the next free tags. The `{{placeholders}}` its texts use are declared, as `wiringcraft-cli macro save` does.
 - **Page properties**: edit this page's number, title, sheet size, page type and its own title-block values. The page type is schematic, line diagram, graphic, or a report page (Report: Parts list, ...), where the PDF prints that report among the pages ([report pages](pdf-output.md#report-pages)); the canvas shows which report it holds.
-- **Renumber pages**: number the pages again in their order, with a prefix (such as `=A1/`), a first number and a step, optionally only from the page shown on. New numbers that would change the page order or repeat a kept number are refused. One undo step, like `wiringcraft page renumber`.
+- **Renumber pages**: number the pages again in their order, with a prefix (such as `=A1/`), a first number and a step, optionally only from the page shown on. New numbers that would change the page order or repeat a kept number are refused. One undo step, like `wiringcraft-cli page renumber`.
 - ---
 - **Move page up**: swap this page's number with the one before.
 - **Move page down**: swap this page's number with the one after.

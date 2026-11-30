@@ -2,7 +2,7 @@
 //! (smartDESIGNER), written onto the project's terminal and strip devices (#123) and its jumpers
 //! (#237).
 //!
-//! `wiringcraft export wago-configurator` writes one row per item with an `Index` that stays the
+//! `wiringcraft-cli export wago-configurator` writes one row per item with an `Index` that stays the
 //! same as long as the item does (`-X1/T:3` for terminal 3 wherever it is on the rail,
 //! `-X1/A2`). The list comes back with the
 //! Article (and Quantity) columns filled in; [`read_configured`] reads it, [`plan`] matches each

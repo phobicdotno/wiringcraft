@@ -42,14 +42,14 @@ This is stored in the project's `devices.json`.
 On the command line, `device` sets or shows the main part and the description:
 
 ```text
-$ wiringcraft device -K1 --part example.ex-ct-9-24dc --description "Pump contactor"
-$ wiringcraft device -K1
+$ wiringcraft-cli device -K1 --part example.ex-ct-9-24dc --description "Pump contactor"
+$ wiringcraft-cli device -K1
 part         example.ex-ct-9-24dc
 description  Pump contactor
 ```
 
 `--part ""` takes the part off again. A part id that no library source has is refused
-(`Part "nope" is not in any library source`). `wiringcraft lib search <words>` finds part ids.
+(`Part "nope" is not in any library source`). `wiringcraft-cli lib search <words>` finds part ids.
 
 In the app, select a symbol: the properties panel has a **Part** section with a searchable
 picker, the part's maker, order number, description and properties, and an **Accessories**
@@ -62,7 +62,7 @@ only.
 When a device is given a part from a library, the project takes a copy of it into
 `vendor/parts/<id>.json` and pins its version in `library.lock`. Reports, the PDF and the
 check read that copy, not the library. So a change in the library does not change a finished
-drawing by itself: `wiringcraft lib status` shows which parts changed, and `wiringcraft lib
+drawing by itself: `wiringcraft-cli lib status` shows which parts changed, and `wiringcraft-cli lib
 update` takes the new versions. See [versions.md](versions.md).
 
 The exception is `import footprint-dxf` and `import model-step`: when the project uses the part
@@ -72,11 +72,11 @@ cabinet layout can then change without `lib update`.
 
 ## The parts list (bill of materials)
 
-`wiringcraft report parts` (and `pdf --report parts`) lists one row per part with its quantity,
+`wiringcraft-cli report parts` (and `pdf --report parts`) lists one row per part with its quantity,
 maker, order number, description and the devices that use it:
 
 ```text
-$ wiringcraft report parts
+$ wiringcraft-cli report parts
 Parts list
 Pos  Qty  Manufacturer  Order number  Description                                                        Devices
 ---  ---  ------------  ------------  -----------------------------------------------------------------  -------
@@ -99,7 +99,7 @@ The same report can be written as CSV, Markdown or Excel (`--format`). See
 
 ## What the check does with parts
 
-`wiringcraft check` looks at parts in three ways:
+`wiringcraft-cli check` looks at parts in three ways:
 
 - a device whose part (or accessory) is missing from the project's library copy is a warning,
 - a device that draws more contacts than its parts have is a warning on each of its contact
@@ -129,10 +129,10 @@ On the command line the folder is not added to the project's library sources for
 once, then give devices its parts:
 
 ```text
-$ wiringcraft import parts-csv parts.csv --lib mylib
+$ wiringcraft-cli import parts-csv parts.csv --lib mylib
 imported 1 part(s) into mylib
-$ wiringcraft lib add mine folder mylib
-$ wiringcraft device -K2 --part acme.ab-123
+$ wiringcraft-cli lib add mine folder mylib
+$ wiringcraft-cli device -K2 --part acme.ab-123
 ```
 
 In the app, the parts imports in the **File** menu (EDZ, BMEcat and CSV) ask for the library

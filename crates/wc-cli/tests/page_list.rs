@@ -1,4 +1,4 @@
-//! `wiringcraft page list` and `check`: page numbers are printed escaped, run as a program.
+//! `wiringcraft-cli page list` and `check`: page numbers are printed escaped, run as a program.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -22,7 +22,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn page_list_and_check_escape_control_characters_in_a_page_number() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -55,7 +55,7 @@ fn page_list_and_check_escape_control_characters_in_a_page_number() -> TestResul
 fn page_list_escapes_control_characters_in_a_hand_edited_page_id() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

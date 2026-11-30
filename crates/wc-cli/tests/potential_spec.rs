@@ -1,4 +1,4 @@
-//! `wiringcraft potential-spec`, run as a program: the table of wire values by potential is
+//! `wiringcraft-cli potential-spec`, run as a program: the table of wire values by potential is
 //! kept in project.toml, listed, changed and applied to the wires.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -23,7 +23,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn potential_specs_are_kept_listed_and_applied() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

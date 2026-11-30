@@ -1,4 +1,4 @@
-//! `wiringcraft panel fill`: how full the wire ducts on a plate are.
+//! `wiringcraft-cli panel fill`: how full the wire ducts on a plate are.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -21,7 +21,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> 
 fn the_ducts_wires_run_along_are_filled() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

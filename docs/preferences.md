@@ -120,7 +120,7 @@ These are read by the desktop app (`crates/wc-app`) and its assistant (`crates/w
 | `WIRINGCRAFT_RENDERER` | `wgpu` starts on wgpu (Direct3D, Metal or Vulkan). Any other value uses OpenGL with no fallback. Unset: OpenGL, and the app starts again on wgpu when OpenGL cannot start |
 | `WIRINGCRAFT_USER` | your name on review comments and in shared sessions. Unset or blank: `git config user.name`, then `USER`, then `USERNAME`, then `someone` |
 | `WIRINGCRAFT_EMAIL` | the email in a request to join a shared session. Unset or blank: `git config user.email`, else empty |
-| `WIRINGCRAFT_CLI` | the `wiringcraft` command-line program the assistant runs. Unset: the one next to the app, else `wiringcraft` on the PATH |
+| `WIRINGCRAFT_CLI` | the `wiringcraft-cli` command-line program the assistant runs. Unset: the one next to the app, else `wiringcraft-cli` on the PATH |
 | `WIRINGCRAFT_DWG2DXF` | the converter for a DWG page that WiringCraft's own reader refuses, as a command with `{in}` and `{out}`. Unset: `dwg2dxf`, then the ODA File Converter |
 | `CLAUDE_CONFIG_DIR` | where the assistant looks for Claude Code's `.credentials.json` to tell whether you are logged in. Unset: `~/.claude` |
 | `PATH` | searched for the Claude Code adapter and `npx`, together with `~/.local/bin`, `~/.npm-global/bin`, `~/.npm-packages/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.claude/local` and `~/bin`; on Windows also `%APPDATA%\npm`, elsewhere also `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin` and `/usr/bin` |

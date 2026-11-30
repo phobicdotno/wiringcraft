@@ -71,7 +71,7 @@ impl ReportLayout {
         }
     }
 
-    /// A layout given as JSON (as the assistant and `wiringcraft report-layout set` take it),
+    /// A layout given as JSON (as the assistant and `wiringcraft-cli report-layout set` take it),
     /// for the report `kind`: the keys are those of a `[[report]]` table, and an unknown key
     /// (of the layout or of a column) is refused rather than dropped. A `kind` in the JSON is
     /// replaced by `kind`.

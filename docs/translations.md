@@ -71,16 +71,16 @@ In a shared session only the host can change the translations.
 
 When a project has translations, File, Export PDF first asks for the language ("Language")
 and an optional second one ("Shown with"), then where to save. The drawings export in the app
-does not ask; use `wiringcraft drawing --lang` for translated drawings.
+does not ask; use `wiringcraft-cli drawing --lang` for translated drawings.
 
 ## Command line
 
-`wiringcraft translations --lang <code>` lists the texts that have no translation into that
+`wiringcraft-cli translations --lang <code>` lists the texts that have no translation into that
 language, one per line with where each is used. It exits with an error when any text is
 missing, so it can guard a release:
 
 ```console
-$ wiringcraft translations --lang nb
+$ wiringcraft-cli translations --lang nb
 Cover	page 1 title
 error: 1 text(s) have no translation into nb
 ```
@@ -90,9 +90,9 @@ When nothing is missing it prints `every text has a translation into nb`.
 Set or remove one text's translation. The text is given as drawn, in the source language:
 
 ```console
-$ wiringcraft translations set "Pumps" "Pumper" --lang nb
+$ wiringcraft-cli translations set "Pumps" "Pumper" --lang nb
 set the translation in translations.toml
-$ wiringcraft translations remove "Cabinet" --lang nb
+$ wiringcraft-cli translations remove "Cabinet" --lang nb
 removed the translation from translations.toml
 ```
 
@@ -105,7 +105,7 @@ removed the translation from translations.toml
 
 ## Picking the language on export
 
-`wiringcraft pdf` and `wiringcraft drawing` take `--lang`:
+`wiringcraft-cli pdf` and `wiringcraft-cli drawing` take `--lang`:
 
 - `--lang nb` prints every translated text in `nb`.
 - `--lang nb,en` (or `nb+en`) prints each text in `nb` with `en` after it, joined by ` / `:
@@ -117,14 +117,14 @@ A text with no translation is printed as drawn, and the export warns about it bu
 writes the file:
 
 ```console
-$ wiringcraft pdf out.pdf --lang nb,en
+$ wiringcraft-cli pdf out.pdf --lang nb,en
 warning: no translation for "Cover" (page 1 title)
 wrote out.pdf (1 pages)
 ```
 
-Run `wiringcraft translations --lang <code>` first, once for each language in the export
+Run `wiringcraft-cli translations --lang <code>` first, once for each language in the export
 (for `--lang nb,de`: `--lang nb`, then `--lang de`), if a missing translation should stop it.
 That check takes one language at a time; the drawn language always passes.
 
-`wiringcraft export wago-marking --lang` is a different option: it sets the language of the
+`wiringcraft-cli export wago-marking --lang` is a different option: it sets the language of the
 marker list's header row and type column (en, de, nb), not of the project's texts.

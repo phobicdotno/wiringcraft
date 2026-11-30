@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn new_project(dir: &Path) -> TestResult {
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(dir)
         .arg("--no-git")
@@ -68,7 +68,7 @@ fn a_command_waits_for_the_lock_another_process_holds() -> TestResult {
     lock.lock()?;
     let own_tmp = tmp.path().join("elsewhere");
     std::fs::create_dir(&own_tmp)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["rules", "set", "-"])
@@ -140,7 +140,7 @@ fn hook_commit_ends(relative: bool) -> TestResult {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
@@ -152,18 +152,18 @@ fn hook_commit_ends(relative: bool) -> TestResult {
         &hook,
         format!(
             "#!/bin/sh\n\"{}\" -C . page list > /dev/null && touch \"{}\"\n",
-            env!("CARGO_BIN_EXE_wiringcraft"),
+            env!("CARGO_BIN_EXE_wiringcraft-cli"),
             marker.display()
         ),
     )?;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))?;
-    let added = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let added = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["page", "add", "p2", "--number", "2"])
         .status()?;
     assert!(added.success());
-    let mut commit = Command::new(env!("CARGO_BIN_EXE_wiringcraft"));
+    let mut commit = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"));
     if relative {
         commit.current_dir(tmp.path()).args(["-C", "p"]);
     } else {
@@ -202,7 +202,7 @@ fn a_command_reads_a_named_fifo_before_it_waits_for_the_lock() -> TestResult {
         .truncate(false)
         .open(dir.join(".wiringcraft.lock"))?;
     lock.lock()?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["rules", "set"])
@@ -254,7 +254,7 @@ fn a_wago_import_reads_a_named_fifo_before_it_waits_for_the_lock() -> TestResult
     let dir = tmp.path().join("p");
     new_project(&dir)?;
     let exported = tmp.path().join("wago.csv");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["export", "wago-configurator"])
@@ -272,7 +272,7 @@ fn a_wago_import_reads_a_named_fifo_before_it_waits_for_the_lock() -> TestResult
         .truncate(false)
         .open(dir.join(".wiringcraft.lock"))?;
     lock.lock()?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["import", "wago"])
@@ -313,7 +313,7 @@ fn a_wago_import_reads_a_named_fifo_before_it_waits_for_the_lock() -> TestResult
 fn an_exclude_list_that_cannot_be_updated_is_reported() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
@@ -324,7 +324,7 @@ fn an_exclude_list_that_cannot_be_updated_is_reported() -> TestResult {
     }
     // A folder where the list belongs: it can be neither read nor replaced.
     std::fs::create_dir_all(&exclude)?;
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["page", "list"])
@@ -344,7 +344,7 @@ fn the_lock_is_excluded_in_the_projects_repository_whatever_git_is_pointed_at() 
     let tmp = tempfile::tempdir()?;
     let new_repo = |name: &str| -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
         let dir = tmp.path().join(name);
-        let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+        let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
             .arg("new")
             .arg(&dir)
             .status()?;
@@ -355,7 +355,7 @@ fn the_lock_is_excluded_in_the_projects_repository_whatever_git_is_pointed_at() 
     };
     let project = new_repo("p")?;
     let other = new_repo("other")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&project)
         .args(["page", "list"])
@@ -387,7 +387,7 @@ fn a_plc_csv_import_reads_a_named_fifo_before_it_waits_for_the_lock() -> TestRes
         .truncate(false)
         .open(dir.join(".wiringcraft.lock"))?;
     lock.lock()?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["import", "plc-csv"])
@@ -434,7 +434,7 @@ const SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height
 /// Run `import symbol-svg` on `file` for the project in `dir`, writing to the library `lib`,
 /// and return the symbol file it wrote.
 fn import_svg(dir: &Path, file: &Path, lib: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(["import", "symbol-svg"])
@@ -460,7 +460,7 @@ fn a_regular_input_file_is_read_as_before() -> TestResult {
 
     let rules = tmp.path().join("rules.toml");
     std::fs::write(&rules, "[[rule]]\nkind = \"max-wires\"\nmax = 2\n")?;
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["rules", "set"])
@@ -471,7 +471,7 @@ fn a_regular_input_file_is_read_as_before() -> TestResult {
     assert!(std::fs::read_to_string(dir.join("project.toml"))?.contains("max-wires"));
 
     let missing = tmp.path().join("missing.svg");
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["import", "symbol-svg"])
@@ -594,7 +594,7 @@ fn every_command_reads_a_fifo_input_before_it_waits_for_the_lock() -> TestResult
     // All of them at once: each waits for the one lock held here.
     let mut running = Vec::new();
     for (n, args) in commands.iter().enumerate() {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_wiringcraft"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"));
         command.arg("-C").arg(&dir);
         let mut writers = Vec::new();
         for (k, arg) in args.iter().enumerate() {

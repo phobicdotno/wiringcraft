@@ -2,12 +2,12 @@
 
 WiringCraft builds its reports from the schematic each time you ask for one. They are never
 stored in the project, so they cannot be out of date. The same reports show in the desktop app,
-in `wiringcraft report` and on the report pages of a PDF, after the schematic pages or in a
+in `wiringcraft-cli report` and on the report pages of a PDF, after the schematic pages or in a
 page's place among them ([report pages](pdf-output.md#report-pages)). The commands and their options are in
 [docs/cli/reports-and-export.md](cli/reports-and-export.md).
 
 This page lists each report with its columns in their built-in order. A project can pick,
-reorder, rename and sort the columns of a report with `wiringcraft report-layout` (`[[report]]` in
+reorder, rename and sort the columns of a report with `wiringcraft-cli report-layout` (`[[report]]` in
 `project.toml`); the column names below are the ones a layout refers to.
 
 Overview pages (line diagrams) draw the schematic's connections again, so the wire, net, cable,
@@ -68,7 +68,7 @@ Columns: `Strip`, `Terminal`, `Upper (pin 1)`, `Lower (pin 2)`, `Potential`, `Pa
 One row per drawn terminal, strip by strip. `-X1.3` is terminal 3 of strip `-X1`; terminals
 tagged with just the strip are numbered in drawing order. The upper and lower columns show what
 is wired to that side of the terminal itself, while `Potential` also follows jumpers. `Level` is
-filled for multi-level terminals only. When the strip editor (`wiringcraft strip`) has set the
+filled for multi-level terminals only. When the strip editor (`wiringcraft-cli strip`) has set the
 rail order, the plan follows it, and each spare terminal gets a row with `spare` in `Page`. A
 terminal whose symbol has no copy in the project shows `(symbol <id> missing)` in the upper column.
 
@@ -94,7 +94,7 @@ the project is left out, and the command warns about the missing symbol.
 Columns: `Rack`, `Slot`, `Card`, `Type`, `Channel`, `Address`, `Device`, `Description`,
 `Connected to`, `Page`.
 
-Every card of every rack (`wiringcraft rack`), slot by slot and channel by channel, with the PLC
+Every card of every rack (`wiringcraft-cli rack`), slot by slot and channel by channel, with the PLC
 point drawn at each channel's address. A channel with nothing drawn has empty point cells (a
 spare); two points on one address give two rows. A card whose channels cannot be worked out is
 left out, and the rack warnings say why. In a PDF each card is also drawn as a sheet of its own.
@@ -103,7 +103,7 @@ left out, and the rack warnings say why. In a PDF each card is also drawn as a s
 
 Columns: `Location`, `Description`, `Devices`, `Note`.
 
-The project's locations (`wiringcraft location`) with how many devices are in each, counted by
+The project's locations (`wiringcraft-cli location`) with how many devices are in each, counted by
 the `+` part of their tags (a device in `+L1.L3` counts for `+L1.L3`, not `+L1`). Locations that
 tags use but the project does not list come after, with `not in the project's locations` in
 `Note`. A listed path that is not a valid location keeps its row, with the reason in `Note`.
@@ -137,14 +137,14 @@ cut-list`, in `pdf-reports` or in Project properties, or on a report page.
 On the motor-starter project that `examples/demo.sh` builds, which has a cable but no PLC:
 
 ```
-$ wiringcraft report cables
+$ wiringcraft-cli report cables
 Cable list
 Cable  Type  Description             Core  Page  From               To
 -----  ----  ----------------------  ----  ----  -----------------  -----------------
 -W1          Lamp cable to the pump  1     3     =PUMP+CAB1-X1.1:2  =PUMP+CAB1-P1:X1
                                      2     3     =PUMP+CAB1-P1:X2   =PUMP+CAB1-X1.2:1
 
-$ wiringcraft report plc --format md
+$ wiringcraft-cli report plc --format md
 ## PLC I/O list
 
 | Address | Type | Device | Description | Connected to | Page |

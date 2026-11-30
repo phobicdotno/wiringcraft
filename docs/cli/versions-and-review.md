@@ -4,18 +4,18 @@ This page covers the commands for history and review: `vcs` (versions, branches,
 `comment` (review comments on pages), `revision` (revisions, clouds and the revision table),
 `check` (the project check) and `rules` (the check rules). Every command works on the project in
 the current folder; `-C <dir>` (or `--project <dir>`) points it at another one. Run
-`wiringcraft <command> --help` for the full text of each option.
+`wiringcraft-cli <command> --help` for the full text of each option.
 
 The examples use the pump starter project that `examples/demo.sh` builds, with pages `p0002`
 (main circuit) and `p0003` (control circuit). Ids, dates and names in the output are examples.
 
 ## vcs: versions, branches and history
 
-A project folder is a git repository. `wiringcraft new` makes one unless you pass `--no-git`.
+A project folder is a git repository. `wiringcraft-cli new` makes one unless you pass `--no-git`.
 For a project made with `--no-git`, `vcs init` makes it one later. It prints nothing:
 
 ```sh
-$ wiringcraft vcs init
+$ wiringcraft-cli vcs init
 $ git log --oneline
 78b1607 New project
 ```
@@ -35,14 +35,14 @@ $ git log --oneline
 Record a change and look at it:
 
 ```sh
-$ wiringcraft place p0003 wc.lamp --at 210,150 --tag "=PUMP+CAB1-P2"
+$ wiringcraft-cli place p0003 wc.lamp --at 210,150 --tag "=PUMP+CAB1-P2"
 s10
-$ wiringcraft vcs changes
+$ wiringcraft-cli vcs changes
 devices.json changed
 page 3: wc.lamp =PUMP+CAB1-P2 added
-$ wiringcraft vcs commit -m "Second lamp"
+$ wiringcraft-cli vcs commit -m "Second lamp"
 f3c060a8ec
-$ wiringcraft vcs page-log p0003 --limit 1
+$ wiringcraft-cli vcs page-log p0003 --limit 1
 f3c060a8ec  2026-11-27  Ann  Second lamp
     page 3: wc.lamp =PUMP+CAB1-P2 added
 ```
@@ -50,38 +50,38 @@ f3c060a8ec  2026-11-27  Ann  Second lamp
 Work on a branch and merge it back:
 
 ```sh
-$ wiringcraft vcs branch rework
-$ wiringcraft vcs switch rework
-$ wiringcraft device "=PUMP+CAB1-P1" --description "Pump on"
-$ wiringcraft vcs commit -m "Rename lamp"
+$ wiringcraft-cli vcs branch rework
+$ wiringcraft-cli vcs switch rework
+$ wiringcraft-cli device "=PUMP+CAB1-P1" --description "Pump on"
+$ wiringcraft-cli vcs commit -m "Rename lamp"
 5a13c0b910
-$ wiringcraft vcs switch main
-$ wiringcraft vcs merge rework
+$ wiringcraft-cli vcs switch main
+$ wiringcraft-cli vcs merge rework
 merged rework
-$ wiringcraft vcs log
+$ wiringcraft-cli vcs log
 ◉    5e9096b [main] Merge rework
 │ ●  5a13c0b [rework] Rename lamp
 ●    a3390db Pump starter: main and control circuits
 ●    95647c4 New project
-$ wiringcraft vcs log --svg history.svg
+$ wiringcraft-cli vcs log --svg history.svg
 wrote history.svg
 ```
 
 When both branches changed the same page, the merge stops and exits with an error:
 
 ```sh
-$ wiringcraft vcs merge a
+$ wiringcraft-cli vcs merge a
 conflicts in:
   pages/p0003.page.json
-error: resolve the files, then `wiringcraft vcs commit`, or undo the merge with `wiringcraft vcs merge --abort`
-$ wiringcraft vcs merge --abort
+error: resolve the files, then `wiringcraft-cli vcs commit`, or undo the merge with `wiringcraft-cli vcs merge --abort`
+$ wiringcraft-cli vcs merge --abort
 merge aborted
 ```
 
 Compare two versions instead of the uncommitted files:
 
 ```sh
-$ wiringcraft vcs changes HEAD~2 HEAD
+$ wiringcraft-cli vcs changes HEAD~2 HEAD
 devices.json changed
 page 3 renamed "Control circuit" -> "Control B"
 page 3: wc.lamp =PUMP+CAB1-P2 added
@@ -105,23 +105,23 @@ The author is `--author`, else the `WIRINGCRAFT_USER` environment variable, else
 `user.name`, else the login name.
 
 ```sh
-$ wiringcraft comment add p0003 "Is K1 rated for 24 V DC?" --at 60,150 --author Ann
+$ wiringcraft-cli comment add p0003 "Is K1 rated for 24 V DC?" --at 60,150 --author Ann
 c1
-$ wiringcraft comment reply c1 "Yes, coil is 24 V DC" --author Bob
-$ wiringcraft comment resolve c1
-$ wiringcraft comment list --all
+$ wiringcraft-cli comment reply c1 "Yes, coil is 24 V DC" --author Bob
+$ wiringcraft-cli comment resolve c1
+$ wiringcraft-cli comment list --all
 c1 page 3 at 60,150  Ann  2026-11-27  (resolved)
     Is K1 rated for 24 V DC?
     > Bob (2026-11-27): Yes, coil is 24 V DC
 0 open, 1 resolved
-$ wiringcraft comment reopen c1
-$ wiringcraft comment list
+$ wiringcraft-cli comment reopen c1
+$ wiringcraft-cli comment list
 c1 page 3 at 60,150  Ann  2026-11-27
     Is K1 rated for 24 V DC?
     > Bob (2026-11-27): Yes, coil is 24 V DC
 1 open, 0 resolved
-$ wiringcraft comment remove c1
-$ wiringcraft comment list --all
+$ wiringcraft-cli comment remove c1
+$ wiringcraft-cli comment list --all
 0 open, 0 resolved
 ```
 
@@ -144,30 +144,30 @@ Revisions are kept in `project.toml` as `[[revision]]` tables, in the order they
 The coordinates are separate arguments, not `x,y` pairs.
 
 ```sh
-$ wiringcraft revision add A --text "First issue" --date 2026-11-20 --by Ann
-$ wiringcraft revision add B --text "Second lamp" --date 2026-11-26 --by Bob
-$ wiringcraft revision edit B --date 2026-11-27
-$ wiringcraft revision cloud p0003 195 135 225 165
+$ wiringcraft-cli revision add A --text "First issue" --date 2026-11-20 --by Ann
+$ wiringcraft-cli revision add B --text "Second lamp" --date 2026-11-26 --by Bob
+$ wiringcraft-cli revision edit B --date 2026-11-27
+$ wiringcraft-cli revision cloud p0003 195 135 225 165
 0
-$ wiringcraft revision cloud p0003 40 130 80 170 --rev A
+$ wiringcraft-cli revision cloud p0003 40 130 80 170 --rev A
 1
-$ wiringcraft revision table p0003 300 10
-$ wiringcraft revision list
+$ wiringcraft-cli revision table p0003 300 10
+$ wiringcraft-cli revision list
 A	2026-11-20	Ann	First issue
 B	2026-11-27	Bob	Second lamp
 page p0003 cloud 0: revision B at 195.0,135.0 to 225.0,165.0
 page p0003 cloud 1: revision A at 40.0,130.0 to 80.0,170.0
 page p0003 table at 300.0,10.0
-$ wiringcraft revision remove A
+$ wiringcraft-cli revision remove A
 error: page 3 has a cloud of revision A; remove it first
-$ wiringcraft revision uncloud p0003 --rev A
-$ wiringcraft revision remove A
+$ wiringcraft-cli revision uncloud p0003 --rev A
+$ wiringcraft-cli revision remove A
 ```
 
 ## check: find mistakes
 
-`wiringcraft check` runs the built-in checks (open pins, wires ending in the air, devices drawn
-twice, missing parts, shorted potentials and more; `wiringcraft check --help` lists them all),
+`wiringcraft-cli check` runs the built-in checks (open pins, wires ending in the air, devices drawn
+twice, missing parts, shorted potentials and more; `wiringcraft-cli check --help` lists them all),
 then the house rules of each library source, then the project's own rules. It prints one finding
 per line and a count. Notes (such as open pins, devices without a part, and wire values that
 differ from the [potential table](../wires-and-potentials.md#wire-values-by-potential)) are only listed with
@@ -176,7 +176,7 @@ differ from the [potential table](../wires-and-potentials.md#wire-values-by-pote
 It exits with an error when it finds at least one error. Warnings and notes do not fail it.
 
 ```sh
-$ wiringcraft check
+$ wiringcraft-cli check
 error   page 2: =PUMP+FIELD-M1 has no cable (check rule 1)
 warning page 2: =PUMP+CAB1-K1 draws 3 main, 2 NO contacts, its parts have 3 main, 1 NO (1 NO too many)
 1 error, 1 warning, 4 notes
@@ -188,15 +188,15 @@ $ echo $?
 ### Guard a commit or a CI job with check
 
 A git pre-commit hook that runs the check stops a commit while the project folder has errors. Git runs
-the hook for `wiringcraft vcs commit` as well as for a plain `git commit`. The check reads the files
-in the project folder, not what is staged. `wiringcraft vcs commit` stages every change first, so
+the hook for `wiringcraft-cli vcs commit` as well as for a plain `git commit`. The check reads the files
+in the project folder, not what is staged. `wiringcraft-cli vcs commit` stages every change first, so
 the two match. For a plain `git commit`, stage every fix before you commit, or the hook can let
 through staged files that still have errors. In the project folder:
 
 ```sh
 cat > .git/hooks/pre-commit <<'EOF'
 #!/bin/sh
-exec wiringcraft check
+exec wiringcraft-cli check
 EOF
 chmod +x .git/hooks/pre-commit
 ```
@@ -204,17 +204,17 @@ chmod +x .git/hooks/pre-commit
 Now a commit with an error in the project is refused, and the check's findings are printed:
 
 ```sh
-$ wiringcraft vcs commit -m "Second lamp"
+$ wiringcraft-cli vcs commit -m "Second lamp"
 error: git commit -q --allow-empty -m Second lamp: error   page 2: =PUMP+FIELD-M1 has no cable (check rule 1)
 ...
 error: the project check found 1 error
 ```
 
-In a CI job, run the check as one step, with `wiringcraft` on the `PATH`. The step fails when the
+In a CI job, run the check as one step, with `wiringcraft-cli` on the `PATH`. The step fails when the
 check finds an error:
 
 ```sh
-wiringcraft check -C path/to/project
+wiringcraft-cli check -C path/to/project
 ```
 
 ## rules: the check rules
@@ -253,19 +253,19 @@ severity = "error"
 [[rule]]
 kind = "max-wires"
 max = 2
-$ wiringcraft rules set rules.toml
+$ wiringcraft-cli rules set rules.toml
 2 check rules
-$ wiringcraft rules list
+$ wiringcraft-cli rules list
 1	on	cable devices=-M* severity=error
 2	on	max-wires max=2
 house:1	on	tag name=terminal-tags role=terminal pattern=-X#.#
-$ wiringcraft rules off house:terminal-tags
+$ wiringcraft-cli rules off house:terminal-tags
 house:terminal-tags is off
-$ wiringcraft rules on house:1
+$ wiringcraft-cli rules on house:1
 house:1 is on
-$ printf '[[rule]]\nkind = "max-wires"\n' | wiringcraft rules set -
+$ printf '[[rule]]\nkind = "max-wires"\n' | wiringcraft-cli rules set -
 error: Rule 1: say how many wires a pin may have at most.
 ```
 
-Here `house` is a library source added with `wiringcraft lib add house folder <dir>`, whose
+Here `house` is a library source added with `wiringcraft-cli lib add house folder <dir>`, whose
 folder holds a `rules.toml`.

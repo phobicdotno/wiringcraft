@@ -1,5 +1,5 @@
-//! `wiringcraft aml`, `plc-vars` and `nets`: a symbol the project has no vendored copy of is
-//! warned about once, as `wiringcraft pdf` does, since the output is built without it, run as
+//! `wiringcraft-cli aml`, `plc-vars` and `nets`: a symbol the project has no vendored copy of is
+//! warned about once, as `wiringcraft-cli pdf` does, since the output is built without it, run as
 //! a program.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -25,12 +25,12 @@ fn stderr(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error
     Ok(err)
 }
 
-const WARNING: &str = "warning: symbol wc.plc.input has no vendored copy (run `wiringcraft lib lock`)";
+const WARNING: &str = "warning: symbol wc.plc.input has no vendored copy (run `wiringcraft-cli lib lock`)";
 
 /// A new project with a PLC input drawn with a symbol whose copy is not in its vendor folder.
 fn project(tmp: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let dir = tmp.join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

@@ -10,7 +10,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// (the temporary folder could be inside one).
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
     let ceiling = dir.parent().unwrap_or(dir);
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(dir)
         .env("GIT_CEILING_DIRECTORIES", ceiling)
         .args(args)
@@ -36,7 +36,7 @@ fn vcs_commands_without_a_repository_say_to_run_vcs_init() -> TestResult {
         assert!(!out.status.success(), "{args:?}");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains("is not under version control"), "{args:?}: {err}");
-        assert!(err.contains("wiringcraft vcs init"), "{args:?}: {err}");
+        assert!(err.contains("wiringcraft-cli vcs init"), "{args:?}: {err}");
         assert!(!err.contains("fatal:") && !err.contains("usage:"), "{args:?}: {err}");
         assert!(!dir.join(".git").exists(), "{args:?}");
     }
@@ -59,7 +59,7 @@ fn vcs_commands_say_when_git_cannot_be_run() -> TestResult {
     // "run vcs init" (the project may well have a repository).
     let empty = tmp.path().join("no-programs");
     std::fs::create_dir(&empty)?;
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(&dir)
         .env("PATH", &empty)
         .args(["vcs", "log"])

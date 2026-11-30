@@ -1,4 +1,4 @@
-//! `wiringcraft page graphic` and `page add --graphic`: a graphic page holds drawings only, so
+//! `wiringcraft-cli page graphic` and `page add --graphic`: a graphic page holds drawings only, so
 //! symbols and wires are refused on it and a page that has them cannot become one.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -20,7 +20,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn new_project(dir: &Path) -> TestResult {
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(dir)
         .arg("--no-git")

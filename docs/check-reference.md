@@ -3,9 +3,9 @@
 Every finding the project check can report, with what causes it and how to fix it. The same
 check runs in three places:
 
-- `wiringcraft check` prints errors and warnings, and notes too with `--all`. Each line is the
+- `wiringcraft-cli check` prints errors and warnings, and notes too with `--all`. Each line is the
   severity, the page number when the finding is on a page, and the message. It exits with an
-  error when it finds an error, so it can guard a commit or a CI job. `wiringcraft check --help`
+  error when it finds an error, so it can guard a commit or a CI job. `wiringcraft-cli check --help`
   lists every check it runs.
 - **Check** (Ctrl+E) in the app lists every finding, notes included. Click a finding that is
   on a page to go to it.
@@ -31,7 +31,7 @@ numbers, cable cores or the check rules.
 
 | Severity | Message | Cause | Fix |
 |---|---|---|---|
-| error | `symbol <symbol> is missing from the project's library copy` | A placed symbol's library id has no copy in the project. | Run `wiringcraft lib lock` to vendor it, add the library source that has it, or replace the symbol. |
+| error | `symbol <symbol> is missing from the project's library copy` | A placed symbol's library id has no copy in the project. | Run `wiringcraft-cli lib lock` to vendor it, add the library source that has it, or replace the symbol. |
 | error | `wire ends on <item>:<pin>, which does not exist` | A wire end names a pin the symbol does not have, or a symbol that is not on the page. | Reconnect the wire end to a real pin, or delete the wire. |
 | error | `<tag> is drawn <n> times (page <list>)` (or `pages <list>`) | One tag is on two coils (main symbols), or on two copies of the same standalone symbol or terminal. Reported once per copy. Contacts may repeat. | Give one copy another tag, or delete the extra copy. |
 | warning | `<tag> draws <drawn> contacts, its parts have <has> (<over> too many)` | The contacts drawn for a device are more than its main part and accessories list. Only checked when a part lists its contacts. | Remove the extra contacts, or add an auxiliary contact block as an accessory. |
@@ -47,16 +47,16 @@ numbers, cable cores or the check rules.
 | Severity | Message | Cause | Fix |
 |---|---|---|---|
 | error | `potentials <A> and <B> are connected to each other` | One connected net carries two potential names (for example L1 and L2): a short. | Find the wire that joins them and delete or reconnect it, or correct a potential name. |
-| warning | `one connection has wire numbers <list>` | Wires of one connection carry different numbers. Wire numbering never does this; typed or imported numbers can. Named on the connection's first wire. | Give every wire of the connection the same number, or run `wiringcraft number-wires`. |
-| warning | `wire number <number> is on <n> connections` | One wire number is used on wires of separate connections. Named on the second connection, as the first may be the right one. | Renumber one of them by hand. Plain `wiringcraft number-wires` keeps numbers already set, so it leaves this as it is; `wiringcraft number-wires --overwrite` fixes it but renumbers every connection. |
+| warning | `one connection has wire numbers <list>` | Wires of one connection carry different numbers. Wire numbering never does this; typed or imported numbers can. Named on the connection's first wire. | Give every wire of the connection the same number, or run `wiringcraft-cli number-wires`. |
+| warning | `wire number <number> is on <n> connections` | One wire number is used on wires of separate connections. Named on the second connection, as the first may be the right one. | Renumber one of them by hand. Plain `wiringcraft-cli number-wires` keeps numbers already set, so it leaves this as it is; `wiringcraft-cli number-wires --overwrite` fixes it but renumbers every connection. |
 | warning | `cable core <cable>:<core> is on <n> connections` | Wires on separate connections name the same core of one cable. A core is one conductor. | Give the wires different cores, or fix the connection. |
-| warning | `jumper of <strip>: terminal <t> is drawn nowhere` | A jumper names a terminal number that is not drawn, not a spare terminal of the strip and not on an overview page. | Draw the terminal, mark it as a spare in the terminal strip editor, or take it out of the jumper (`wiringcraft jumper remove`). |
+| warning | `jumper of <strip>: terminal <t> is drawn nowhere` | A jumper names a terminal number that is not drawn, not a spare terminal of the strip and not on an overview page. | Draw the terminal, mark it as a spare in the terminal strip editor, or take it out of the jumper (`wiringcraft-cli jumper remove`). |
 
 ## Revisions
 
 | Severity | Message | Cause | Fix |
 |---|---|---|---|
-| warning | `a cloud carries revision <rev>, which the project does not list` | A revision cloud names a revision that is not in the project's revisions. | Add the revision (`wiringcraft revision add`), or remove the cloud (`wiringcraft revision uncloud`). |
+| warning | `a cloud carries revision <rev>, which the project does not list` | A revision cloud names a revision that is not in the project's revisions. | Add the revision (`wiringcraft-cli revision add`), or remove the cloud (`wiringcraft-cli revision uncloud`). |
 | warning | `revision <letter> has characters the PDF cannot print apart from others; give it plain Latin-1 letters` | A revision letter uses characters outside Latin-1. They print as `?` in the PDF and read alike. | Rename the revision with plain letters or digits. |
 
 ## Panel layouts
@@ -67,19 +67,19 @@ All start with `panel <name>: `.
 |---|---|---|---|
 | warning | `panel <name>: rail at <x>,<y> sticks out of the plate` | A DIN rail is partly outside the mounting plate. | Move or remove the rail, or make the plate larger. |
 | warning | `panel <name>: duct <x1>,<y1> to <x2>,<y2> sticks out of the plate` | A wire duct is partly outside the plate. | Move or remove the duct, or make the plate larger. |
-| warning | `panel <name>: <tag> sticks out of the plate` | A device footprint is partly outside the plate. | Move the device onto the plate (`wiringcraft panel device`). |
+| warning | `panel <name>: <tag> sticks out of the plate` | A device footprint is partly outside the plate. | Move the device onto the plate (`wiringcraft-cli panel device`). |
 | warning | `panel <name>: <tag> and <other> overlap` | Two device footprints cover each other. Outlines that only touch do not overlap. | Move one of them. |
 | warning | `panel <name>: duct <n> is <p>% full with <k> wire(s), more than 70% (<w> x <d> mm; see panel fill)` | The wires routed along a duct (as `panel lengths` routes them) take more than 70 % of its cross-section, ducts as deep as `panel depth` says, else 60 mm. See [Duct fill](panel-layouts.md#duct-fill). | Use a wider duct, or another way for some of the wires. |
-| warning | `panel <name>: <tag> is on the plate but no longer in the project` | The tag is neither drawn on a page nor listed in the devices file. | Take it off the plate (`wiringcraft panel device <layout> <tag> --remove`), or fix its tag. |
+| warning | `panel <name>: <tag> is on the plate but no longer in the project` | The tag is neither drawn on a page nor listed in the devices file. | Take it off the plate (`wiringcraft-cli panel device <layout> <tag> --remove`), or fix its tag. |
 
 ## Parts
 
 | Severity | Message | Cause | Fix |
 |---|---|---|---|
-| warning | `<tag>: part <part> is missing from the project's library copy` | A device's main part or accessory has no copy in the project. | Run `wiringcraft lib lock`, or set another part with `wiringcraft device <tag> --part <id>`. |
-| warning | `<tag>: part <part> in the project's library copy cannot be read: <why>` | The part's copy in the project is there but broken. | Fix or delete the file and run `wiringcraft lib lock` to write it again. |
-| warning | `jumper of <strip>: part <part> is missing from the project's library copy` (or `... cannot be read: <why>`) | The same for a jumper's part. | Run `wiringcraft lib lock`, or set another part with `wiringcraft jumper part`. |
-| note | `<tag> has no part` | A device (cables included) has no main part, so the parts list shows it without a maker and its contacts cannot be checked. | Set a part with `wiringcraft device <tag> --part <id>`; fine while the design is early. |
+| warning | `<tag>: part <part> is missing from the project's library copy` | A device's main part or accessory has no copy in the project. | Run `wiringcraft-cli lib lock`, or set another part with `wiringcraft-cli device <tag> --part <id>`. |
+| warning | `<tag>: part <part> in the project's library copy cannot be read: <why>` | The part's copy in the project is there but broken. | Fix or delete the file and run `wiringcraft-cli lib lock` to write it again. |
+| warning | `jumper of <strip>: part <part> is missing from the project's library copy` (or `... cannot be read: <why>`) | The same for a jumper's part. | Run `wiringcraft-cli lib lock`, or set another part with `wiringcraft-cli jumper part`. |
+| note | `<tag> has no part` | A device (cables included) has no main part, so the parts list shows it without a maker and its contacts cannot be checked. | Set a part with `wiringcraft-cli device <tag> --part <id>`; fine while the design is early. |
 
 ## Check rules
 
@@ -87,7 +87,7 @@ House rules come from a `rules.toml` in a library source's folder and run before
 project's own `[[rule]]` tables in `project.toml`. A rule is named by its number from 1:
 `check rule <n>` for a project rule, `check rule <n> of library <source>` for a house rule,
 with `"<name>"` after the number when the rule has a name. Below, `<label>` stands for that.
-Manage the rules with `wiringcraft rules` or the Rules dialog in the app.
+Manage the rules with `wiringcraft-cli rules` or the Rules dialog in the app.
 
 ### Findings of rules that run
 
@@ -97,7 +97,7 @@ for a house rule ` (<label>)` is still added.
 
 | Kind | Message | Cause | Fix |
 |---|---|---|---|
-| `cable` | `<tag> has no cable (<label>)` | No wire with a cable ends on any of the device's symbols that the rule picks. With `role` set, only symbols of that role count: a cable on another symbol of the same tag does not. | Set a cable on a wire of a picked symbol (`wiringcraft wire ... --cable`), or narrow the rule's `devices` or `role`. |
+| `cable` | `<tag> has no cable (<label>)` | No wire with a cable ends on any of the device's symbols that the rule picks. With `role` set, only symbols of that role count: a cable on another symbol of the same tag does not. | Set a cable on a wire of a picked symbol (`wiringcraft-cli wire ... --cable`), or narrow the rule's `devices` or `role`. |
 | `tag` | `<tag> does not match <pattern> (<label>)` | A picked device's tag does not match the rule's pattern (`*` any run, `?` one character, `#` a number). | Rename the device, or change the pattern. |
 | `max-wires` | `<tag>:<pin> has <n> wires, at most <max> allowed (<label>)` | More wire ends on one pin than the rule allows. Without `role` or `devices` the rule looks at terminals. | Spread the wires over more terminals, or raise `max`. |
 
@@ -115,4 +115,4 @@ These are errors, so a broken rule is never skipped quietly.
 | error | `<label> cannot run: a tag rule needs a pattern` | A `tag` rule without `pattern`. | Add `pattern`. |
 | error | `<label> cannot run: a max-wires rule needs max` | A `max-wires` rule without `max`. | Add `max`. |
 | error | `the check rules of library <source> cannot be read: <error>` | The source's `rules.toml` is not valid TOML or has the wrong shape. None of its rules run. | Fix the file. |
-| warning | `rules_off names "<entry>", which is no library check rule here (write source:number or source:name)` | An entry in the project's `rules_off` turns off no house rule. | Fix the entry (`house:2` or `house:motor-cable`), or remove it with `wiringcraft rules on`. |
+| warning | `rules_off names "<entry>", which is no library check rule here (write source:number or source:name)` | An entry in the project's `rules_off` turns off no house rule. | Fix the entry (`house:2` or `house:motor-cable`), or remove it with `wiringcraft-cli rules on`. |

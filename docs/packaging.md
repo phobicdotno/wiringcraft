@@ -8,7 +8,7 @@ follows `.github/workflows/release.yml`, `.github/workflows/build.yml` and the f
 
 | Workflow | Runs on | Makes |
 |---|---|---|
-| `build.yml` (Build) | every push to `main`, every pull request, and on demand (Actions > Build > Run workflow) | plain release builds of `wiringcraft` and `wiringcraft-app`, one download per system under the run's "Artifacts" |
+| `build.yml` (Build) | every push to `main`, every pull request, and on demand (Actions > Build > Run workflow) | plain release builds of `wiringcraft-cli` and `wiringcraft-app`, one download per system under the run's "Artifacts" |
 | `release.yml` (Release) | a pushed tag `v*`, a pull request that changes `packaging/**` or `release.yml`, and on demand (Actions > Release > Run workflow) | the install packages: Windows setup `.exe`, Linux `.deb`, macOS `.dmg` |
 
 The Build artifacts are named `wiringcraft-windows-x64`, `wiringcraft-linux-x64` and
@@ -16,7 +16,7 @@ The Build artifacts are named `wiringcraft-windows-x64`, `wiringcraft-linux-x64`
 `LICENSE-APACHE`, `DISCLAIMER.md` and the `library` folder. The Linux and macOS ones hold a
 `.tar.gz` inside, because the artifact zip drops the executable bit. They are kept for 30 days.
 
-The Release workflow builds, installs, runs (`wiringcraft --version`) and uninstalls each package
+The Release workflow builds, installs, runs (`wiringcraft-cli --version`) and uninstalls each package
 in CI before it uploads it. The packages are uploaded as the artifacts `package-windows-x64`,
 `package-linux-x64` and `package-macos-universal`, kept for 30 days.
 
@@ -43,11 +43,11 @@ What it installs:
 
 - Per user, no administrator rights (`PrivilegesRequired=lowest`), into
   `%LOCALAPPDATA%\Programs\WiringCraft`.
-- `wiringcraft-app.exe`, `wiringcraft.exe`, `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`,
+- `wiringcraft-app.exe`, `wiringcraft-cli.exe`, `README.md`, `LICENSE-MIT`, `LICENSE-APACHE`,
   `DISCLAIMER.md` and the `library` folder.
 - A Start menu entry "WiringCraft" and "Uninstall WiringCraft".
 - The install folder is added to the user's `Path` (`HKEY_CURRENT_USER\Environment`), so
-  `wiringcraft` works in a new terminal. The uninstaller removes the folder and the `Path` entry.
+  `wiringcraft-cli` works in a new terminal. The uninstaller removes the folder and the `Path` entry.
 - The setup shows `LICENSE-MIT` as its license page and offers to start the app at the end.
 
 The programs link the C runtime in (`.cargo/config.toml` sets `+crt-static` for
@@ -86,7 +86,7 @@ What it installs:
 
 | Path | Contents |
 |---|---|
-| `/usr/bin/wiringcraft`, `/usr/bin/wiringcraft-app` | the two programs |
+| `/usr/bin/wiringcraft-cli`, `/usr/bin/wiringcraft-app` | the two programs |
 | `/usr/share/applications/wiringcraft.desktop` | the desktop entry (`packaging/linux/wiringcraft.desktop`) |
 | `/usr/share/icons/hicolor/<n>x<n>/apps/wiringcraft.png` | the icon at 16, 24, 32, 48, 64, 128, 256 and 512 |
 | `/usr/share/icons/hicolor/scalable/apps/wiringcraft.svg` | the scalable icon |
@@ -116,7 +116,7 @@ Built on `macos-latest` as one universal app for Apple silicon and Intel. Output
 What it holds: `WiringCraft.app` and a link to `/Applications`, so the user drags the app there.
 Inside the app:
 
-- `Contents/MacOS/wiringcraft-app` (the app's executable) and `Contents/MacOS/wiringcraft` (the
+- `Contents/MacOS/wiringcraft-app` (the app's executable) and `Contents/MacOS/wiringcraft-cli` (the
   command line program), each a universal binary made with `lipo`.
 - `Contents/Info.plist` from `packaging/macos/Info.plist`, with `@VERSION@` replaced by the
   version. Bundle id `io.github.phobicdotno.wiringcraft`, minimum macOS 11.0.

@@ -1,4 +1,4 @@
-//! `wiringcraft page report`: a report page, which `pdf` prints its report in, in its place
+//! `wiringcraft-cli page report`: a report page, which `pdf` prints its report in, in its place
 //! among the pages (#1897).
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -44,7 +44,7 @@ fn pages(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>
 fn a_report_page_holds_its_report_in_the_pdf() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -103,7 +103,7 @@ fn a_report_page_holds_its_report_in_the_pdf() -> TestResult {
     );
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["pdf", out.to_str().ok_or("path")?])

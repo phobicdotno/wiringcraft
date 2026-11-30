@@ -3,7 +3,7 @@
 WiringCraft writes the project's terminal strips as a list for the WAGO configurator
 (smartDESIGNER). The app has it under File → WAGO configurator (ribbon: Start → Project → WAGO
 configurator) and asks where to save it, starting at
-`export/wago-configurator.csv`; the command line has `wiringcraft export wago-configurator <out>`.
+`export/wago-configurator.csv`; the command line has `wiringcraft-cli export wago-configurator <out>`.
 The assistant writes the same list with its `export` tool (format `wago-configurator`), straight
 to `export/wago-configurator.csv` without asking.
 
@@ -20,7 +20,7 @@ Strips come in natural tag order (`-X2` before `-X10`). For each strip:
 | Plate | each panel layout that holds the strip device or one of its terminals | Plate (the layout's name), Description (`Mounting plate 600 x 800 mm`) |
 | Rail | each DIN rail of that layout that the strip's footprints sit on | Plate, Rail (its number on the plate, from 1, in the layout's order), Rail length (mm), Rail rotation |
 | Terminal | each terminal, in strip order | Position, Terminal (its number), Level, Article, Manufacturer, Description, the wires' section and colour on each side |
-| Jumper | each jumper of the strip | Connects (the terminals it joins); Article, Manufacturer and Description from the jumper's part (`wiringcraft jumper part`, or the terminal's properties in the app), else Description `3-way jumper` |
+| Jumper | each jumper of the strip | Connects (the terminals it joins); Article, Manufacturer and Description from the jumper's part (`wiringcraft-cli jumper part`, or the terminal's properties in the app), else Description `3-way jumper` |
 | Accessory | the strip device's own part and accessories (end plates, end stops), then each terminal device's accessories, once per device | Article, Manufacturer, Description, Quantity, Connects (the terminal, for a terminal's accessory) |
 
 A terminal's article is the part of the device it is drawn as: `-X1.3`, or the strip device
@@ -50,7 +50,7 @@ which terminal it was. Export the list again to get the new indexes.
 
 ## Import back
 
-`wiringcraft import wago <file>` (app: File → WAGO articles back; ribbon: Start → Project) reads
+`wiringcraft-cli import wago <file>` (app: File → WAGO articles back; ribbon: Start → Project) reads
 the list after the configurator has filled in the articles, and writes them onto the project's
 devices and jumpers:
 
@@ -74,7 +74,7 @@ devices and jumpers:
   accessory; `<strip>/S` is the strip device's own part.
 - A Jumper row's article becomes the part of the strip's jumper with that number
   (`-X1/J2` is the second jumper of `-X1`, in the order the export writes them), as with
-  `wiringcraft jumper part`. The row's Connects must still name the jumper's terminals (spaces
+  `wiringcraft-cli jumper part`. The row's Connects must still name the jumper's terminals (spaces
   do not matter); otherwise the jumpers changed since the export and the row is not taken.
 - A row the configurator added without an index, with a Strip the project has, becomes a new
   accessory of the strip device (unless it has that part already), with its quantity. A row
