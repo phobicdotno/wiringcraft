@@ -3,7 +3,7 @@
 This page covers the commands that read a project and write something out: `report`, `nets`,
 `pdf`, `drawing`, `aml`, `export` and `report-layout`. Each one works on the project in the
 current folder, or on the one given with `-C <dir>` (`--project <dir>`). Run
-`wiringcraft <command> --help` for the full option text.
+`wiringcraft-cli <command> --help` for the full option text.
 
 The examples use the motor-starter project that `examples/demo.sh` builds: pages `p0001` (cover),
 `p0002` and `p0003`, devices such as `=PUMP+CAB1-K1`, terminal strip `=PUMP+CAB1-X1` and cable `-W1`.
@@ -11,7 +11,7 @@ The examples use the motor-starter project that `examples/demo.sh` builds: pages
 ## report
 
 ```
-wiringcraft report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep ,|;]
+wiringcraft-cli report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep ,|;]
 ```
 
 `KIND` is one of these, or `all` for every report:
@@ -26,7 +26,7 @@ wiringcraft report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep ,|;]
 | `terminals` | the terminal plan: strip, terminal, what is on each side, potential, jumpers, level |
 | `cables` | every cable core: cable, type, description, core, page, from, to |
 | `plc` | the PLC I/O list: address, type, device, what it is connected to |
-| `plc-cards` | the PLC cards by rack and slot, channel by channel (see `wiringcraft rack`) |
+| `plc-cards` | the PLC cards by rack and slot, channel by channel (see `wiringcraft-cli rack`) |
 | `locations` | the locations (`+` part of the tags) and how many devices each holds |
 | `networks` | the network ports of devices: network, address, station, port, cable |
 | `cut-list` | the cut list for wire processing, as [`export cut-list`](#export-cut-list) writes it, with the project's reserve (`panel reserve`) |
@@ -47,11 +47,11 @@ With `all`, the reports follow one another on standard output. With `all --forma
 <folder>`, the folder gets one `<report>.csv` per report.
 
 ```
-wiringcraft report parts
-wiringcraft report terminals --format md
-wiringcraft report wires --format csv --sep ';' --out wires.csv
-wiringcraft report all --format xlsx --out reports.xlsx
-wiringcraft report all --format csv --out reports
+wiringcraft-cli report parts
+wiringcraft-cli report terminals --format md
+wiringcraft-cli report wires --format csv --sep ';' --out wires.csv
+wiringcraft-cli report all --format xlsx --out reports.xlsx
+wiringcraft-cli report all --format csv --out reports
 # wrote 11 csv file(s) to reports
 ```
 
@@ -62,7 +62,7 @@ format.
 ## nets
 
 ```
-wiringcraft nets
+wiringcraft-cli nets
 ```
 
 Prints every potential across all pages, one per line: its name, then its pins as
@@ -71,23 +71,23 @@ otherwise `net<N>`. Pins on a symbol without a tag show the symbol's item id (`s
 Interruption points join the potentials on both pages.
 
 ```
-$ wiringcraft nets
+$ wiringcraft-cli nets
 L1: =PUMP+CAB1-Q1:1
 net2: =PUMP+CAB1-Q1:2 =PUMP+CAB1-K1:1
 ...
 24V: -24V:1 =PUMP+CAB1-S1:11 =PUMP+CAB1-K1:13 -24V:1
 ```
 
-`wiringcraft report nets` lists the connections as a table (net, pin count, pins) and takes the
+`wiringcraft-cli report nets` lists the connections as a table (net, pin count, pins) and takes the
 report formats.
 
 ## pdf
 
 ```
-wiringcraft pdf <OUT> [--page <id>]... [--date <text>] [--report <kind>]... [--lang <lang>]
+wiringcraft-cli pdf <OUT> [--page <id>]... [--date <text>] [--report <kind>]... [--lang <lang>]
 ```
 
-Writes the schematic pages to one PDF, followed by the panel layouts (`wiringcraft panel`).
+Writes the schematic pages to one PDF, followed by the panel layouts (`wiringcraft-cli panel`).
 
 - `--page`: only these pages, by id. Repeat it for more than one page. Panel layouts are still
   added.
@@ -101,16 +101,16 @@ Writes the schematic pages to one PDF, followed by the panel layouts (`wiringcra
   printed as drawn and listed as warnings.
 
 ```
-wiringcraft pdf pump-station.pdf --date 2026-11-27 --report all
-wiringcraft pdf control.pdf --page p0003
-wiringcraft pdf lists.pdf --page p0002 --page p0003 --report parts --report terminals
-wiringcraft pdf pump-nb.pdf --lang nb
+wiringcraft-cli pdf pump-station.pdf --date 2026-11-27 --report all
+wiringcraft-cli pdf control.pdf --page p0003
+wiringcraft-cli pdf lists.pdf --page p0002 --page p0003 --report parts --report terminals
+wiringcraft-cli pdf pump-nb.pdf --lang nb
 ```
 
 ## pdf-reports
 
 ```
-wiringcraft pdf-reports [<kind>...] [--clear]
+wiringcraft-cli pdf-reports [<kind>...] [--clear]
 ```
 
 The report pages `pdf` prints when no `--report` is given, kept as `pdf_reports` in
@@ -124,15 +124,15 @@ it there under "Reports in the PDF".
   prints every report that has rows.
 
 ```
-wiringcraft pdf-reports contents parts terminals
-wiringcraft pdf drawings.pdf
+wiringcraft-cli pdf-reports contents parts terminals
+wiringcraft-cli pdf drawings.pdf
 # the same as --report contents --report parts --report terminals
 ```
 
 ## drawing
 
 ```
-wiringcraft drawing <OUT-FOLDER> [--format svg|dxf] [--page <id>]... [--date <text>] [--lang <lang>]
+wiringcraft-cli drawing <OUT-FOLDER> [--format svg|dxf] [--page <id>]... [--date <text>] [--lang <lang>]
 ```
 
 Writes one file per page into a folder, drawn as in the PDF (frame, title block, symbols, wires,
@@ -144,18 +144,18 @@ for more than one), and no panel layouts; without it every page and every panel 
 written.
 
 ```
-$ wiringcraft drawing svg
+$ wiringcraft-cli drawing svg
 wrote 4 svg file(s) to svg
 $ ls svg
 1.svg  2.svg  3.svg  panel-Cabinet_1.svg
-$ wiringcraft drawing dxf --format dxf --page p0003
+$ wiringcraft-cli drawing dxf --format dxf --page p0003
 wrote 1 dxf file(s) to dxf
 ```
 
 ## aml
 
 ```
-wiringcraft aml <OUT>
+wiringcraft-cli aml <OUT>
 ```
 
 Writes an AutomationML (CAEX 3.0) file for tools that take engineering data rather than drawings:
@@ -163,7 +163,7 @@ one element per device with its part data and connection points, and one link pe
 Pins of symbols without a device tag are left out, with a warning that counts them.
 
 ```
-$ wiringcraft aml pump.aml
+$ wiringcraft-cli aml pump.aml
 warning: 1 connected pin(s) on symbols without a tag were left out
 wrote pump.aml: 9 devices, 13 connections
 ```
@@ -175,7 +175,7 @@ wrote pump.aml: 9 devices, 13 connections
 ### export wago-marking
 
 ```
-wiringcraft export wago-marking <OUT> [--kind <kinds>] [--line <lines>] [--lang en|de|nb]
+wiringcraft-cli export wago-marking <OUT> [--kind <kinds>] [--line <lines>] [--lang en|de|nb]
                                       [--strip <strip>] [--level-separator <text>]
 ```
 
@@ -186,15 +186,15 @@ terminal plan names it. The columns and options are described in
 [WAGO smartScript marker export](../wago-marking.md).
 
 ```
-wiringcraft export wago-marking markers.csv
-wiringcraft export wago-marking wires.csv --kind wires,cables
-wiringcraft export wago-marking x1.csv --strip "=PUMP+CAB1-X1" --line marker,description --lang de
+wiringcraft-cli export wago-marking markers.csv
+wiringcraft-cli export wago-marking wires.csv --kind wires,cables
+wiringcraft-cli export wago-marking x1.csv --strip "=PUMP+CAB1-X1" --line marker,description --lang de
 ```
 
 ### export wago-configurator
 
 ```
-wiringcraft export wago-configurator <OUT>
+wiringcraft-cli export wago-configurator <OUT>
 ```
 
 The terminal strips for the WAGO configurator (smartDESIGNER): for each strip its plates and DIN
@@ -203,7 +203,7 @@ spreadsheet could run as a formula are written with a leading `'`, with a warnin
 [WAGO configurator export](../wago-configurator.md).
 
 ```
-$ wiringcraft export wago-configurator strips.csv
+$ wiringcraft-cli export wago-configurator strips.csv
 ...
 wrote strips.csv (4 rows)
 ```
@@ -211,7 +211,7 @@ wrote strips.csv (4 rows)
 ### export cut-list
 
 ```
-wiringcraft export cut-list <OUT> [--reserve MM]
+wiringcraft-cli export cut-list <OUT> [--reserve MM]
 ```
 
 A cut list for wire processing: one row per wire whose length the panel layouts give (as
@@ -225,7 +225,7 @@ byte order mark, for Excel; cells that a spreadsheet could run as a formula (an 
 `-K1:A1`) are written with a leading `'`, as in the other exports.
 
 ```
-$ wiringcraft export cut-list cut.csv --reserve 150
+$ wiringcraft-cli export cut-list cut.csv --reserve 150
 wrote cut.csv (42 wires; 3 not measured: an end on no device, or its devices not on one plate)
 ```
 
@@ -236,9 +236,9 @@ with their headings, the sorting, the grouping, a title, and title-block values 
 table on the report's PDF pages. `report-layout` reads and writes these tables.
 
 ```
-wiringcraft report-layout show [KIND]
-wiringcraft report-layout set <KIND> <FILE | ->
-wiringcraft report-layout reset <KIND>
+wiringcraft-cli report-layout show [KIND]
+wiringcraft-cli report-layout set <KIND> <FILE | ->
+wiringcraft-cli report-layout reset <KIND>
 ```
 
 `show` prints JSON for one report, or for all of them: its kind, its layout (`null` for the
@@ -272,11 +272,11 @@ $ cat parts-layout.json
   "sort": ["-Qty", "Order number"],
   "header": ["project.name"]
 }
-$ wiringcraft report-layout set parts parts-layout.json
+$ wiringcraft-cli report-layout set parts parts-layout.json
 the parts report's layout is set
-$ echo '{"group": "Part"}' | wiringcraft report-layout set devices -
-$ wiringcraft report-layout show parts
-$ wiringcraft report-layout reset devices
+$ echo '{"group": "Part"}' | wiringcraft-cli report-layout set devices -
+$ wiringcraft-cli report-layout show parts
+$ wiringcraft-cli report-layout reset devices
 the devices report has its built-in layout
 ```
 

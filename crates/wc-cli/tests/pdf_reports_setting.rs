@@ -1,4 +1,4 @@
-//! `wiringcraft pdf-reports`: the project's choice of report pages, which `pdf` prints when no
+//! `wiringcraft-cli pdf-reports`: the project's choice of report pages, which `pdf` prints when no
 //! `--report` is given (#1882).
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -36,7 +36,7 @@ fn pages(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>
 fn the_project_s_report_choice_is_printed_when_none_is_asked_for() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

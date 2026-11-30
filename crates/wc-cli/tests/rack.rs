@@ -1,4 +1,4 @@
-//! `wiringcraft rack`, run as a program so the rack warnings printed after a change are read
+//! `wiringcraft-cli rack`, run as a program so the rack warnings printed after a change are read
 //! from stderr on their own.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The program's stdout and stderr, each on its own; an error when it fails.
 fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -22,7 +22,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error
 
 fn project(at: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let dir = at.join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

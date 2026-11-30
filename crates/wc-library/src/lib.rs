@@ -640,13 +640,13 @@ fn lock_missing_then(
             Ok(Restore::Done) => left.restored.push((kind, id)),
             Ok(Restore::NotFound(e)) => {
                 let why = format!(
-                    "{broken}; the pinned version is in no library source ({e}); put the file back from the project's history, or add a library source that holds the pinned version, and run `wiringcraft lib lock` again"
+                    "{broken}; the pinned version is in no library source ({e}); put the file back from the project's history, or add a library source that holds the pinned version, and run `wiringcraft-cli lib lock` again"
                 );
                 left.unrestorable.push((kind, id, why));
             }
             Err(e) => {
                 let why = format!(
-                    "{broken}; the pinned version was found but writing it failed ({e}); fix that and run `wiringcraft lib lock` again"
+                    "{broken}; the pinned version was found but writing it failed ({e}); fix that and run `wiringcraft-cli lib lock` again"
                 );
                 left.unrestorable.push((kind, id, why));
             }
@@ -715,7 +715,7 @@ fn unknown_message(ids: &[String], known: &[String]) -> String {
         ),
     };
     format!(
-        "the project does not use or pin {}; {known} (see `wiringcraft lib status`)",
+        "the project does not use or pin {}; {known} (see `wiringcraft-cli lib status`)",
         quoted(ids)
     )
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Build a small motor-starter project from the command line and export it to PDF.
 # Usage: examples/demo.sh [output-folder]   (run from the repository root)
-# Set WIRINGCRAFT to the absolute path of a built wiringcraft binary to use it
+# Set WIRINGCRAFT to the absolute path of a built wiringcraft-cli binary to use it
 # instead of `cargo run`.
 set -eu
 OUT=${1:-target/demo}

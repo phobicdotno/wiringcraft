@@ -22,8 +22,8 @@ files inside another tool's project archive the same way.
 ## DXF and DWG onto a page
 
 ```sh
-wiringcraft page add p2 --number 2
-wiringcraft import page-dxf plan.dxf --page p2
+wiringcraft-cli page add p2 --number 2
+wiringcraft-cli import page-dxf plan.dxf --page p2
 ```
 
 The page must exist. The drawing is added to what the page already has, and moved so its
@@ -77,7 +77,7 @@ scale alone does not mirror it, and the scale itself is not kept, so the symbol 
 library size.
 
 ```
-$ wiringcraft import page-dxf plan.dxf --page p2
+$ wiringcraft-cli import page-dxf plan.dxf --page p2
 warning: 1 3DFACE entity not read
 warning: 1 IMAGE entity not read
 imported 5 shapes and 1 symbols onto page p2
@@ -95,7 +95,7 @@ reader refuses the file, it is converted to DXF by an installed converter (ODA F
 ## PDF pages
 
 ```sh
-wiringcraft import pdf old-schematic.pdf --first-page 200
+wiringcraft-cli import pdf old-schematic.pdf --first-page 200
 ```
 
 Each PDF page becomes a new page with the id `pdf-<number>`, titled `<file name> p.<n>`, on the

@@ -1,4 +1,4 @@
-//! `wiringcraft page copy`: a page copied with new tags and no wire numbers, as the app's
+//! `wiringcraft-cli page copy`: a page copied with new tags and no wire numbers, as the app's
 //! Duplicate page does.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -23,7 +23,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn a_copied_page_gets_new_tags_and_no_wire_numbers() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

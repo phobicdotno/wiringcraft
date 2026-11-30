@@ -85,21 +85,21 @@ pub struct ProjectMeta {
     /// ([`crate::network`]).
     #[serde(default, rename = "network", skip_serializing_if = "Vec::is_empty")]
     pub networks: Vec<crate::network::Network>,
-    /// The report pages the PDF export prints when none are asked for (`wiringcraft pdf`
+    /// The report pages the PDF export prints when none are asked for (`wiringcraft-cli pdf`
     /// without `--report`, the app's Export PDF), by report name (`parts`, `terminals`, or
     /// `all`). `None` leaves the choice to the export (the CLI prints none, the app every
     /// report that has rows); an empty list prints none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pdf_reports: Option<Vec<String>>,
     /// The length in mm added to every wire on the cut list for the loops at its two ends
-    /// (`wiringcraft panel reserve`). `None` adds nothing.
+    /// (`wiringcraft-cli panel reserve`). `None` adds nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wire_reserve: Option<f64>,
     /// Wire values by potential (`[[potential_spec]]`): the cross-section, colour, type and end
     /// treatments the wires of a potential get ([`crate::potential_spec`]).
     #[serde(default, rename = "potential_spec", skip_serializing_if = "Vec::is_empty")]
     pub potential_specs: Vec<crate::potential_spec::PotentialSpec>,
-    /// How deep the wire ducts are, in mm, for how full they are (`wiringcraft panel depth`).
+    /// How deep the wire ducts are, in mm, for how full they are (`wiringcraft-cli panel depth`).
     /// `None` takes [`crate::wire_length::DUCT_DEPTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duct_depth: Option<f64>,
@@ -1843,7 +1843,7 @@ pub struct Page {
     /// and nothing on it evaluated electrically. `check` warns about a symbol or wire on one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub graphic: bool,
-    /// A report page: the name of the report (`parts`, `terminals`, ... as `wiringcraft pdf
+    /// A report page: the name of the report (`parts`, `terminals`, ... as `wiringcraft-cli pdf
     /// --report` names them) that the PDF prints here, in this page's place among the pages,
     /// instead of after them. What is drawn on the page itself is not printed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

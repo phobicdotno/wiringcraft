@@ -1,4 +1,4 @@
-//! `wiringcraft lib update`, run as a program so its exit status and messages are what is checked.
+//! `wiringcraft-cli lib update`, run as a program so its exit status and messages are what is checked.
 
 use std::process::Command;
 
@@ -8,7 +8,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn lib_update_refuses_an_id_the_project_does_not_have() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -16,7 +16,7 @@ fn lib_update_refuses_an_id_the_project_does_not_have() -> TestResult {
     assert!(status.success());
     let before = std::fs::read(dir.join(wc_core::store::LOCK_FILE));
 
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["lib", "update", "nosuch"])

@@ -40,7 +40,7 @@ A box is refused when:
 
 The tag is optional. A box with a tag such as `-A1` becomes that device: it is listed in
 `devices.json`, and you set its part and description like for any device, with
-`wiringcraft device -A1 --part <id> --description <text>` or in the app's properties panel.
+`wiringcraft-cli device -A1 --part <id> --description <text>` or in the app's properties panel.
 The tag is drawn just above the box's top-left corner.
 
 ## Drawing one in the app
@@ -66,57 +66,57 @@ The assistant's `black_box` tool draws and edits boxes the same way (see
 
 ## Drawing one from the CLI
 
-`wiringcraft box` draws a box and prints its item id. `--at` is the top-left corner and
+`wiringcraft-cli box` draws a box and prints its item id. `--at` is the top-left corner and
 `--size` the width and height, both in mm. Each `--pin` is `name:side:offset`:
 
 ```
-$ wiringcraft page add p1 --number 2 --title Power
-$ wiringcraft box p1 --at 100,60 --size 40,30 --tag -A1 \
+$ wiringcraft-cli page add p1 --number 2 --title Power
+$ wiringcraft-cli box p1 --at 100,60 --size 40,30 --tag -A1 \
     --pin L1:top:10 --pin N:top:30 --pin 24V:bottom:10 --pin 0V:bottom:30
 s1
-$ wiringcraft wire p1 s1:24V 110,120 --potential 24V
+$ wiringcraft-cli wire p1 s1:24V 110,120 --potential 24V
 w1
 ```
 
-`wiringcraft box-edit` changes a placed box. Without `--pin` the points stay and are pulled
+`wiringcraft-cli box-edit` changes a placed box. Without `--pin` the points stay and are pulled
 onto the edges of the new size; `--pin` given replaces the whole list; `--rename OLD=NEW`
 renames a point and its wires follow:
 
 ```
-$ wiringcraft box-edit p1 s1 --size 50,30 --rename 0V=GND
-$ wiringcraft box-edit p1 s1 --pin L1:top:10 --pin GND:bottom:30
+$ wiringcraft-cli box-edit p1 s1 --size 50,30 --rename 0V=GND
+$ wiringcraft-cli box-edit p1 s1 --pin L1:top:10 --pin GND:bottom:30
 warning: wire w1 on page 2 ended on connection point 24V of s1, which is gone: its end stays where the point was
 ```
 
 `--clear-pins` takes every point off, and `--rename-pair OLD NEW` renames a point whose name
 holds `=`. Sizes and offsets are in the box's own frame, so for a turned or mirrored box the
-corner that stays put is the box's own top-left. See `wiringcraft box --help` and
-`wiringcraft box-edit --help` for every option.
+corner that stays put is the box's own top-left. See `wiringcraft-cli box --help` and
+`wiringcraft-cli box-edit --help` for every option.
 
 ## In reports and checks
 
 A tagged box shows up like any device. With the box drawn above (before the edits) and
-`wiringcraft device -A1 --description "Power supply 24 V"`:
+`wiringcraft-cli device -A1 --description "Power supply 24 V"`:
 
 ```
-$ wiringcraft report devices
+$ wiringcraft-cli report devices
 Device list
 Device  Description        Part  Symbols        Pages
 ------  -----------------  ----  -------------  -----
 -A1     Power supply 24 V        Black box -A1  2
 
-$ wiringcraft report nets
+$ wiringcraft-cli report nets
 Net list
 Net  Pins  Connections
 ---  ----  -----------
 24V  1     -A1:24V
 ```
 
-The parts list counts it under its part (or as "no part assigned"), and `wiringcraft check
+The parts list counts it under its part (or as "no part assigned"), and `wiringcraft-cli check
 --all` notes its open connection points and a missing part like for any symbol:
 
 ```
-$ wiringcraft check --all
+$ wiringcraft-cli check --all
 note    page 2: -A1: pin L1, N, 0V not connected
 note    -A1 has no part
 0 errors, 0 warnings, 2 notes

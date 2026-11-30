@@ -181,7 +181,7 @@ impl Form {
 
     /// The layout OK keeps for the report ([`Form::layout`]), or why it cannot be kept
     /// ([`Form::problem`]). The dialog and the assistant's `report_layouts` tool both keep a
-    /// layout through this, by [`ReportLayout::kept`] as `wiringcraft report-layout set` does.
+    /// layout through this, by [`ReportLayout::kept`] as `wiringcraft-cli report-layout set` does.
     pub fn kept(&self) -> Result<Option<ReportLayout>, String> {
         match self.problem() {
             Some(why) => Err(why),
@@ -446,7 +446,7 @@ mod tests {
         ];
         for value in given {
             let layout = ReportLayout::from_json("parts", value.clone()).unwrap();
-            // `wiringcraft report-layout set` keeps `layout.kept`; the assistant reads it into
+            // `wiringcraft-cli report-layout set` keeps `layout.kept`; the assistant reads it into
             // the dialog's form and keeps what OK would.
             let cli = layout.kept(&builtin());
             let form = Form::new(wc_report::Kind::Parts, builtin(), Some(&layout));

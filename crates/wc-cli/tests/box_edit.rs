@@ -1,4 +1,4 @@
-//! `wiringcraft box-edit`, run as a program so what it prints, and where, is what is checked.
+//! `wiringcraft-cli box-edit`, run as a program so what it prints, and where, is what is checked.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SYMBOL: &str = "box.p0001.s1";
 
 fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -19,7 +19,7 @@ fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
 /// A new project whose first page holds box `s1` with point `A` and wire `w1` on it.
 fn project_with_box(tmp: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let dir = tmp.join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

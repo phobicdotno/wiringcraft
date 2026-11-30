@@ -909,6 +909,7 @@ fn lock_reports_a_failed_write_of_the_pinned_version_as_a_write_failure() -> Res
     assert!(why.contains("writing it failed"), "{why}");
     assert!(why.contains("coil.json"), "the failed file is named: {why}");
     assert!(!why.contains("no library source"), "{why}");
+    assert!(why.contains("run `wiringcraft-cli lib lock` again"), "{why}");
     Ok(())
 }
 
@@ -930,6 +931,7 @@ fn lock_does_not_restore_another_version_or_an_item_gone_from_the_library() -> R
     let why = &left.unrestorable[0].2;
     assert!(why.contains("another version"), "{why}");
     assert!(why.contains("project's history"), "{why}");
+    assert!(why.contains("run `wiringcraft-cli lib lock` again"), "{why}");
     assert!(
         wc_core::store::read_vendored_symbol(&f.proj, "coil").is_err(),
         "nothing taken"

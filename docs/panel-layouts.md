@@ -44,7 +44,7 @@ shortest way to the duct nearest the second device, and comes out to that device
 in right angles. Two ducts are joined where their rectangles overlap or touch (within 1 mm): at the crossing of their centre lines, or for ducts side by side at each end. Without ducts,
 or when the two ducts are not joined, the wire runs straight across in right angles.
 `--reserve` adds a length to every wire for the loops at its ends. Left out, the project's
-reserve is added: `wiringcraft panel reserve 150` keeps 150 mm in `project.toml`
+reserve is added: `wiringcraft-cli panel reserve 150` keeps 150 mm in `project.toml`
 (`wire_reserve`, also Project properties → Cut list reserve per wire in the app), `panel
 reserve` prints it and `panel reserve --clear` removes it (0 mm). The
 cut list, its report and the app's File → Cut list add the same reserve. The wire list
@@ -69,19 +69,19 @@ its outer diameter in each of them: the diameter of a single-core PVC wire (H05V
 cross-section, 2.9 mm for 1.5 mm², 3.5 mm for 2.5 mm². A wire without a cross-section, or with
 one that cannot be read as mm² or AWG, is taken as 1.5 mm², and the line says how many were. The
 duct's room is its width (the shorter side on the plate) times its depth: `--depth`, else the
-project's depth (`wiringcraft panel depth 80` keeps 80 mm in `project.toml` as `duct_depth`,
+project's depth (`wiringcraft-cli panel depth 80` keeps 80 mm in `project.toml` as `duct_depth`,
 `panel depth` prints it and `panel depth --clear` removes it; in the app, Project properties →
 Wire duct depth), else 60 mm.
 
 ```console
-$ wiringcraft panel fill main
+$ wiringcraft-cli panel fill main
 main	duct 1	40 x 60 mm	2 wire(s) (1 without a cross-section, 1.5 mm² taken)	1% full
 main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
-The same table is the `duct-fill` report (`wiringcraft report duct-fill`, the Reports window, or
+The same table is the `duct-fill` report (`wiringcraft-cli report duct-fill`, the Reports window, or
 a PDF report page). Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
-above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (as deep
+above that is worth a wider one: `wiringcraft-cli check` warns about a duct more than 70 % full (as deep
 as the project's depth, else 60 mm). In the app, each duct with wires along it shows how full it is (red, and tinted, beyond
 70 %), and a picked duct shows its wires and how full it is in the line at the bottom of the
 panel view. The panel layout pages in the PDF (and their SVG and DXF drawings) mark each duct
@@ -98,7 +98,7 @@ order and puts each one on the rails, left to right and then rail by rail, centr
 with 1 mm between neighbours. It takes a device when:
 
 - it is drawn on a page or listed in the devices file;
-- it has a part (set with `wiringcraft device <tag> --part <id>`, or in the app);
+- it has a part (set with `wiringcraft-cli device <tag> --part <id>`, or in the app);
 - its part is not door-mounted (a `Mounting` property of `door` or `front`, as for push buttons
   and pilot lights);
 - it is not on this plate yet.
@@ -131,11 +131,11 @@ When the part gives no width and height, the device keeps the size stored in the
 For example, with the starter library's example parts on a 400 x 500 mm plate:
 
 ```
-$ wiringcraft panel new plate1 --name "Main plate" --width 400 --height 500
+$ wiringcraft-cli panel new plate1 --name "Main plate" --width 400 --height 500
 panel plate1: 400 x 500 mm, 2 rail(s)
-$ wiringcraft panel arrange plate1
+$ wiringcraft-cli panel arrange plate1
 placed 2 device(s): +CAB1-K1, +CAB1-Q1
-$ wiringcraft panel show plate1
+$ wiringcraft-cli panel show plate1
 plate1 Main plate (400 x 500 mm)
 duct 1       at 0,0  40 x 500 mm
 duct 2       at 360,0  40 x 500 mm
@@ -158,7 +158,7 @@ the layouts all describe the same devices. Renaming a device (for example with
 `find --replace`) renames it on the plates too. Changing a device's part does not resize it on
 a plate by itself; place it again as described above.
 
-`wiringcraft check` warns about layouts where:
+`wiringcraft-cli check` warns about layouts where:
 
 - two devices overlap (outlines that only touch are fine);
 - a device, rail or duct sticks out of the plate;
@@ -167,7 +167,7 @@ a plate by itself; place it again as described above.
 
 ## P sheets in the PDF
 
-`wiringcraft pdf` prints every layout after the schematic pages, one sheet each, numbered
+`wiringcraft-cli pdf` prints every layout after the schematic pages, one sheet each, numbered
 P1, P2 and so on in order of layout id. The contents report lists them by that number and the
 layout's name. Each sheet has the frame and title block of the first schematic page and the
 same paper size, with the plate drawn at a standard scale that fits (1:2, 1:2.5, 1:5, 1:10 and
@@ -177,7 +177,7 @@ their product part (`-K1`), or by the full tag when two devices on the plate sha
 
 A layout can also leave WiringCraft as a drawing or a model:
 
-- `wiringcraft drawing <folder>` writes one SVG or DXF file per page and one
+- `wiringcraft-cli drawing <folder>` writes one SVG or DXF file per page and one
   `panel-<name>` file per layout;
-- `wiringcraft panel step <id> <file>` writes a 3D STEP model, with device depths from the
+- `wiringcraft-cli panel step <id> <file>` writes a 3D STEP model, with device depths from the
   part's `Depth` property or its 3D model.

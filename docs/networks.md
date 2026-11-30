@@ -50,7 +50,7 @@ not know are kept when the project is saved.
 
 ## The Networks report
 
-`wiringcraft report networks` prints the list, `--report networks` adds it to the PDF, and
+`wiringcraft-cli report networks` prints the list, `--report networks` adds it to the PDF, and
 the app shows it with the other reports. Its columns are Network, Type, Device, Description,
 Address, Station, Port, Connected to, Cable and Pages.
 
@@ -65,7 +65,7 @@ Address, Station, Port, Connected to, Cable and Pages.
 
 ## Warnings
 
-`wiringcraft pdf` and `wiringcraft report` (with any report) check the networks and print one
+`wiringcraft-cli pdf` and `wiringcraft-cli report` (with any report) check the networks and print one
 `warning:` line for each problem:
 
 | Warning | When |
@@ -84,7 +84,7 @@ Address, Station, Port, Connected to, Cable and Pages.
 
 Links are numbered from 1 in the order they are written.
 
-Drawing the topology pages adds these, in `wiringcraft pdf` and in the message the app shows
+Drawing the topology pages adds these, in `wiringcraft-cli pdf` and in the message the app shows
 after Export, PDF:
 
 | Warning | When |
@@ -137,9 +137,9 @@ The sheet size and the frame are described in [What the PDF contains](pdf-output
 
 | Export | Networks report | Topology pages |
 |---|---|---|
-| `wiringcraft pdf out.pdf --report networks` | always, also when it is empty | one per network |
-| `wiringcraft pdf out.pdf --report all` | when the project has networks | one per network |
-| `wiringcraft pdf out.pdf` with other reports or none | no | no |
+| `wiringcraft-cli pdf out.pdf --report networks` | always, also when it is empty | one per network |
+| `wiringcraft-cli pdf out.pdf --report all` | when the project has networks | one per network |
+| `wiringcraft-cli pdf out.pdf` with other reports or none | no | no |
 | Export, PDF in the app | when it has rows | one per network |
 
 The topology pages are the last sheets in the file, after the report tables. `--page` does

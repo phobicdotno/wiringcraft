@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(project: &Path, guard: Option<&Path>, args: &[&Path]) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wiringcraft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"));
     cmd.arg("-C").arg(project).arg("plc-vars").args(args);
     match guard {
         Some(g) => cmd.env(wc_core::guard::GUARD_ENV, g),
@@ -20,7 +20,7 @@ fn wiringcraft(project: &Path, guard: Option<&Path>, args: &[&Path]) -> std::io:
 /// A new project at `<tmp>/p`.
 fn new_project() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     let tmp = tempfile::tempdir()?;
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(tmp.path().join("p"))
         .arg("--no-git")
@@ -101,7 +101,7 @@ fn a_drawing_folder_in_the_project_is_refused_before_it_is_made() -> TestResult 
     let tmp = new_project()?;
     let project = tmp.path().join("p");
     let out_dir = project.join("exports").join("dxf");
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&project)
         .args(["drawing"])

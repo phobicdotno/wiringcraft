@@ -1,5 +1,5 @@
 //! Library → Import symbols…: DXF, SVG, KiCad (`.kicad_sym`) and QElectroTech (`.elmt`) files
-//! into a library folder, picked by extension, the same way as `wiringcraft import symbol-*`.
+//! into a library folder, picked by extension, the same way as `wiringcraft-cli import symbol-*`.
 
 use std::collections::BTreeMap;
 use std::io::Read;

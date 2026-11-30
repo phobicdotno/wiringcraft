@@ -22,7 +22,7 @@ lives in `devices.json` with the device's description:
 You can set it in two ways:
 
 - In the app, select the symbol and type `Address` and the value under Device properties.
-- From a list: `wiringcraft import plc-csv <file>` (File > PLC addresses in the app).
+- From a list: `wiringcraft-cli import plc-csv <file>` (File > PLC addresses in the app).
 
 Addresses are read in the common spellings: `%IX0.0`, `%I0.0`, `I0.0`, `E0.0` for inputs,
 `%QX0.0`, `Q0.0`, `A0.0` for outputs, and byte, word and double word addresses such as `%IB4`,
@@ -40,16 +40,16 @@ clears it. A tag that is neither drawn nor already in the device list (`devices.
 skipped, not added. A device in the list that no symbol carries yet is updated like a drawn one.
 
 ```
-$ wiringcraft import plc-csv io.csv
+$ wiringcraft-cli import plc-csv io.csv
 PLC addresses: 3 device(s) changed, 0 already up to date, 0 unknown
 ```
 
-`wiringcraft report plc --format csv` (or `--format xlsx --out <file>`) writes a list that reads
+`wiringcraft-cli report plc --format csv` (or `--format xlsx --out <file>`) writes a list that reads
 back with `import plc-csv`, so the list can go to a spreadsheet and back.
 
 ## The PLC I/O list
 
-`wiringcraft report plc` lists every drawn PLC point by address: address, input or output,
+`wiringcraft-cli report plc` lists every drawn PLC point by address: address, input or output,
 device, description, what it is wired to and the page. Points without an address come last, so
 the gaps are easy to see. Overview pages are skipped, because they draw devices a second time.
 
@@ -85,10 +85,10 @@ Limits: slots 0 to 999, at most 256 channels, a step from 1 to 64.
 Edit racks in the app under File > PLC racks, or on the command line:
 
 ```
-$ wiringcraft rack add -A1 --description "Main PLC"
-$ wiringcraft rack card add -A1 1 --tag -A1.DI1 --type "DI 8x24 V DC" --channels 8 --start %IX0.0
-$ wiringcraft rack card add -A1 2 --type "DO 8x24 V DC" --channels 8 --start %QX0.0
-$ wiringcraft rack list
+$ wiringcraft-cli rack add -A1 --description "Main PLC"
+$ wiringcraft-cli rack card add -A1 1 --tag -A1.DI1 --type "DI 8x24 V DC" --channels 8 --start %IX0.0
+$ wiringcraft-cli rack card add -A1 2 --type "DO 8x24 V DC" --channels 8 --start %QX0.0
+$ wiringcraft-cli rack list
 -A1 (Main PLC)
   slot 1: -A1.DI1 "DI 8x24 V DC" 8 channels from %IX0.0
   slot 2: "DO 8x24 V DC" 8 channels from %QX0.0
@@ -96,13 +96,13 @@ $ wiringcraft rack list
 
 `rack set` renames a rack or changes its description, `rack card set` changes a card (options
 left out are kept) and `rack remove` and `rack card remove` take them out. Run
-`wiringcraft rack --help` for the options.
+`wiringcraft-cli rack --help` for the options.
 
 ## The PLC card overview
 
 The `plc-cards` report lays out every card channel by channel, with the point drawn at each
 channel's address. A channel with nothing drawn is listed empty (a spare). Print it with
-`wiringcraft report plc-cards`, or add it to the PDF with `wiringcraft pdf out.pdf --report
+`wiringcraft-cli report plc-cards`, or add it to the PDF with `wiringcraft-cli pdf out.pdf --report
 plc-cards`. In the PDF it comes as a table and as one drawn sheet per card: the card as a box
 with a terminal per channel, its address and the device and page of each point.
 `--report all` leaves the overview out of a project that has no racks.
@@ -124,15 +124,15 @@ warnings are printed after every `rack` change and by `report` and `pdf`, for ex
 warning: PLC input -B9 (page 2) at %IX4.0 is on no card of the PLC racks
 ```
 
-The app shows them in the PLC racks form while you type. `wiringcraft check` does not list them.
+The app shows them in the PLC racks form while you type. `wiringcraft-cli check` does not list them.
 
 ## Variable list for the PLC program
 
-`wiringcraft plc-vars <file>` writes the PLC points as an IEC 61131-3 global variable list in
+`wiringcraft-cli plc-vars <file>` writes the PLC points as an IEC 61131-3 global variable list in
 structured text, for TwinCAT, CODESYS and other tools that read it:
 
 ```
-$ wiringcraft plc-vars GVL_IO.st
+$ wiringcraft-cli plc-vars GVL_IO.st
 wrote GVL_IO.st: 4 variable(s)
 ```
 
@@ -154,8 +154,8 @@ description, what it is wired to and the page.
 
 ## AutomationML
 
-`wiringcraft aml <file>` (the AutomationML export in the app's File menu) writes the devices,
+`wiringcraft-cli aml <file>` (the AutomationML export in the app's File menu) writes the devices,
 their part data, properties and connection points, and the connections between them, as
 AutomationML (CAEX 3.0).
 A PLC point's `Address` goes along as a device attribute. The racks and cards are not part of
-this export. `wiringcraft import aml` reads such a file back as overview pages.
+this export. `wiringcraft-cli import aml` reads such a file back as overview pages.

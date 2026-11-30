@@ -1,4 +1,4 @@
-//! Output piped into a reader that stops early (`wiringcraft ... | more`, `| head -1`) ends the
+//! Output piped into a reader that stops early (`wiringcraft-cli ... | more`, `| head -1`) ends the
 //! program quietly on every platform (#550, #567), and the command still finishes: what it
 //! changes is saved.
 
@@ -12,7 +12,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn with_closed_stdout(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -25,7 +25,7 @@ fn with_closed_stdout(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
 fn a_closed_stdout_reader_ends_the_program_quietly_after_its_save() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -40,7 +40,7 @@ fn a_closed_stdout_reader_ends_the_program_quietly_after_its_save() -> TestResul
     assert!(stderr.is_empty(), "{stderr}");
     assert_eq!(out.status.code(), Some(0), "{:?}: {stderr}", out.status);
 
-    let listed = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let listed = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["panel", "list"])
@@ -62,7 +62,7 @@ fn a_closed_stdout_reader_ends_the_program_quietly_after_its_save() -> TestResul
 fn the_library_open_count_on_a_closed_stderr_keeps_the_runs_success() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -72,7 +72,7 @@ fn the_library_open_count_on_a_closed_stderr_keeps_the_runs_success() -> TestRes
 
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["page", "list"])

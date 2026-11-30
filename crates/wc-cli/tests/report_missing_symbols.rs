@@ -1,5 +1,5 @@
-//! `wiringcraft report`: a symbol the project has no vendored copy of is warned about, as
-//! `wiringcraft pdf` does, since the reports are built without it (the PLC I/O list leaves its
+//! `wiringcraft-cli report`: a symbol the project has no vendored copy of is warned about, as
+//! `wiringcraft-cli pdf` does, since the reports are built without it (the PLC I/O list leaves its
 //! points out), run as a program.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -29,7 +29,7 @@ fn stderr(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error
 fn a_symbol_without_a_vendored_copy_is_warned_about_in_reports() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -49,7 +49,7 @@ fn a_symbol_without_a_vendored_copy_is_warned_about_in_reports() -> TestResult {
     p.pages.push(page);
     wc_core::store::save(&dir, &p)?;
 
-    let warning = "warning: symbol wc.plc.input has no vendored copy (run `wiringcraft lib lock`)";
+    let warning = "warning: symbol wc.plc.input has no vendored copy (run `wiringcraft-cli lib lock`)";
     let err = stderr(&dir, &["report", "plc"])?;
     assert_eq!(err.matches(warning).count(), 1, "{err}");
     // Once per run, also for every report at once and in every format.
@@ -63,7 +63,7 @@ fn a_symbol_without_a_vendored_copy_is_warned_about_in_reports() -> TestResult {
     // A closed stderr (its reader gone) drops the warning; the report is still printed.
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["report", "plc", "--format", "csv"])

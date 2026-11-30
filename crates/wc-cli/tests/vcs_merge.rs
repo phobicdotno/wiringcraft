@@ -1,4 +1,4 @@
-//! `wiringcraft vcs merge --abort`: backing out of a merge that stopped on conflicts (#1161).
+//! `wiringcraft-cli vcs merge --abort`: backing out of a merge that stopped on conflicts (#1161).
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -26,7 +26,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn a_conflicted_merge_can_be_aborted() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
@@ -74,7 +74,7 @@ fn a_conflicted_merge_can_be_aborted() -> TestResult {
 fn file_names_from_git_are_printed_escaped() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
@@ -96,7 +96,7 @@ fn file_names_from_git_are_printed_escaped() -> TestResult {
     );
     assert!(!changes.contains('\u{1b}'), "no ESC reaches the terminal: {changes}");
 
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["vcs", "merge", "other"])

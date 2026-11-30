@@ -1,4 +1,4 @@
-//! The imports into a project or a library folder, as the CLI's `wiringcraft import` and the
+//! The imports into a project or a library folder, as the CLI's `wiringcraft-cli import` and the
 //! app's File > Import run them: read the file, add what it holds and save. What an import has
 //! to say (counts, reports, warnings) goes to a [`Log`] in order, for the caller to print or
 //! show.
@@ -491,7 +491,7 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
     .map_err(e)?;
     if entries.is_empty() {
         return Err(
-            "no importable PDF, DXF, AutomationML, KiCad symbols, CSV lists or Excel lists inside; run `wiringcraft inspect` to see what is there"
+            "no importable PDF, DXF, AutomationML, KiCad symbols, CSV lists or Excel lists inside; run `wiringcraft-cli inspect` to see what is there"
                 .into(),
         );
     }
@@ -783,7 +783,7 @@ pub fn load(dir: &Path) -> Res<Project> {
 /// What a command says when its folder holds no project: where it looked, and how to get one.
 pub fn no_project(dir: &Path) -> String {
     format!(
-        "no WiringCraft project in {} (no {}): use -C <folder> or create one with wiringcraft new <folder>",
+        "no WiringCraft project in {} (no {}): use -C <folder> or create one with wiringcraft-cli new <folder>",
         escape_field(&dir.display().to_string()),
         store::PROJECT_FILE
     )

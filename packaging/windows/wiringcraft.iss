@@ -1,7 +1,7 @@
 ; WiringCraft setup for Windows (Inno Setup 6). Built by .github/workflows/release.yml:
 ;   iscc /DAppVersion=0.1.0 /DSourceDir=<folder with the exes> /DOutputDir=<out> wiringcraft.iss
 ; Installs per user (no administrator rights needed), adds a Start menu entry for the app and
-; puts the install folder on the user's PATH so `wiringcraft` works in a new terminal. The
+; puts the install folder on the user's PATH so `wiringcraft-cli` works in a new terminal. The
 ; uninstaller removes all of it again, the PATH entry included.
 
 #ifndef AppVersion
@@ -39,13 +39,17 @@ SetupIconFile={#SourceDir}\wiringcraft.ico
 
 [Files]
 Source: "{#SourceDir}\wiringcraft-app.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\wiringcraft.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\wiringcraft-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\DISCLAIMER.md"; DestDir: "{app}"; Flags: ignoreversion
 ; The starter symbols and parts; the app looks for them next to itself.
 Source: "{#SourceDir}\library\*"; DestDir: "{app}\library"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; The command line was called wiringcraft.exe before it was renamed (#1948); an update removes it.
+Type: files; Name: "{app}\wiringcraft.exe"
 
 [Icons]
 Name: "{group}\WiringCraft"; Filename: "{app}\wiringcraft-app.exe"

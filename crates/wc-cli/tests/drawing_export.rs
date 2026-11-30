@@ -1,4 +1,4 @@
-//! `wiringcraft drawing` writes a file per panel layout (#927). A part that cannot be read is
+//! `wiringcraft-cli drawing` writes a file per panel layout (#927). A part that cannot be read is
 //! named in a warning with the reason, and the readable parts still draw their footprints. The
 //! PDF export warns about it the same way (#1521).
 
@@ -27,13 +27,13 @@ fn picking_pages_leaves_the_panel_layouts_out() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+        Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
             .arg("-C")
             .arg(&dir)
             .args(args)
             .output()
     };
-    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -79,7 +79,7 @@ fn picking_pages_leaves_the_panel_layouts_out() -> TestResult {
 fn an_unreadable_part_is_warned_about_and_the_readable_footprint_is_still_drawn() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -131,7 +131,7 @@ fn an_unreadable_part_is_warned_about_and_the_readable_footprint_is_still_drawn(
 
     for ext in ["dxf", "svg"] {
         let out_dir = tmp.path().join(ext);
-        let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+        let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
             .arg("-C")
             .arg(&dir)
             .arg("drawing")
@@ -158,7 +158,7 @@ fn an_unreadable_part_is_warned_about_and_the_readable_footprint_is_still_drawn(
 
     // `pdf` names the damaged part once, with the reason, and still writes the PDF.
     let pdf = tmp.path().join("out.pdf");
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .arg("pdf")

@@ -10,7 +10,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Files = Vec<(String, Vec<u8>)>;
 
 fn wiringcraft(cwd: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(cwd)
         .env_remove(wc_core::guard::GUARD_ENV)
         .args(args)

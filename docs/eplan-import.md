@@ -5,11 +5,11 @@ archive, what it approximates, and what it leaves out. The command line options 
 imports are listed in [the command line imports page](cli/imports.md).
 
 Both imports add to the open project: they never replace pages, devices or symbols it already
-has. To see an import's result on its own, import into a new project (`wiringcraft new`).
+has. To see an import's result on its own, import into a new project (`wiringcraft-cli new`).
 
 ## EPLAN Electric P8
 
-`wiringcraft import eplan <path>`, or in the app **File > EPLAN project** (also on the **Import** ribbon tab).
+`wiringcraft-cli import eplan <path>`, or in the app **File > EPLAN project** (also on the **Import** ribbon tab).
 
 ### What it reads
 
@@ -72,7 +72,7 @@ cable definition shows only its name, as text, where EPLAN places it.
 
 Macros: a device placed as part of a macro or black box counts as being on that macro's page.
 The macro itself is not kept as a unit. EPLAN macro files (`.ema` in an EDZ archive) are read by
-the parts import, `wiringcraft import parts-edz`, not by this one.
+the parts import, `wiringcraft-cli import parts-edz`, not by this one.
 
 ### Devices and parts
 
@@ -155,13 +155,13 @@ project`).
 ### Getting closer to the original
 
 The rebuilt pages use stand-in symbols. To compare with the original drawing, export the EPLAN
-project as PDF and add it as trace pages with `wiringcraft import pdf`.
+project as PDF and add it as trace pages with `wiringcraft-cli import pdf`.
 
 ## SolidWorks Electrical
 
 ### Projects: `import swe`
 
-`wiringcraft import swe <path>`, or in the app **File > SolidWorks Electrical project**. The
+`wiringcraft-cli import swe <path>`, or in the app **File > SolidWorks Electrical project**. The
 path is a project archive (`.tewzip`) or a project database (`tew_project_data.sqlite`). An
 archive can hold several projects; the first is imported unless you pick another, and the import
 says which one it took.
@@ -198,7 +198,7 @@ connected on the imported drawing.
 
 ### Libraries: `import swe-library`
 
-`wiringcraft import swe-library <archive.tewzip>`, or in the app **File > SolidWorks
+`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > SolidWorks
 Electrical libraries**. It reads the libraries a `.tewzip` archive carries (a project archive or
 a Content Portal download):
 
@@ -209,5 +209,5 @@ a Content Portal download):
 
 They go into a library folder, or into the project when no folder is given. A symbol or part the
 project already has is replaced only when its copy is still the one the project pins; a copy
-changed in the project is refused, not replaced. The help of `wiringcraft import swe-library`
+changed in the project is refused, not replaced. The help of `wiringcraft-cli import swe-library`
 says how to take a new version into such a project.
