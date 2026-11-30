@@ -1306,7 +1306,8 @@ pub fn rail_fill_list(i: &Inputs<'_>) -> Table {
 pub fn mounting_list(i: &Inputs<'_>) -> Table {
     let mut t = Table::new("Mounting material", &["Panel", "Item", "No", "Length", "Width"]);
     let mut rails = 0.0;
-    // Duct length by width, the width to 0.1 mm so that ducts drawn alike add up.
+    // Duct length by width in whole mm, as the rows show it, so that a total adds up the rows
+    // that show its width.
     let mut ducts: BTreeMap<i64, f64> = BTreeMap::new();
     for panel in &i.project.panels {
         let (mut rail_no, mut duct_no) = (0, 0);
@@ -1326,14 +1327,14 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
                 wc_core::panel::PanelItem::Duct { min, max } => {
                     duct_no += 1;
                     let (w, h) = ((max.x - min.x).abs(), (max.y - min.y).abs());
-                    let (length, width) = (w.max(h), w.min(h));
-                    *ducts.entry((width * 10.0).round() as i64).or_default() += length;
+                    let (length, width) = (w.max(h), w.min(h).round() as i64);
+                    *ducts.entry(width).or_default() += length;
                     t.rows.push(vec![
                         panel.name.clone(),
                         "Duct".into(),
                         duct_no.to_string(),
                         format!("{length:.0}"),
-                        format!("{width:.0}"),
+                        width.to_string(),
                     ]);
                 }
                 wc_core::panel::PanelItem::Device { .. } => {}
@@ -1355,7 +1356,7 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
             "Duct".into(),
             String::new(),
             format!("{length:.0}"),
-            format!("{:.0}", width as f64 / 10.0),
+            width.to_string(),
         ]);
     }
     t

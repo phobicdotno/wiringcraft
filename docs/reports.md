@@ -165,7 +165,7 @@ Columns: `Panel`, `Item`, `No`, `Length`, `Width`.
 
 One row per DIN rail and wire duct on each panel layout, in the layout's order: the panel's name,
 `DIN rail` or `Duct`, its number on the panel (rails and ducts counted apart, as `panel show` and
-the duct fill number them), and its length and width in mm (a duct's length is its longer side,
+the duct fill number them), and its length and width in whole mm (a duct's length is its longer side,
 a rail is 35 mm wide). Then `Total` rows: the length of all DIN rails, and of all ducts of each
 width, narrowest first, to order and cut them. See [Panel layouts](panel-layouts.md).
 

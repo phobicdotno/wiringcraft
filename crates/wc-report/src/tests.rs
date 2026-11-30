@@ -6034,6 +6034,11 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
         min: Point::new(100.0, 200.0),
         max: Point::new(400.0, 225.0),
     });
+    // 25.46 mm wide: shown and added up as 25 mm.
+    main.items.push(PanelItem::Duct {
+        min: Point::new(100.0, 300.0),
+        max: Point::new(200.0, 325.46),
+    });
     let mut side = Panel::new("p2", "Side", 300.0, 300.0);
     side.items.push(PanelItem::Rail {
         at: Point::new(10.0, 100.0),
@@ -6049,9 +6054,10 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
             ["Main", "Duct", "1", "600", "40"],
             ["Main", "Duct", "2", "360", "40"],
             ["Main", "Duct", "3", "300", "25"],
+            ["Main", "Duct", "4", "100", "25"],
             ["Side", "DIN rail", "1", "250", "35"],
             ["Total", "DIN rail", "", "450", "35"],
-            ["Total", "Duct", "", "300", "25"],
+            ["Total", "Duct", "", "400", "25"],
             ["Total", "Duct", "", "960", "40"],
         ]
     );
