@@ -535,7 +535,7 @@ enum Cmd {
     /// open pins, wires ending in the air, wires with both ends on one pin, jumpers naming a
     /// terminal drawn nowhere, one cable core on two connections, shorted potentials, a wire
     /// number used on more than one connection or one connection carrying several wire
-    /// numbers, panel layouts with overlapping devices, devices sticking out of the plate or no
+    /// numbers, wire values that differ from the project's table of values by potential, panel layouts with overlapping devices, devices sticking out of the plate or no
     /// longer in the project, parts missing from the project's library copy, devices without a
     /// part, then the house rules in each library source's `rules.toml`, less the ones
     /// `rules_off` turns off, and last the project's own

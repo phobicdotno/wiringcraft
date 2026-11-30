@@ -588,6 +588,28 @@ pub fn check_with_unreadable(
         }
     }
 
+    // Wire values that differ from the project's table of values by potential, or that a wire
+    // lacks: `potential-spec apply` (Edit → Wire values by potential) fills the missing ones.
+    let labels = ["cross-section", "colour", "type", "from end", "to end"];
+    for m in wc_core::potential_spec::mismatches(p, |id| i.symbols.get(id)) {
+        let (Some(page), Some(label)) = (p.pages.get(m.page), labels.get(m.part)) else {
+            continue;
+        };
+        let Some(w) = page.wires.get(m.wire) else { continue };
+        let name = w.number.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+        let message = match &m.has {
+            Some(has) => format!(
+                "wire{name} ({}) has {label} {has}; the potential table gives {}",
+                m.potential, m.wants
+            ),
+            None => format!(
+                "wire{name} ({}) has no {label}; the potential table gives {} (Wire values by potential, Apply to wires)",
+                m.potential, m.wants
+            ),
+        };
+        out.push(at(page, &w.id, Severity::Note, message));
+    }
+
     // Panel layouts: rails and ducts sticking out of the plate, and devices covering each
     // other, sticking out of the plate, or whose tag is no longer in the project. Outlines that
     // only touch do not overlap. A tag is in the project when it is drawn on a page or listed in
