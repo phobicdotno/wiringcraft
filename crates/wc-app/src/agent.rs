@@ -12308,10 +12308,8 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         assert!(writes_while_held(&inspect, &dir, &a.open.as_ref().unwrap().held_by_others, out.path()).is_none());
         // Nobody holds a page: nothing to protect, the command line puts the files back.
-        let held = a.open.as_mut().unwrap().held_by_others.split_off("");
         let check = vec!["check".to_owned()];
         assert!(writes_while_held(&check, &dir, &BTreeMap::new(), out.path()).is_none());
-        a.open.as_mut().unwrap().held_by_others = held;
         // No journal: the same reads run while the page is held.
         std::fs::remove_file(&journal_path).unwrap();
         for args in [
