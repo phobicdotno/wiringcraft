@@ -790,7 +790,8 @@ enum PanelCmd {
         #[arg(long)]
         location: Option<String>,
         /// Keep this percentage (at least 0, below 100) of each rail's length free for later changes: a
-        /// device that would reach into it goes on a later rail. Default 0.
+        /// device that would reach into it goes on a later rail. Default: the project's
+        /// `panel rail-reserve`, else 0.
         #[arg(long)]
         reserve: Option<f64>,
     },
@@ -933,6 +934,17 @@ enum PanelCmd {
         #[arg(conflicts_with = "clear")]
         mm: Option<f64>,
         /// Remove the project's depth (60 mm).
+        #[arg(long)]
+        clear: bool,
+    },
+    /// The percentage of each rail's length that `panel arrange` (and the app's Arrange
+    /// devices) keeps free for later changes, kept in `project.toml`. With no percentage it
+    /// prints it; `--clear` removes it (0 %).
+    RailReserve {
+        /// The percentage, at least 0 and below 100.
+        #[arg(conflicts_with = "clear")]
+        percent: Option<f64>,
+        /// Remove the project's rail reserve.
         #[arg(long)]
         clear: bool,
     },
@@ -3352,9 +3364,8 @@ fn run(mut cli: Cli) -> Res<()> {
                 }
                 PanelCmd::Arrange { id, location, reserve } => {
                     let reserve = match reserve {
-                        None => 0.0,
-                        Some(r) if r.is_finite() && (0.0..100.0).contains(&r) => r / 100.0,
-                        Some(r) => return Err(format!("--reserve {r}: give a percentage of at least 0 and below 100")),
+                        None => p.meta.rail_reserve(),
+                        Some(r) => check_rail_reserve(r)? / 100.0,
                     };
                     let mut panels = std::mem::take(&mut p.panels);
                     let Some(panel) = panels.iter_mut().find(|x| x.id == id) else {
@@ -3751,6 +3762,26 @@ fn run(mut cli: Cli) -> Res<()> {
                     match p.meta.duct_depth {
                         Some(_) => println!("{} mm", p.meta.duct_depth()),
                         None => println!("no depth set: {} mm", p.meta.duct_depth()),
+                    }
+                    return Ok(());
+                }
+                PanelCmd::RailReserve { percent, clear } => {
+                    let chosen = match percent {
+                        Some(r) => Some(Some(check_rail_reserve(r).map_err(|e| e.replace("--reserve ", ""))?)),
+                        None if clear => Some(None),
+                        None => None,
+                    };
+                    if let Some(chosen) = chosen
+                        && p.meta.rail_reserve != chosen
+                    {
+                        p.meta.rail_reserve = chosen;
+                        save(dir, &p)?;
+                    }
+                    match p.meta.rail_reserve {
+                        Some(r) if check_rail_reserve(r).is_ok() => println!("{r} %"),
+                        // A hand-edited value that is no percentage keeps nothing free.
+                        Some(r) => println!("{r} is no percentage: 0 %"),
+                        None => println!("no rail reserve: 0 %"),
                     }
                     return Ok(());
                 }
@@ -7539,6 +7570,15 @@ fn check_reserve(mm: f64) -> Res<f64> {
 /// An enclosure size `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X` or `×`).
 fn parse_enclosure(text: &str) -> Res<wc_core::panel::Enclosure> {
     wc_core::panel::Enclosure::parse(text).map_err(|why| format!("--enclosure {text:?}: {why}"))
+}
+
+/// A rail reserve in percent: at least 0 and below 100.
+fn check_rail_reserve(r: f64) -> Result<f64, String> {
+    if r.is_finite() && (0.0..100.0).contains(&r) {
+        Ok(r)
+    } else {
+        Err(format!("--reserve {r}: give a percentage of at least 0 and below 100"))
+    }
 }
 
 fn check_depth(mm: f64) -> Res<f64> {

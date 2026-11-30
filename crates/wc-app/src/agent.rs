@@ -3712,7 +3712,10 @@ impl App {
                 let mut panels = std::mem::take(&mut open.project.panels);
                 let done = panels
                     .get_mut(pi)
-                    .map(|p| wc_core::panel::arrange(p, &open.project, &open.parts, s(v, "location")))
+                    .map(|p| {
+                        let reserve = open.project.meta.rail_reserve();
+                        wc_core::panel::arrange_with_reserve(p, &open.project, &open.parts, s(v, "location"), reserve)
+                    })
                     .unwrap_or_default();
                 open.project.panels = panels;
                 Ok(format!(
@@ -4172,7 +4175,7 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         (Some("panel"), Some("lengths" | "fill" | "heat" | "rails")) => true,
         // The potential table alone or `list` is printed; `set`, `remove` and `apply` change.
         (Some("potential-spec"), None | Some("list")) => true,
-        (Some("panel"), Some("reserve" | "depth")) => arg(2).is_none(),
+        (Some("panel"), Some("reserve" | "depth" | "rail-reserve")) => arg(2).is_none(),
         // `panel enclosure <ID>` alone prints it; with a size or `--clear` it is set.
         (Some("panel"), Some("enclosure")) => args.len() == 3,
         (
@@ -4219,7 +4222,7 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     let panel_read = arg(0) == Some("panel")
         && (matches!(
             arg(1),
-            Some("lengths" | "fill" | "heat" | "rails" | "reserve" | "depth")
+            Some("lengths" | "fill" | "heat" | "rails" | "reserve" | "depth" | "rail-reserve")
         ) || (arg(1) == Some("enclosure") && args.len() == 3));
     let words = match arg(0) {
         Some("vcs") => 2,
@@ -12247,6 +12250,7 @@ mod tests {
             &["panel", "enclosure", "main"],
             &["panel", "reserve"],
             &["panel", "depth"],
+            &["panel", "rail-reserve"],
         ] {
             assert!(classify(words).is_none(), "{words:?}");
             assert!(inside(words).is_none(), "{words:?} inside the project");
@@ -12257,6 +12261,8 @@ mod tests {
             &["panel", "reserve", "--clear"],
             &["panel", "depth", "80"],
             &["panel", "depth", "--clear"],
+            &["panel", "rail-reserve", "20"],
+            &["panel", "rail-reserve", "--clear"],
             &["panel", "enclosure", "main", "600x800x250"],
             &["panel", "enclosure", "main", "--clear"],
         ] {
