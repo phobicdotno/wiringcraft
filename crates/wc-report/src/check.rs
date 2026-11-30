@@ -597,13 +597,21 @@ pub fn check_with_unreadable(
         };
         let Some(w) = page.wires.get(m.wire) else { continue };
         let name = w.number.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
+        // Wires sharing an id on one page are told apart, so each keeps its own note.
+        let same_id = page.wires.iter().filter(|x| x.id == w.id).count();
+        let which = if same_id > 1 {
+            let k = page.wires.iter().take(m.wire).filter(|x| x.id == w.id).count() + 1;
+            format!(" (wire {k} of {same_id} with id {} on this page)", w.id)
+        } else {
+            String::new()
+        };
         let message = match &m.has {
             Some(has) => format!(
-                "wire{name} ({}) has {label} {has}; the potential table gives {}",
+                "wire{name} ({}) has {label} {has}; the potential table gives {}{which}",
                 m.potential, m.wants
             ),
             None => format!(
-                "wire{name} ({}) has no {label}; the potential table gives {} (Wire values by potential, Apply to wires)",
+                "wire{name} ({}) has no {label}; the potential table gives {} (Wire values by potential, Apply to wires){which}",
                 m.potential, m.wants
             ),
         };

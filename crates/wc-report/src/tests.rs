@@ -2807,6 +2807,32 @@ fn check_notes_wire_values_that_differ_from_the_potential_table() {
             ),
         ]
     );
+
+    // A second wire with the same id on the page keeps notes of its own.
+    let Some((pi, w4)) = p
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(pi, pg)| pg.wires.iter().find(|w| w.id == "w4").map(|w| (pi, w.clone())))
+    else {
+        unreachable!("the fixture has w4");
+    };
+    p.pages[pi].wires.push(w4);
+    let i = Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    };
+    let found: Vec<String> = check(&i)
+        .into_iter()
+        .filter(|f| f.message.contains("potential table"))
+        .map(|f| f.message)
+        .collect();
+    assert_eq!(found.len(), 4, "{found:?}");
+    for k in [1, 2] {
+        let which = format!("(wire {k} of 2 with id w4 on this page)");
+        assert_eq!(found.iter().filter(|m| m.ends_with(&which)).count(), 2, "{found:?}");
+    }
 }
 
 #[test]
