@@ -4770,5 +4770,37 @@ fn a_panel_sheet_says_the_heat_its_devices_give_off_above_its_caption() {
     );
     assert_eq!(report.pages, 1, "{:?}", report.warnings);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    assert!(!bytes.is_empty());
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains(&format!("{} Tj", writer::pdf_text(note))),
+        "the PDF sheet lacks the note"
+    );
+    // On a sheet too narrow for it at 2.5 mm, the note is printed whole, smaller: its fan stays.
+    let size = layout::heat_size(note, 100.0);
+    assert!(size < 2.5 && size > 1.0, "{size}");
+    assert!((wc_core::font::text_width_mm(note, size) - 100.0).abs() < 0.01);
+    assert_eq!(layout::heat_size(note, 500.0), 2.5);
+    let mut narrow = Page::new("panel-main", "P1", "Cabinet");
+    narrow.size = wc_core::PageSize::Custom {
+        width: 148,
+        height: 210,
+    };
+    let drawn = layout::draw_panel_page(
+        &project,
+        &narrow,
+        0,
+        1,
+        &project.panels[0],
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        note,
+        "",
+    );
+    assert!(
+        drawn
+            .prims
+            .iter()
+            .any(|p| matches!(p, writer::Prim::Text { text, height, .. } if text == note && *height < 2.5)),
+        "the whole note, smaller, on a narrow sheet"
+    );
 }

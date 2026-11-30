@@ -1188,6 +1188,17 @@ fn fit(s: &str, width: f64) -> String {
     fit_at(s, width, TABLE_TEXT)
 }
 
+/// The text height (mm, 2.5 at most) at which the panel sheet's heat line `text` fits `width`
+/// mm whole: text width grows with its height, so it is scaled down by how much it is too wide.
+pub(crate) fn heat_size(text: &str, width: f64) -> f64 {
+    let at = text_width_mm(text, 2.5);
+    if at <= width || at <= 0.0 {
+        2.5
+    } else {
+        2.5 * width / at
+    }
+}
+
 /// `s` cut short with "..." so that, drawn `height` mm high, it is at most `width` mm wide.
 pub(crate) fn fit_at(s: &str, width: f64, height: f64) -> String {
     if text_width_mm(s, height) <= width {
@@ -1829,9 +1840,11 @@ pub fn draw_panel_page(
     );
     let name = fit_at(&panel.name, ax1 - ax0 - text_width_mm(&facts, 2.5), 2.5);
     pen.text((ax0, h - MARGIN - band - 5.0), 2.5, 0, &format!("{name}{facts}"));
-    // The heat its devices give off, on a line of its own above the caption.
+    // The heat its devices give off, on a line of its own above the caption: whole, smaller
+    // when the sheet is too narrow for it, so the fan at its end is never cut off.
     if !heat.is_empty() {
-        pen.text((ax0, h - MARGIN - band - 9.0), 2.5, 0, &fit_at(heat, ax1 - ax0, 2.5));
+        let size = heat_size(heat, ax1 - ax0);
+        pen.text((ax0, h - MARGIN - band - 9.0), size, 0, heat);
     }
     Drawn {
         ops: pen.ops,
