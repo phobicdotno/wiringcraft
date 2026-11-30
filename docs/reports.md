@@ -143,6 +143,13 @@ Each DIN rail on the panel layouts: panel, rail number (as `panel show` lists it
 its devices cover and leave free, how full it is in %, and the devices on it, as `panel rails`
 gives them. See [Rail fill](panel-layouts.md#rail-fill).
 
+### panel-devices: Panel devices
+
+Each device on each panel layout, in the layout's order: panel, device tag, its main part's
+manufacturer and order number, its width and height on the plate as turned there (to 0.1 mm), and
+the rail it is clipped onto, numbered as `panel show` lists rails (empty when it is on none). It
+is the list for building the cabinet. See [Panel layouts](panel-layouts.md).
+
 ### power-loss: Power loss
 
 Columns: `Panel`, `Device`, `Part`, `Power loss W`.
@@ -158,13 +165,13 @@ A report with nothing to list still has its title and column headings:
 
 - `report <kind>` prints the heading lines only (text and Markdown), or the header row only (CSV).
 - An Excel workbook from `report all --format xlsx` has a sheet for every report, also the empty
-  ones, and `report all --format csv --out <folder>` writes all fifteen files.
+  ones, and `report all --format csv --out <folder>` writes all sixteen files.
 - On a PDF report page an empty table says `Nothing to list.`
 
 One exception: `pdf --report all` leaves out the PLC cards report when the project has no racks,
 and the networks report when it has no networks, so the PDF does not gain an empty page. Naming
 `plc-cards` or `networks` with `--report` prints them anyway. The cut list (`cut-list`) is for
-the workshop rather than the drawings, and the duct fill (`duct-fill`), rail fill (`rail-fill`) and power loss (`power-loss`) for planning the panel:
+the workshop rather than the drawings, and the duct fill (`duct-fill`), rail fill (`rail-fill`), panel devices (`panel-devices`) and power loss (`power-loss`) for planning the panel:
 the PDF prints them only when they are named, with `--report cut-list`, in `pdf-reports` or in
 Project properties, or on a report page.
 

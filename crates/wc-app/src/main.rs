@@ -6384,6 +6384,7 @@ fn report_title(k: wc_report::Kind) -> &'static str {
         wc_report::Kind::CutList => "Cut list",
         wc_report::Kind::DuctFill => "Duct fill",
         wc_report::Kind::RailFill => "Rail fill",
+        wc_report::Kind::PanelDevices => "Panel devices",
         wc_report::Kind::PowerLoss => "Power loss",
     }
 }
@@ -11240,7 +11241,12 @@ mod nudge_tests {
         // named.
         let unnamed: Vec<Kind> = Kind::ALL
             .into_iter()
-            .filter(|k| !matches!(k, Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PowerLoss))
+            .filter(|k| {
+                !matches!(
+                    k,
+                    Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PanelDevices | Kind::PowerLoss
+                )
+            })
             .collect();
         assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
         let before = o.project.clone();
@@ -11272,6 +11278,7 @@ mod nudge_tests {
             "cut-list".into(),
             "duct-fill".into(),
             "rail-fill".into(),
+            "panel-devices".into(),
             "power-loss".into(),
         ]);
         assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
