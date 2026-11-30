@@ -71,7 +71,19 @@ fn a_layout_with_a_location_arranges_only_that_location_s_devices() -> TestResul
     // `""` takes every location again.
     let out = run(&dir, &["panel", "edit", "two", "--location", ""])?;
     assert_eq!(out.trim(), "panel two: two (600 x 800 mm)");
-    let out = run(&dir, &["panel", "arrange", "two"])?;
-    assert!(out.starts_with("placed 2 device(s): +CAB1-K1, +CAB1-K2"), "{out}");
+    // Every location again, but +CAB1's devices are mounted on layout one already.
+    let arranged = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "arrange", "two"])
+        .output()?;
+    assert!(arranged.status.success());
+    let out = String::from_utf8(arranged.stdout)?;
+    assert!(out.starts_with("placed 0 device(s)"), "{out}");
+    let err = String::from_utf8(arranged.stderr)?;
+    assert!(
+        err.contains("warning: already on another layout, left off: +CAB1-K1, +CAB1-K2"),
+        "{err}"
+    );
     Ok(())
 }

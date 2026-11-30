@@ -2170,14 +2170,21 @@ pub(crate) fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
     }
 }
 
-/// The devices with a part that could go on the plate but are not on it: not door-mounted, and
-/// of the plate's location when it has one. Each with its label, the tag and the part's size.
+/// The devices with a part that could go on the plate but are not on it, nor on another of the
+/// project's layouts: not door-mounted, and of the plate's location when it has one. Each with
+/// its label, the tag and the part's size.
 fn not_on_plate(open: &Open, panel: &wc_core::panel::Panel) -> Vec<(wc_core::DeviceTag, String)> {
-    let on_plate = panel.device_tags();
+    let placed: std::collections::BTreeSet<wc_core::DeviceTag> = open
+        .project
+        .panels
+        .iter()
+        .chain(std::iter::once(panel))
+        .flat_map(wc_core::panel::Panel::device_tags)
+        .collect();
     open.project
         .devices
         .iter()
-        .filter(|(tag, _)| !on_plate.contains(*tag) && panel.takes(tag))
+        .filter(|(tag, _)| !placed.contains(*tag) && panel.takes(tag))
         .filter_map(|(tag, d)| {
             let part = open.parts.get(d.part.as_ref()?)?;
             (!wc_core::panel::on_door(part)).then(|| {
@@ -3101,6 +3108,22 @@ mod tests {
         assert_eq!(shown(&h), ["+CAB1-K1"]);
         assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, ""), Ok(()));
         assert_eq!(shown(&h).len(), 3);
+        // A device on another layout is not listed: it is mounted there.
+        let Ok(k2) = wc_core::DeviceTag::parse("+CAB2-K2") else {
+            unreachable!()
+        };
+        let Some(other) = h.o.project.panels.get_mut(1) else {
+            unreachable!("the harness has two layouts")
+        };
+        let Ok(()) = other.place_device(
+            k2,
+            wc_core::geom::Point::new(100.0, 100.0),
+            (20.0, 80.0),
+            Default::default(),
+        ) else {
+            unreachable!()
+        };
+        assert_eq!(shown(&h), ["-K3", "+CAB1-K1"]);
     }
 
     /// Typed in the properties, the Enclosure field is entered on Enter and when it is left,

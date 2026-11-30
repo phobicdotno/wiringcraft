@@ -195,7 +195,8 @@ with 1 mm between neighbours. It takes a device when:
 - it has a part (set with `wiringcraft-cli device <tag> --part <id>`, or in the app);
 - its part is not door-mounted (a `Mounting` property of `door` or `front`, as for push buttons
   and pilot lights);
-- it is not on this plate yet.
+- it is not on this plate yet, nor on another of the project's layouts (a device is mounted
+  once: those are named as left off, and the app's "Not on the plate yet" list leaves them out).
 
 `--reserve 20` keeps the last 20 % of each rail's length free for later changes: a device that
 would reach into it goes on the next rail, as when a rail is full (see [Rail fill](#rail-fill)).

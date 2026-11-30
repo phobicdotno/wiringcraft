@@ -715,13 +715,17 @@ pub struct Arranged {
     pub estimated: Vec<String>,
     /// Devices that did not fit on any rail.
     pub did_not_fit: Vec<String>,
+    /// Devices left off because another layout of the project has them already: a device is
+    /// mounted once.
+    pub on_other_plates: Vec<String>,
 }
 
 /// Put the project's devices that have a part and are not on the plate yet onto its rails, in
 /// tag order, left to right and then rail by rail, each centred on its rail. A device that would
 /// stick out over the plate's top or bottom edge on a rail goes on a later rail where it does not,
 /// or is listed as not fitting; only the part of a rail on the plate is used. Door-mounted parts ([`on_door`]) are left out. `location` (such as `CAB1`, with or without
-/// the `+`) keeps only devices in that location. Devices already placed stay where they are.
+/// the `+`) keeps only devices in that location. Devices already placed stay where they are, and
+/// a device on another of the project's layouts (`project.panels`, by id) is left off.
 pub fn arrange(
     panel: &mut Panel,
     project: &Project,
@@ -757,6 +761,14 @@ pub fn arrange_with_reserve(
         .collect();
     tags.extend(project.devices.keys().cloned());
     let on_plate = panel.device_tags();
+    // On the project's other layouts; this one, by id, as the project may still have it.
+    let elsewhere: BTreeSet<DeviceTag> = project
+        .panels
+        .iter()
+        .filter(|p| p.id != panel.id)
+        .flat_map(Panel::device_tags)
+        .collect();
+    let mut on_other_plates = Vec::new();
     let mut todo: Vec<(DeviceTag, (f64, f64), bool)> = Vec::new();
     for tag in tags {
         if on_plate.contains(&tag) {
@@ -776,6 +788,10 @@ pub fn arrange_with_reserve(
             continue;
         };
         if on_door(part) {
+            continue;
+        }
+        if elsewhere.contains(&tag) {
+            on_other_plates.push(tag.to_string());
             continue;
         }
         match part_size(part) {
@@ -813,7 +829,10 @@ pub fn arrange_with_reserve(
         })
         .collect();
     rails.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
-    let mut out = Arranged::default();
+    let mut out = Arranged {
+        on_other_plates,
+        ..Default::default()
+    };
     let plate_height = panel.height;
     let mut rail = 0;
     for (tag, (w, h), estimated) in todo {
@@ -1064,6 +1083,47 @@ mod tests {
             let done = arrange_with_reserve(&mut plain, &project, &parts, Some("+CAB1"), bad);
             assert_eq!(done.placed.len(), 3, "{bad}");
         }
+    }
+
+    #[test]
+    fn arrange_leaves_off_a_device_on_another_layout() -> Result<(), crate::Error> {
+        let mut project = Project::new("t");
+        let mut parts = BTreeMap::new();
+        parts.insert(
+            "c".to_string(),
+            Part {
+                id: "c".into(),
+                ..Default::default()
+            },
+        );
+        for t in ["-K1", "-K2"] {
+            project.devices.insert(
+                DeviceTag::parse(t)?,
+                crate::project::Device {
+                    part: Some("c".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut one = Panel::with_rails("one", "One", 600.0, 400.0);
+        assert_eq!(arrange(&mut one, &project, &parts, None).placed, vec!["-K1", "-K2"]);
+        if let Some(i) = one
+            .items
+            .iter()
+            .position(|i| matches!(i, PanelItem::Device { tag, .. } if tag.to_string() == "-K2"))
+        {
+            one.items.remove(i);
+        }
+        project.panels.push(one.clone());
+        let mut two = Panel::with_rails("two", "Two", 600.0, 400.0);
+        let done = arrange(&mut two, &project, &parts, None);
+        assert_eq!(done.placed, vec!["-K2"]);
+        assert_eq!(done.on_other_plates, vec!["-K1"]);
+        // The layout itself, still in the project as it was, does not count as another one.
+        let done = arrange(&mut one, &project, &parts, None);
+        assert_eq!(done.placed, vec!["-K2"]);
+        assert!(done.on_other_plates.is_empty());
+        Ok(())
     }
 
     #[test]
