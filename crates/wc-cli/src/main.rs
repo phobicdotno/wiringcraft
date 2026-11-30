@@ -3524,11 +3524,12 @@ fn run(mut cli: Cli) -> Res<()> {
                     // A strip's part counts once per terminal drawn with only its tag, as in
                     // the parts list.
                     let (symbols, missing) = store::vendored_symbols(dir, &p);
-                    for m in missing {
-                        eprintln!(
-                            "warning: symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); terminals drawn with it are not counted, so a strip's power loss may be too low"
-                        );
-                    }
+                    // Through `warn`: escaped, and a closed stderr does not stop the result.
+                    warn(missing.iter().map(|m| {
+                        format!(
+                            "symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); terminals drawn with it are not counted, so a strip's power loss may be too low"
+                        )
+                    }));
                     let terminals = wc_report::strip_terminal_counts(&wc_report::Inputs {
                         project: &p,
                         symbols: &symbols,
