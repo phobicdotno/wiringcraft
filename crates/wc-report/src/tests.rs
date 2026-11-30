@@ -5178,6 +5178,55 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
     assert_eq!(found.len(), 3, "{found:?}");
 }
 
+/// A plate with a location warns about each device on it of another location, or of none.
+#[test]
+fn check_warns_about_a_device_of_another_location_on_a_plate() {
+    use wc_core::panel::Panel;
+    let (mut p, s, parts) = fixture();
+    let mut plate = Panel::new("p1", "Main", 400.0, 300.0);
+    for (n, t) in ["=A+C1-K1", "-X1.1"].into_iter().enumerate() {
+        let Ok(tag) = DeviceTag::parse(t) else { unreachable!() };
+        let Ok(()) = plate.place_device(tag, Point::new(100.0 * n as f64, 0.0), (40.0, 80.0), Rotation::R0) else {
+            unreachable!()
+        };
+    }
+    p.panels.push(plate.clone());
+    let warnings = |p: &wc_core::Project| -> Vec<String> {
+        let i = Inputs {
+            project: p,
+            symbols: &s,
+            parts: &parts,
+        };
+        check(&i)
+            .into_iter()
+            .filter(|f| f.message.starts_with("panel "))
+            .map(|f| f.message)
+            .collect()
+    };
+    assert_eq!(
+        warnings(&p),
+        Vec::<String>::new(),
+        "a plate without a location takes every device"
+    );
+    p.panels[0].location = Some("C1".into());
+    assert_eq!(
+        warnings(&p),
+        vec![
+            "panel Main: -X1.1 has no location, not in the plate's location +C1; move it to that location's plate or change its location"
+        ]
+    );
+    p.panels[0].location = Some("+C2".into());
+    assert_eq!(warnings(&p).len(), 2);
+    assert!(
+        warnings(&p).contains(
+            &"panel Main: =A+C1-K1 is in +C1, not in the plate's location +C2; move it to that location's plate or change its location"
+                .to_owned()
+        ),
+        "{:?}",
+        warnings(&p)
+    );
+}
+
 #[test]
 fn check_warns_about_panel_rails_and_ducts_that_stick_out_of_the_plate() {
     use wc_core::panel::{Panel, PanelItem};

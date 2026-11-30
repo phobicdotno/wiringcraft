@@ -68,10 +68,10 @@ pub struct PanelState {
     /// The form for the selected black box's size and points: the page, item and symbol
     /// version it was read from (another version, after an Undo say, reads it again).
     black_box: Option<((usize, String, String), crate::black_box_tool::BoxEdit)>,
-    /// Edit buffers for the shown panel layout's name, plate width, plate height and enclosure
-    /// size, and the id of the panel they belong to.
+    /// Edit buffers for the shown panel layout's name, plate width, plate height, enclosure
+    /// size and location, and the id of the panel they belong to.
     panel_for: Option<String>,
-    panel_fields: [PanelField; 4],
+    panel_fields: [PanelField; 5],
     /// Why the last name or size entered for the panel layout was refused.
     panel_error: Option<String>,
 }
@@ -2170,8 +2170,8 @@ pub(crate) fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
     }
 }
 
-/// The panel layout fields, in order: name, plate width, plate height.
-const PANEL_FIELDS: [&str; 4] = ["Name", "Plate width", "Plate height", "Enclosure"];
+/// The panel layout fields, in order: name, plate width, plate height, enclosure, location.
+const PANEL_FIELDS: [&str; 5] = ["Name", "Plate width", "Plate height", "Enclosure", "Location"];
 
 /// One panel layout field: what it shows, and whether it was typed in since it was last read
 /// from the project or entered.
@@ -2200,6 +2200,9 @@ fn enter_panel_field(open: &mut Open, id: &str, field: usize, text: &str) -> Res
         } else {
             Some(wc_core::panel::Enclosure::parse(text).map_err(|why| format!("Enclosure: {why}."))?)
         };
+    } else if field == 4 {
+        // The location the plate is mounted in, `+CAB1`; empty takes every location.
+        changed.location = wc_core::panel::location_text(text);
     } else {
         let side = if field == 1 { "width" } else { "height" };
         let v = parse_number(text).filter(|v| PLATE_SIDE.contains(v)).ok_or_else(|| {
@@ -2279,6 +2282,12 @@ fn panel_fields(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut Pa
         panel.width.to_string(),
         panel.height.to_string(),
         panel.enclosure.map(|e| e.text()).unwrap_or_default(),
+        panel
+            .location
+            .as_deref()
+            .and_then(wc_core::panel::location_text)
+            .map(|l| format!("+{l}"))
+            .unwrap_or_default(),
     ];
     for (field, value) in ps.panel_fields.iter_mut().zip(values) {
         if !field.edited {
@@ -2296,20 +2305,26 @@ fn panel_fields(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut Pa
                     .horizontal(|ui| {
                         let width = match i {
                             0 => 160.0,
-                            3 => 110.0,
+                            3 | 4 => 110.0,
                             _ => 70.0,
                         };
                         let mut edit = egui::TextEdit::singleline(&mut field.text).desired_width(width);
                         if i == 3 {
                             edit = edit.hint_text("600x800x250");
+                        } else if i == 4 {
+                            edit = edit.hint_text("every location");
                         }
                         let r = ui.add(edit);
-                        if i > 0 {
+                        if (1..4).contains(&i) {
                             ui.label("mm");
                         }
                         if i == 3 {
                             r.clone().on_hover_text(
                                 "The enclosure's outside width x height x depth, for how warm it gets inside from the plate's power loss; empty for none",
+                            );
+                        } else if i == 4 {
+                            r.clone().on_hover_text(
+                                "The location (cabinet) the plate is mounted in, e.g. +CAB1: Arrange devices and the list below take only its devices; empty for every location",
                             );
                         }
                         r
@@ -2445,7 +2460,7 @@ fn panel_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mu
         .project
         .devices
         .iter()
-        .filter(|(tag, _)| !on_plate.contains(*tag))
+        .filter(|(tag, _)| !on_plate.contains(*tag) && panel.takes(tag))
         .filter_map(|(tag, d)| {
             let part = open.parts.get(d.part.as_ref()?)?;
             (!on_door(part)).then(|| {
@@ -2848,6 +2863,11 @@ mod tests {
                 if self.ps.panel_fields[0].text.ends_with(text) {
                     return true;
                 }
+                // Typed into another field on the way: forget it, so leaving that field does
+                // not enter it (the Location field takes any text).
+                for field in &mut self.ps.panel_fields[1..] {
+                    field.edited = false;
+                }
             }
             false
         }
@@ -2857,7 +2877,7 @@ mod tests {
     fn a_panel_layouts_name_and_plate_size_are_typed_in_its_properties() {
         let mut h = PanelHarness::new();
         h.frame(Vec::new());
-        assert_eq!(h.texts(), ["Panel 1", "600", "800", ""]);
+        assert_eq!(h.texts(), ["Panel 1", "600", "800", "", ""]);
         let mark = h.o.undo_mark();
 
         // Type in the name field, then Tab on to the width field and type there.
@@ -2896,7 +2916,7 @@ mod tests {
         assert!(h.o.undo());
         h.frame(Vec::new());
         assert_eq!(h.o.project.panels[0].name, "Panel 1");
-        assert_eq!(h.texts(), ["Panel 1", "600", "800", ""]);
+        assert_eq!(h.texts(), ["Panel 1", "600", "800", "", ""]);
     }
 
     #[test]
@@ -2930,7 +2950,7 @@ mod tests {
         assert_eq!(h.o.project.panels[0].name, "Panel 1A");
         assert_eq!(h.o.project.panels[1].name, "Panel 2");
         assert_eq!(h.o.undo_mark(), mark + 1);
-        assert_eq!(h.texts(), ["Panel 2", "600", "800", ""]);
+        assert_eq!(h.texts(), ["Panel 2", "600", "800", "", ""]);
         // The same when a page is shown instead.
         assert!(h.type_in_name("B"), "the name field never took the typing");
         h.ed.panel = None;
@@ -3025,6 +3045,21 @@ mod tests {
         assert!(enter_panel_field(&mut h.o, "panel1", 3, "600x0x250").is_err_and(|e| e.contains("the height is 0")));
         assert_eq!(enter_panel_field(&mut h.o, "panel1", 3, "  "), Ok(()));
         assert_eq!(h.o.project.panels[0].enclosure, None);
+    }
+
+    /// The Location field keeps the location without its `+`, as one undo step; empty takes
+    /// every location again.
+    #[test]
+    fn the_location_field_sets_and_clears_the_layout_s_location() {
+        let mut h = PanelHarness::new();
+        let mark = h.o.undo_mark();
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, " +CAB1 "), Ok(()));
+        assert_eq!(h.o.project.panels[0].location.as_deref(), Some("CAB1"));
+        assert_eq!(h.o.undo_mark(), mark + 1);
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, "CAB1"), Ok(()));
+        assert_eq!(h.o.undo_mark(), mark + 1, "the same location again is no undo step");
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, " + "), Ok(()));
+        assert_eq!(h.o.project.panels[0].location, None);
     }
 
     /// Typed in the properties, the Enclosure field is entered on Enter and when it is left,

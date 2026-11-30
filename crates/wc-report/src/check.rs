@@ -667,6 +667,20 @@ pub fn check_with_unreadable(
             if !index.contains_key(*tag) && !p.devices.contains_key(*tag) {
                 out.push(warn(format!("{tag} is on the plate but no longer in the project")));
             }
+            if !panel.takes(tag) {
+                let plate = panel
+                    .location
+                    .as_deref()
+                    .and_then(wc_core::panel::location_text)
+                    .unwrap_or_default();
+                let place = match tag.location.join(".") {
+                    l if l.is_empty() => "has no location".to_owned(),
+                    l => format!("is in +{l}"),
+                };
+                out.push(warn(format!(
+                    "{tag} {place}, not in the plate's location +{plate}; move it to that location's plate or change its location"
+                )));
+            }
             if !on_plate(*min, *max) {
                 out.push(warn(format!("{tag} sticks out of the plate")));
             }

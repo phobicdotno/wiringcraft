@@ -673,6 +673,7 @@ mod helper_tests {
             height: 800.0,
             items: Vec::new(),
             enclosure: None,
+            location: None,
         }
     }
 
