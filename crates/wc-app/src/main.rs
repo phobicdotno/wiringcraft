@@ -402,6 +402,10 @@ struct App {
     /// The window title last sent: it is sent again only when it changes, as the window would
     /// otherwise be retitled on every frame.
     title: String,
+    /// What to tell about a new project that waits for the open project's unsaved changes to be
+    /// answered, and the folder it is for: shown once that folder is opened, dropped when the
+    /// question is cancelled or something else opens (#1978).
+    after_open: Option<(PathBuf, String)>,
 }
 
 /// File > Import running on a worker thread, and what to do with the project when it ends.
@@ -1038,6 +1042,7 @@ impl App {
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
+            after_open: None,
         };
         // A project file given on the command line is opened as File > Open archive opens it,
         // with the most recent project open meanwhile (#1966).
@@ -1071,6 +1076,8 @@ impl App {
 
     /// Open the project in `dir`, dropping the open one as it is.
     fn replace_project(&mut self, dir: &std::path::Path, prefs: &mut Prefs) {
+        // Told only when the project it is for opens now; else it no longer applies.
+        let after = self.after_open.take();
         // The import writes to the open project's folder and is taken into it when it ends.
         if self.importing.is_some() {
             self.dialog = Some(Dialog::Message(format!("The project was not opened: {IMPORT_RUNNING}")));
@@ -1101,6 +1108,11 @@ impl App {
                 self.open = Some(o);
                 prefs.remember(dir.to_path_buf());
                 prefs.save();
+                if let Some((for_dir, m)) = after
+                    && prefs::absolute(&for_dir).is_ok_and(|d| d == *dir)
+                {
+                    self.dialog = Some(Dialog::Message(m));
+                }
             }
             Err(e) => {
                 applog::warn(&format!("could not open {}: {e}", dir.display()));
@@ -1863,6 +1875,14 @@ impl App {
             return;
         }
         self.ed.message = format!("{what}: the open project has unsaved changes.");
+        // What waits for a new project is not for something else asked for in its place.
+        if self
+            .after_open
+            .as_ref()
+            .is_some_and(|(d, _)| leave != Leave::Open(d.clone()))
+        {
+            self.after_open = None;
+        }
         self.dialog = Some(Dialog::Unsaved(leave));
     }
 
@@ -1886,6 +1906,8 @@ impl App {
         self.carry_out(Action::Save);
         // While an assistant command runs, Save waits (`SAVE_WAITS`): nothing was saved.
         if self.assistant.command_running() || self.unsaved() {
+            // Nothing opens: what waited for the project asked for no longer applies.
+            self.after_open = None;
             return;
         }
         self.leave(leave);
@@ -3359,6 +3381,8 @@ impl App {
                         // Escape is Cancel, as in the other dialogs: nothing is saved or dropped.
                         // It is used up here, so the symbol editor does not also drop its shape.
                         if ui.button("Cancel").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                            // Nothing opens: what waited for the project asked for goes (#1978).
+                            then = Some(Box::new(|app: &mut App| app.after_open = None));
                             keep = false;
                         }
                     });
@@ -5475,13 +5499,23 @@ impl App {
         let mut prefs = std::mem::take(&mut self.prefs);
         self.open_dir(dir, &mut prefs);
         self.prefs = prefs;
-        if let Err(e) = &recorded
-            && matches!(self.dialog, Some(Dialog::Unsaved(_)))
-        {
+        if let Some(Dialog::Unsaved(Leave::Open(asked))) = &self.dialog {
             // The open project's unsaved changes are asked about first: the question stays, and
-            // the new project is not open yet.
-            self.ed.message = format!("The new project's first version could not be recorded: {e}");
-        } else if let Err(e) = recorded {
+            // the new project is not open yet. What to tell about it waits until it opens, which
+            // rebuilds the editor and its status line (#1978).
+            let mut told = recorded
+                .err()
+                .map(|e| format!("The new project is open, but its first version could not be recorded:\n{e}"));
+            if let Some(starter) = starter {
+                told = Some(match told {
+                    Some(m) => format!("{m}\n{starter}"),
+                    None => starter,
+                });
+            }
+            self.after_open = told.map(|m| (asked.clone(), m));
+            return;
+        }
+        if let Err(e) = recorded {
             self.dialog = Some(Dialog::Message(match self.dialog.take() {
                 // Opening it failed too: both reasons show.
                 Some(Dialog::Message(m)) => format!("{m}\nIts first version could not be recorded either:\n{e}"),
@@ -5493,7 +5527,8 @@ impl App {
             match &mut self.dialog {
                 Some(Dialog::Message(m)) => m.push_str(&format!("\n{starter}")),
                 None => self.dialog = Some(Dialog::Message(starter)),
-                // Another question, such as the open project's unsaved changes, stays.
+                // Another dialog stays (one that holds work keeps the unsaved changes from being
+                // asked about, and the new project is not opened).
                 Some(_) => {
                     self.ed.message = with_problems(std::mem::take(&mut self.ed.message), [starter])
                         .trim_start()
@@ -9414,6 +9449,7 @@ mod nudge_tests {
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
+            after_open: None,
         };
         (tmp, app, egui::Context::default())
     }
@@ -10715,6 +10751,79 @@ mod nudge_tests {
         }
     }
 
+    /// File > New while a black box form holds a change not applied: the unsaved changes are
+    /// asked about first. What is told about the new project (its first version not recorded,
+    /// the starter library not added and how to add it) shows once the answer opens it; when
+    /// nothing opens (Cancel, a refused save) it is dropped (#1978).
+    #[test]
+    fn what_is_told_about_a_new_project_waits_for_the_unsaved_changes_question() {
+        for answer in ["Save", "Don't save", "Cancel", "Save refused"] {
+            let (tmp, mut app, ctx, _id) = black_box_draft_app();
+            let first = app.open.as_ref().unwrap().dir.clone();
+            if answer == "Save refused" {
+                // A point with no name is refused.
+                panels::black_box_form_mut(&mut app.panels).unwrap().rows[0].name = String::new();
+            }
+            let dir = tmp.path().join("New");
+            wc_core::store::create(&dir, "New").unwrap();
+            // A `.git` git cannot use: the first version is not recorded.
+            std::fs::write(dir.join(".git"), "not a repository").unwrap();
+            STARTER_REFUSED.with(|r| r.set(Some("the disk is full")));
+            app.finish_new_project(&dir, true);
+            STARTER_REFUSED.with(|r| r.set(None));
+            assert!(
+                matches!(&app.dialog, Some(Dialog::Unsaved(Leave::Open(asked))) if *asked == dir),
+                "{answer}: the unsaved changes are asked about first"
+            );
+            assert_eq!(app.open.as_ref().unwrap().dir, first, "{answer}: not open yet");
+            click_button(&mut app, &ctx, answer.trim_end_matches(" refused"));
+            if matches!(answer, "Cancel" | "Save refused") {
+                assert_eq!(app.open.as_ref().unwrap().dir, first, "{answer}: nothing opens");
+                assert!(app.after_open.is_none(), "{answer}: nothing waits any more");
+                assert!(
+                    !matches!(&app.dialog, Some(Dialog::Message(m)) if m.contains("could not be recorded")),
+                    "{answer}: not told about a project that did not open"
+                );
+                continue;
+            }
+            assert_eq!(app.open.as_ref().unwrap().dir, dir, "{answer}: the new project is open");
+            let Some(Dialog::Message(m)) = &app.dialog else {
+                unreachable!("{answer}: nothing told, the status line says {:?}", app.ed.message)
+            };
+            assert!(m.contains("first version could not be recorded"), "{answer}: {m}");
+            assert!(m.contains("invalid gitfile format"), "{answer}: git's reason: {m}");
+            assert!(m.contains("starter symbol library could not be added"), "{answer}: {m}");
+            assert!(m.contains("the disk is full"), "{answer}: the reason: {m}");
+            assert!(
+                m.contains("lib add starter folder"),
+                "{answer}: how to add it by hand: {m}"
+            );
+            assert!(app.after_open.is_none(), "{answer}: told once");
+        }
+    }
+
+    /// What waits for a new project is not told when another project is opened instead.
+    #[test]
+    fn what_waits_for_a_new_project_is_not_told_for_another_one() {
+        let (tmp, mut app, ctx, _id) = black_box_draft_app();
+        let dir = tmp.path().join("New");
+        wc_core::store::create(&dir, "New").unwrap();
+        STARTER_REFUSED.with(|r| r.set(Some("the disk is full")));
+        app.finish_new_project(&dir, true);
+        STARTER_REFUSED.with(|r| r.set(None));
+        assert!(app.after_open.is_some(), "the starter library's problem waits");
+        // Asked to open another project in its place: that question replaces the first one.
+        let other = tmp.path().join("other");
+        wc_core::store::create(&other, "Other").unwrap();
+        let mut prefs = std::mem::take(&mut app.prefs);
+        app.open_dir(&other, &mut prefs);
+        app.prefs = prefs;
+        assert!(app.after_open.is_none(), "dropped for the other project");
+        click_button(&mut app, &ctx, "Don't save");
+        assert_eq!(app.open.as_ref().unwrap().dir, other);
+        assert!(app.dialog.is_none(), "nothing told: {:?}", app.dialog.is_some());
+    }
+
     /// While the unsaved-changes question is open, a session join does not come in: it would
     /// save the changes the question asks about, and drop the question (#1019).
     #[test]
@@ -11996,6 +12105,7 @@ mod menu_action_tests {
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
+            after_open: None,
         };
         (tmp, app, id)
     }
