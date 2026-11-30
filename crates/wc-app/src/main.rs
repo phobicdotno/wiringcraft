@@ -256,6 +256,9 @@ enum Dialog {
         target: Option<import_symbols::ImportTarget>,
         form: Box<imports::Form>,
         error: Option<String>,
+        /// File > Open archive: the file goes into a new project next to it, made only when
+        /// Import is pressed ([`App::import_as_new`]).
+        new_project: bool,
     },
     /// Attach footprint drawing / Attach 3D model without a file picker: the file typed, and
     /// why the picker could not be used or the typed path was refused.
@@ -309,6 +312,8 @@ enum Dialog {
 enum Leave {
     /// Open the project in this folder in its place.
     Open(PathBuf),
+    /// Make a new project from a project file and open it in its place (File > Open archive).
+    ImportAsNew(Box<ImportAsNew>),
     /// Close the window.
     Close,
 }
@@ -408,6 +413,24 @@ struct Importing {
     lib: Option<PathBuf>,
     /// The library folder chosen in the parts dialog, declared in the project when it is new.
     target: Option<import_symbols::ImportTarget>,
+    /// File > Open archive: the project made for the import, removed again when it fails.
+    made: Option<MadeForImport>,
+}
+
+/// A project folder File > Open archive made for its import (#1966), and the project that was
+/// open before, opened again when the import fails and the folder is removed.
+#[derive(Debug, Clone)]
+struct MadeForImport {
+    dir: PathBuf,
+    before: Option<PathBuf>,
+}
+
+/// File > Open archive waiting for the answer about the open project's unsaved changes.
+#[derive(Debug, Clone, PartialEq)]
+struct ImportAsNew {
+    kind: imports::Kind,
+    file: PathBuf,
+    options: imports::Options,
 }
 
 /// Said when something waits for an import that is running.
@@ -492,6 +515,45 @@ fn record_new_project(dir: &std::path::Path) -> Result<(), wc_vcs::Error> {
     git.commit("New project").map(|_| ())
 }
 
+/// A blank new project in `dir` gets the starter library next to the app, when there is one,
+/// so the symbol picker is not empty.
+fn add_starter_library(dir: &Path) {
+    if let Some(lib) = starter_library()
+        && let Ok(mut p) = wc_core::store::load(dir)
+    {
+        p.meta.libraries.push(wc_core::project::LibrarySource {
+            name: "starter".into(),
+            kind: "folder".into(),
+            location: lib.display().to_string(),
+            reference: None,
+        });
+        let _ = wc_core::store::save(dir, &p);
+    }
+}
+
+/// A blank project made in `dir` as File > New makes one: the starter library, and recorded
+/// as its first version.
+fn make_blank_project(dir: &Path) -> Result<(), String> {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Project".into());
+    wc_core::store::create(dir, &name).map_err(|e| e.to_string())?;
+    add_starter_library(dir);
+    record_new_project(dir).map_err(|e| format!("its first version could not be recorded: {e}"))
+}
+
+/// What File > Open archive's options dialog says about the project it makes for `file`.
+fn new_project_note(file: &Path) -> String {
+    match imports::new_project_dir(file) {
+        Ok(dir) => format!(
+            "Opened as a new project in {}, made when Import is pressed and removed again if the import fails.",
+            dir.display()
+        ),
+        Err(e) => format!("No new project can be made for it: {e}."),
+    }
+}
+
 /// A new project's base project being fetched from a git repository on a thread of its own
 /// ([`App::start_new_project`]), so a slow server does not hold the window up.
 struct BaseFetch {
@@ -514,6 +576,8 @@ struct BaseFetch {
 /// waits for the person instead.
 enum Pending {
     Open,
+    /// File > Open archive: the project file to open as a new project.
+    OpenArchive,
     SaveAs,
     Export(Export),
     Marking(wc_report::MarkingOptions),
@@ -546,7 +610,7 @@ fn queue_pending(
 /// Whether a picker queued while `asked_for` was open may still be shown with `now` open:
 /// Open project always, the others only for the same project.
 fn pending_applies(p: &Pending, asked_for: Option<&Path>, now: Option<&Path>) -> bool {
-    matches!(p, Pending::Open) || asked_for == now
+    matches!(p, Pending::Open | Pending::OpenArchive) || asked_for == now
 }
 
 /// The whole-project exports that ask where to go.
@@ -621,6 +685,7 @@ impl chrome::Status for StatusView<'_> {
         match a {
             Action::NewProject
             | Action::Open
+            | Action::OpenArchive
             | Action::ToggleChrome
             | Action::ToggleTheme
             | Action::ToggleGrid
@@ -746,7 +811,7 @@ impl App {
             || !self.after_typed.is_empty()
             || self.assistant.enter_typed
             || self.closing != Closing::No
-            || matches!(self.pending, Some(Pending::Open))
+            || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
             || matches!(self.dialog, Some(Dialog::Unsaved(_)));
         let page = self.open.as_ref().and_then(|o| match self.ed.panel {
             Some(_) => None,
@@ -916,12 +981,21 @@ impl App {
             closing: Closing::No,
             title: String::new(),
         };
+        // A project file given on the command line is opened as File > Open archive opens it,
+        // with the most recent project open meanwhile (#1966).
+        let (dir, archive) = match dir {
+            Some(f) if f.is_file() => (None, Some(f)),
+            d => (d, None),
+        };
         let dir = dir.or_else(|| prefs.recent.first().cloned());
         if let Some(d) = dir {
             app.open_dir(&d, &mut prefs);
         }
         app.chrome = chrome::ChromeState::with_ribbon_tab(prefs.ribbon_tab);
         app.prefs = prefs;
+        if let Some(f) = archive {
+            app.open_archive(&f);
+        }
         app
     }
 
@@ -1074,13 +1148,31 @@ impl App {
             }
             return;
         }
+        if let Pending::OpenArchive = p {
+            let start = self
+                .open
+                .as_ref()
+                .and_then(|o| o.dir.parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(prefs::projects_dir);
+            match pick_open(Action::OpenArchive.info().tip, &start, imports::ARCHIVE_FILTER) {
+                Picked::Path(f) => self.open_archive(&f),
+                // Without a picker the file's path can be typed in the Open form, which takes it.
+                Picked::Failed(e) | Picked::Unsure(e) => {
+                    let field = prefs::FolderField::typed(start.display().to_string());
+                    self.dialog = Some(Dialog::OpenPath(field, Some(e)));
+                }
+                Picked::Cancelled => {}
+            }
+            return;
+        }
         if let Pending::Import(kind, target) = p {
             self.import(kind, target);
             return;
         }
         let Some(open) = self.open.as_mut() else { return };
         match p {
-            Pending::Open | Pending::Import(..) => {}
+            Pending::Open | Pending::OpenArchive | Pending::Import(..) => {}
             Pending::Attach(kind, part) => match attach_target(kind, &part, &open.dir, &pick_open) {
                 Some(Ok(file)) => self.ed.message = kind.apply(open, &part, &file),
                 Some(Err(form)) => self.dialog = Some(form),
@@ -1290,6 +1382,7 @@ impl App {
             target,
             form: Box::new(form),
             error,
+            new_project: false,
         });
     }
 
@@ -1308,6 +1401,125 @@ impl App {
         } else {
             None
         }
+    }
+
+    /// File > Open archive with the file picked (or typed in the Open form, or given on the
+    /// command line): which import it takes is told from the file ([`imports::archive_kind`]),
+    /// then that import's options dialog asks as File > Import does. Nothing is made yet.
+    fn open_archive(&mut self, file: &Path) {
+        if let Some(why) = self.import_refused() {
+            self.dialog = Some(Dialog::Message(why.to_owned()));
+            return;
+        }
+        let kind = match imports::archive_kind(file) {
+            Ok(k) => k,
+            Err(why) => {
+                self.dialog = Some(Dialog::Message(why));
+                return;
+            }
+        };
+        self.dialog = Some(Dialog::ImportOptions {
+            file: file.to_path_buf(),
+            lib: None,
+            target: None,
+            form: Box::new(imports::Form::for_new_project(kind, file)),
+            error: None,
+            new_project: true,
+        });
+    }
+
+    /// Import pressed in File > Open archive's options dialog. Unsaved changes in the open
+    /// project are asked about first, as when another project is opened ([`App::open_dir`]).
+    fn import_as_new(&mut self, kind: imports::Kind, file: &Path, options: &imports::Options) {
+        if let Some(why) = self.import_refused() {
+            self.dialog = Some(Dialog::Message(why.to_owned()));
+            return;
+        }
+        if self.unsaved() {
+            self.ask_unsaved(Leave::ImportAsNew(Box::new(ImportAsNew {
+                kind,
+                file: file.to_path_buf(),
+                options: options.clone(),
+            })));
+            return;
+        }
+        self.make_and_import(kind, file, options);
+    }
+
+    /// Make the new project next to `file` ([`imports::new_project_dir`]), open it in place of
+    /// the open one and start the import into it. When the import is refused or fails, the
+    /// folder is removed again and the project open before is opened again ([`App::drop_made`]).
+    fn make_and_import(&mut self, kind: imports::Kind, file: &Path, options: &imports::Options) {
+        if let Some(why) = self.import_refused() {
+            self.dialog = Some(Dialog::Message(why.to_owned()));
+            return;
+        }
+        let dir = match imports::new_project_dir(file).and_then(|d| prefs::absolute(&d)) {
+            Ok(d) => d,
+            Err(e) => {
+                self.dialog = Some(Dialog::Message(format!("{} was not opened: {e}", file.display())));
+                return;
+            }
+        };
+        if let Err(e) = make_blank_project(&dir) {
+            let _ = std::fs::remove_dir_all(&dir);
+            self.dialog = Some(Dialog::Message(format!(
+                "{} was not opened: the project for it could not be made in {}: {e}",
+                file.display(),
+                dir.display()
+            )));
+            return;
+        }
+        let before = self.open.as_ref().map(|o| o.dir.clone());
+        let made = MadeForImport {
+            dir: dir.clone(),
+            before: before.clone(),
+        };
+        let mut prefs = std::mem::take(&mut self.prefs);
+        self.replace_project(&dir, &mut prefs);
+        self.prefs = prefs;
+        if self.open.as_ref().map(|o| o.dir.clone()) == before {
+            // Not opened: why shows, and the folder goes again.
+            let said = self.dialog.take();
+            self.drop_made(made);
+            self.dialog = said;
+            return;
+        }
+        self.import_from(kind, file, None, None, options);
+        match self.importing.as_mut() {
+            Some(running) => running.made = Some(made),
+            None => {
+                let said = self.dialog.take();
+                self.drop_made(made);
+                self.dialog = said;
+            }
+        }
+    }
+
+    /// Remove the project File > Open archive made for an import that did not go through, so
+    /// nothing is left next to the file, and open the project that was open before it again
+    /// (none: no project is open). Returns why the folder could not be removed, if it could not.
+    fn drop_made(&mut self, made: MadeForImport) -> Option<String> {
+        if self.open.as_ref().map(|o| o.dir.clone()) != made.before {
+            // Let go of the new project before its folder goes.
+            self.open = None;
+            self.ed = Editor::default();
+            self.ed.layers = self.prefs.layers.clone();
+            self.panels.reset();
+            if let Some(before) = &made.before {
+                let mut prefs = std::mem::take(&mut self.prefs);
+                self.replace_project(before, &mut prefs);
+                self.prefs = prefs;
+            }
+        }
+        self.prefs.recent.retain(|r| r != &made.dir);
+        self.prefs.save();
+        std::fs::remove_dir_all(&made.dir).err().map(|e| {
+            format!(
+                "The folder made for it, {}, could not be removed: {e}",
+                made.dir.display()
+            )
+        })
     }
 
     /// Start the import of `file` (parts into `lib`) with `options` on a worker thread; [`App::poll_import`]
@@ -1339,6 +1551,7 @@ impl App {
             file: file.to_path_buf(),
             lib: lib.map(Path::to_path_buf),
             target,
+            made: None,
         });
     }
 
@@ -1362,6 +1575,7 @@ impl App {
             file,
             lib,
             target,
+            made,
         } = running;
         // Opening another project is refused while it runs; should it be gone all the same, the
         // result is not taken into another one.
@@ -1374,6 +1588,16 @@ impl App {
             return;
         };
         let (done, msg) = job.finish(open, r, log);
+        // File > Open archive: a project made for an import that failed is not kept.
+        if let Some(made) = made.filter(|_| !done) {
+            let mut msg = format!("{msg}\n\nThe project made for it was removed again.");
+            if let Some(why) = self.drop_made(made) {
+                msg = format!("{msg}\n{why}");
+            }
+            applog::info(&format!("import {kind:?} {} ended", file.display()));
+            self.dialog = Some(Dialog::Message(msg));
+            return;
+        }
         // The project's own folder is listed first once parts are in it, as for symbols; so is
         // a new folder chosen outside the library list.
         let source = match (target, lib.as_deref()) {
@@ -1538,7 +1762,7 @@ impl App {
     /// over a dialog that holds work of its own: that is finished or closed first.
     fn ask_unsaved(&mut self, leave: Leave) {
         let what = match leave {
-            Leave::Open(_) => "The project was not opened",
+            Leave::Open(_) | Leave::ImportAsNew(_) => "The project was not opened",
             Leave::Close => "The window was not closed",
         };
         if self
@@ -1562,6 +1786,7 @@ impl App {
                 self.replace_project(&dir, &mut prefs);
                 self.prefs = prefs;
             }
+            Leave::ImportAsNew(a) => self.make_and_import(a.kind, &a.file, &a.options),
             Leave::Close => self.closing = Closing::Go,
         }
     }
@@ -1722,6 +1947,7 @@ impl App {
         }
         match a {
             Action::Open => self.pending = Some(Pending::Open),
+            Action::OpenArchive => self.pending = Some(Pending::OpenArchive),
             Action::NewProject => {
                 let location = self
                     .open
@@ -3026,6 +3252,9 @@ impl App {
                     ui.label(format!("Save changes to {name}?"));
                     ui.label(match leave {
                         Leave::Open(dir) => format!("{} opens in its place.", dir.display()),
+                        Leave::ImportAsNew(a) => {
+                            format!("A new project made from {} opens in its place.", a.file.display())
+                        }
                         Leave::Close => "The window closes.".into(),
                     });
                     ui.horizontal(|ui| {
@@ -3057,7 +3286,9 @@ impl App {
                     }
                 }
                 Dialog::OpenPath(path, error) => {
-                    ui.label("Project folder (the one holding project.toml):");
+                    ui.label(
+                        "Project folder (the one holding project.toml), or a SolidWorks Electrical or EPLAN project file to open as a new project:",
+                    );
                     let r = ui
                         .horizontal(|ui| {
                             let r = ui.add(egui::TextEdit::singleline(&mut path.text).desired_width(340.0));
@@ -3085,6 +3316,10 @@ impl App {
                             match path.path() {
                                 Ok(p) => {
                                     then = Some(Box::new(move |app: &mut App| {
+                                        if p.is_file() {
+                                            app.open_archive(&p);
+                                            return;
+                                        }
                                         let mut prefs = std::mem::take(&mut app.prefs);
                                         app.open_dir(&p, &mut prefs);
                                         app.prefs = prefs;
@@ -4514,9 +4749,13 @@ impl App {
                     target,
                     form,
                     error,
+                    new_project,
                 } => {
                     ui.label(form.kind.title());
                     ui.label(file.display().to_string());
+                    if *new_project {
+                        ui.label(new_project_note(file));
+                    }
                     egui::Grid::new("import_options").num_columns(2).show(ui, |ui| {
                         if form.has(imports::Opt::Scale) {
                             ui.label("Scale").on_hover_text(
@@ -4636,8 +4875,13 @@ impl App {
                                     let l = options.lib.clone().or_else(|| lib.clone());
                                     let target = form.library_target().cloned().or_else(|| target.clone());
                                     let (kind, f) = (form.kind, file.clone());
+                                    let new_project = *new_project;
                                     then = Some(Box::new(move |app: &mut App| {
-                                        app.import_from(kind, &f, l.as_deref(), target, &options);
+                                        if new_project {
+                                            app.import_as_new(kind, &f, &options);
+                                        } else {
+                                            app.import_from(kind, &f, l.as_deref(), target, &options);
+                                        }
                                     }));
                                     keep = false;
                                 }
@@ -5120,19 +5364,9 @@ impl App {
     /// After a project was made in `dir`: a blank one gets the starter library, then it is
     /// recorded as a first version and opened.
     fn finish_new_project(&mut self, dir: &std::path::Path, blank: bool) {
-        // A starter library next to the app, when there is one, so the symbol picker is not
-        // empty. A base project brings its own library sources.
-        if blank
-            && let Some(lib) = starter_library()
-            && let Ok(mut p) = wc_core::store::load(dir)
-        {
-            p.meta.libraries.push(wc_core::project::LibrarySource {
-                name: "starter".into(),
-                kind: "folder".into(),
-                location: lib.display().to_string(),
-                reference: None,
-            });
-            let _ = wc_core::store::save(dir, &p);
+        // A base project brings its own library sources.
+        if blank {
+            add_starter_library(dir);
         }
         let recorded = record_new_project(dir);
         // The new project replaces the open one: keep its unsaved work first.
@@ -5180,7 +5414,7 @@ impl App {
         self.after_typed.is_empty()
             && !self.assistant.enter_typed
             && self.closing == Closing::No
-            && !matches!(self.pending, Some(Pending::Open))
+            && !matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
     }
 
     /// Insert a macro on the current page, selected so it can be dragged into place.
@@ -9423,6 +9657,7 @@ mod nudge_tests {
                 file: tmp.path().join("plan.edz"),
                 lib: None,
                 target: None,
+                made: None,
             });
             app_frame(&mut app, &ctx, Vec::new(), false);
             // Tab through the window's controls and read whether each shows as on.

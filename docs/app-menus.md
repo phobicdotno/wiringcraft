@@ -13,7 +13,8 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 ### File
 
 - **New project**: create a new project folder, which is also a git repository.
-- **Open**: open a project folder.
+- **Open**: open a project folder. The typed form it falls back to (when no folder picker can open) also takes a project file, as Open archive does.
+- **Open archive**: open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same. In the ribbon it is on the **Import** tab.
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
 - ---

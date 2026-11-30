@@ -242,6 +242,21 @@ pub fn tables_from_zip(bytes: &[u8]) -> Result<(Tables, Vec<String>)> {
     Ok((out, warnings))
 }
 
+/// Whether the zip read from `r` holds an `.edb` folder's tables (an `.eod` file at any folder
+/// depth), which is what [`tables_from_zip`] reads: this tells a zip of an Eplan project from
+/// another zip without reading the tables themselves.
+pub fn zip_holds_project<R: Read + std::io::Seek>(r: R) -> bool {
+    zip::ZipArchive::new(r).is_ok_and(|z| {
+        z.file_names().any(|n| {
+            n.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .to_lowercase()
+                .ends_with(".eod")
+        })
+    })
+}
+
 /// Whether a wanted file of an `.edb` folder may be left out when it cannot be read: the project
 /// properties only fill title block fields, the tables carry the project itself.
 pub fn optional(lower_name: &str) -> bool {

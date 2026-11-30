@@ -4590,6 +4590,133 @@ mod tests {
         });
     }
 
+    /// File > Open archive with `file` picked, and Import pressed in its options dialog with
+    /// the defaults: the import's kind, or why the file was refused.
+    fn open_archive_and_import(a: &mut App, file: &std::path::Path) -> Result<crate::imports::Kind, String> {
+        a.open_archive(file);
+        let form = match a.dialog.take() {
+            Some(Dialog::ImportOptions {
+                form,
+                new_project: true,
+                ..
+            }) => form,
+            other => {
+                a.dialog = other;
+                return Err(format!("no options dialog for a new project: {}", said(a)));
+            }
+        };
+        let options = form.options()?;
+        a.import_as_new(form.kind, file, &options);
+        if a.importing.is_some() {
+            until_imported(a);
+        }
+        Ok(form.kind)
+    }
+
+    fn said(a: &App) -> String {
+        match &a.dialog {
+            Some(Dialog::Message(m)) => m.clone(),
+            _ => String::new(),
+        }
+    }
+
+    #[test]
+    fn a_project_file_opens_as_a_new_project_next_to_it_numbered_when_the_name_is_taken() {
+        let (tmp, mut a) = app(vec![]);
+        let files = tmp.path().join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let archive = files.join("Plant.proj.tewzip");
+        assert!(crate::imports::tests::swe_archive(&archive));
+
+        // Nothing is made before Import is pressed: picking the file only asks for the options.
+        a.open_archive(&archive);
+        assert!(matches!(
+            &a.dialog,
+            Some(Dialog::ImportOptions { new_project: true, .. })
+        ));
+        assert!(!files.join("Plant").exists());
+
+        assert_eq!(open_archive_and_import(&mut a, &archive), Ok(crate::imports::Kind::Swe));
+        assert!(said(&a).starts_with("Imported Plant.proj.tewzip."), "{}", said(&a));
+        let open = a.open.as_ref().unwrap();
+        assert_eq!(open.dir, files.join("Plant"), "the new project is open");
+        assert!(open.dir.join(wc_core::store::PROJECT_FILE).is_file());
+        assert!(!open.project.devices.is_empty(), "the archive's devices came in");
+
+        // The name is taken now: the next one gets a number, the first is left as it is.
+        let kept = std::fs::read(files.join("Plant").join(wc_core::store::PROJECT_FILE)).unwrap();
+        a.open.as_mut().unwrap().dirty = false;
+        assert_eq!(open_archive_and_import(&mut a, &archive), Ok(crate::imports::Kind::Swe));
+        assert!(said(&a).starts_with("Imported"), "{}", said(&a));
+        assert_eq!(a.open.as_ref().unwrap().dir, files.join("Plant-2"));
+        assert_eq!(
+            std::fs::read(files.join("Plant").join(wc_core::store::PROJECT_FILE)).unwrap(),
+            kept
+        );
+    }
+
+    #[test]
+    fn a_failed_refused_or_cancelled_open_of_a_project_file_leaves_no_folder() {
+        let (tmp, mut a) = app(vec![]);
+        let before = a.open.as_ref().unwrap().dir.clone();
+        let files = tmp.path().join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let in_files = || std::fs::read_dir(&files).unwrap().count();
+
+        // An import that fails: the folder made for it goes, the project before opens again.
+        let broken = files.join("Broken.tewzip");
+        assert!(crate::imports::tests::write_zip(
+            &broken,
+            &[("Projects/3/Database/tew_project_data.sqlite", b"no database")]
+        ));
+        assert_eq!(open_archive_and_import(&mut a, &broken), Ok(crate::imports::Kind::Swe));
+        let msg = said(&a);
+        assert!(
+            msg.contains("was not imported") && msg.contains("removed again"),
+            "{msg}"
+        );
+        assert!(!files.join("Broken").exists());
+        assert_eq!(in_files(), 1, "only the file itself");
+        assert_eq!(a.open.as_ref().unwrap().dir, before);
+        assert!(
+            !a.prefs.recent.iter().any(|r| r.starts_with(&files)),
+            "{:?}",
+            a.prefs.recent
+        );
+
+        // A zip that holds no EPLAN project is refused, not imported blindly.
+        let other = files.join("other.zip");
+        assert!(crate::imports::tests::write_zip(&other, &[("readme.txt", b"hello")]));
+        assert!(open_archive_and_import(&mut a, &other).is_err());
+        assert!(said(&a).contains("holds no EPLAN project"), "{}", said(&a));
+        assert_eq!(in_files(), 2);
+        // One of an .edb folder is taken for EPLAN.
+        let eplan = files.join("Line.zip");
+        assert!(crate::imports::tests::write_zip(&eplan, &[("Line.edb/page.eod", b"x")]));
+        a.open_archive(&eplan);
+        assert!(matches!(
+            &a.dialog,
+            Some(Dialog::ImportOptions { form, new_project: true, .. }) if form.kind == crate::imports::Kind::Eplan
+        ));
+
+        // Unsaved changes are asked about first, as for Open; cancelling that makes nothing.
+        let good = files.join("Good.tewzip");
+        assert!(crate::imports::tests::swe_archive(&good));
+        a.dialog = None;
+        a.open.as_mut().unwrap().dirty = true;
+        assert_eq!(open_archive_and_import(&mut a, &good), Ok(crate::imports::Kind::Swe));
+        let Some(Dialog::Unsaved(leave)) = a.dialog.take() else {
+            unreachable!("the unsaved changes are asked about: {:?}", a.ed.message);
+        };
+        assert!(!files.join("Good").exists(), "nothing made while it asks");
+        assert_eq!(a.open.as_ref().unwrap().dir, before);
+        // Don't save: the project is made and opened.
+        a.leave(leave);
+        until_imported(&mut a);
+        assert!(said(&a).starts_with("Imported Good.tewzip."), "{}", said(&a));
+        assert_eq!(a.open.as_ref().unwrap().dir, files.join("Good"));
+    }
+
     #[test]
     fn a_picked_file_asks_for_the_options_its_format_has_and_starts_at_once_without_any() {
         let (tmp, mut a) = app(vec![]);
