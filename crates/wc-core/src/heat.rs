@@ -8,10 +8,10 @@ use crate::part::Part;
 use crate::project::Project;
 use crate::tag::DeviceTag;
 
-/// The names of the property that gives a part's power loss (W), compared without case.
-const LOSS_KEYS: [&str; 9] = [
+/// The names of the property that gives a part's power loss (W), compared without case and
+/// without a ` W` after them.
+const LOSS_KEYS: [&str; 8] = [
     "power loss",
-    "power loss w",
     "power dissipation",
     "heat dissipation",
     "verlustleistung",
@@ -30,7 +30,10 @@ const MAX_LOSS: f64 = 100_000.0;
 pub fn power_loss(part: &Part) -> Option<f64> {
     part.properties
         .iter()
-        .filter(|(k, _)| LOSS_KEYS.contains(&k.trim().to_lowercase().as_str()))
+        .filter(|(k, _)| {
+            let k = k.trim().to_lowercase();
+            LOSS_KEYS.contains(&k.strip_suffix(" w").unwrap_or(&k).trim_end())
+        })
         .find_map(|(_, v)| crate::panel::leading_number(v).filter(|w| *w >= 0.0 && *w <= MAX_LOSS))
 }
 
@@ -143,6 +146,10 @@ mod tests {
         assert_eq!(power_loss(&part("a", "Power loss", "about").1), None);
         assert_eq!(power_loss(&part("a", "Power loss", "200000").1), None);
         assert_eq!(power_loss(&part("a", "Weight", "3").1), None);
+        // Every name is read with ` W` after it too.
+        for key in LOSS_KEYS {
+            assert_eq!(power_loss(&part("a", &format!("{key} W"), "4").1), Some(4.0), "{key}");
+        }
     }
 
     #[test]
