@@ -5743,8 +5743,30 @@ fn check_warns_about_an_enclosure_its_plate_s_power_loss_warms_beyond_the_limit(
     assert_eq!(
         found(&p),
         [
-            "panel Main: its 300 x 400 x 200 mm enclosure gets 122.9 K warmer inside from 300.0 W power loss, more than 20 K; use a larger enclosure or a fan (see panel heat)"
+            "panel Main: its 300 x 400 x 200 mm enclosure gets 122.9 K warmer inside from 300.0 W power loss, more than 20 K; use a larger enclosure or a fan of at least 39.0 m³/h (see panel heat)"
         ]
+    );
+    // 49 W in it: 20.07 K, just over; the fan for the 0.16 W the walls do not give off, 0.025
+    // m³/h, is shown rounded up, not as 0.
+    let mut small = parts.clone();
+    if let Some(psu) = small.get_mut("acme.psu") {
+        psu.properties.insert("Power loss".into(), "49 W".into());
+    }
+    let near: Vec<String> = check(&Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &small,
+    })
+    .into_iter()
+    .filter(|f| f.message.contains("enclosure"))
+    .map(|f| f.message)
+    .collect();
+    let [one] = &near[..] else {
+        unreachable!("one warning: {near:?}")
+    };
+    assert!(
+        one.contains("gets 20.1 K warmer") && one.contains("a fan of at least 0.1 m³/h"),
+        "{one}"
     );
     // 300 W in 2000 x 2000 x 600 mm: 11.04 m², 4.9 K.
     p.panels[0].enclosure = Enclosure::new(2000.0, 2000.0, 600.0).ok();

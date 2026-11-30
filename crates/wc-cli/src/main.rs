@@ -3591,8 +3591,19 @@ fn run(mut cli: Cli) -> Res<()> {
                             && let Some(surface) = e.surface()
                             && let Some(rise) = wc_core::heat::temperature_rise(h.total(), surface, k)
                         {
+                            // Over the limit: the filter fan that keeps it there.
+                            let max = wc_core::heat::MAX_RISE;
+                            let fan = match wc_core::heat::fan_airflow(h.total(), surface, k, max) {
+                                Some(v) if rise > max => {
+                                    format!(
+                                        ", more than {max} K: a fan of {} m³/h keeps it at {max} K",
+                                        wc_core::heat::airflow_shown(v)
+                                    )
+                                }
+                                _ => String::new(),
+                            };
                             println!(
-                                "{panel}\tenclosure\t{} x {} x {} mm, {} m², {} K warmer inside",
+                                "{panel}\tenclosure\t{} x {} x {} mm, {} m², {} K warmer inside{fan}",
                                 e.width,
                                 e.height,
                                 e.depth,

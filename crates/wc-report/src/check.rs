@@ -710,26 +710,30 @@ pub fn check_with_unreadable(
         for panel in &p.panels {
             let Some(e) = &panel.enclosure else { continue };
             let heat = wc_core::heat::plate_heat(p, i.parts, panel, &terminals);
-            let Some(rise) = e
-                .surface()
-                .and_then(|a| wc_core::heat::temperature_rise(heat.total(), a, wc_core::heat::STEEL_K))
-            else {
+            let (total, k, max) = (heat.total(), wc_core::heat::STEEL_K, wc_core::heat::MAX_RISE);
+            let Some((rise, fan)) = e.surface().and_then(|a| {
+                Some((
+                    wc_core::heat::temperature_rise(total, a, k)?,
+                    wc_core::heat::fan_airflow(total, a, k, max)?,
+                ))
+            }) else {
                 continue;
             };
-            if rise > wc_core::heat::MAX_RISE {
+            if rise > max {
                 out.push(Finding {
                     severity: Severity::Warning,
                     page_id: None,
                     item: None,
                     message: format!(
-                        "panel {}: its {} x {} x {} mm enclosure gets {:.1} K warmer inside from {:.1} W power loss, more than {} K; use a larger enclosure or a fan (see panel heat)",
+                        "panel {}: its {} x {} x {} mm enclosure gets {:.1} K warmer inside from {:.1} W power loss, more than {} K; use a larger enclosure or a fan of at least {:.1} m³/h (see panel heat)",
                         panel.name,
                         e.width,
                         e.height,
                         e.depth,
                         rise,
                         heat.total(),
-                        wc_core::heat::MAX_RISE
+                        wc_core::heat::MAX_RISE,
+                        wc_core::heat::airflow_shown(fan)
                     ),
                 });
             }
