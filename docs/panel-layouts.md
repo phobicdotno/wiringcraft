@@ -79,7 +79,8 @@ main	duct 1	40 x 60 mm	2 wire(s) (1 without a cross-section, 1.5 mm² taken)	1% 
 main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
-Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
+The same table is the `duct-fill` report (`wiringcraft report duct-fill`, the Reports window, or
+a PDF report page). Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
 above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (as deep
 as the project's depth, else 60 mm). In the app, a picked duct shows its wires and how full it is in the line at the
 bottom of the panel view.
