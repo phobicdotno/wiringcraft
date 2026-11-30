@@ -728,6 +728,19 @@ fn zip_without_tables_is_an_error() {
 }
 
 #[test]
+fn a_zip_that_cannot_be_read_says_so_and_one_without_tables_holds_no_project() {
+    let project = zip_of(&[("Projects/Demo.edb/Page.EOD", b"page")]);
+    assert!(matches!(zip_holds_project(Cursor::new(project)), Ok(true)));
+    let other = zip_of(&[("notes.txt", b"hi")]);
+    assert!(matches!(zip_holds_project(Cursor::new(other)), Ok(false)));
+    let broken = zip_holds_project(Cursor::new(b"not a zip".to_vec()));
+    assert!(
+        matches!(&broken, Err(Error::Format(m)) if m.starts_with("the zip cannot be read: ")),
+        "{broken:?}"
+    );
+}
+
+#[test]
 fn wanted_and_optional_files() {
     assert!(wanted("page.eod"));
     assert!(wanted("projectinfo.xml"));

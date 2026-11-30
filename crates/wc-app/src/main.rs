@@ -543,6 +543,25 @@ fn make_blank_project(dir: &Path) -> Result<(), String> {
     record_new_project(dir).map_err(|e| format!("its first version could not be recorded: {e}"))
 }
 
+/// Remove the folder File > Open archive made for a new project ([`imports::make_project_dir`]
+/// made it, so it is ours): why it could not be, if it could not. A folder already gone left
+/// nothing behind.
+fn remove_made_dir(dir: &Path) -> Option<String> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!(
+            "The folder made for it, {}, could not be removed: {e}",
+            dir.display()
+        )),
+    }
+}
+
+/// `msg` with what else went wrong after it, one per line.
+fn with_problems(msg: String, problems: impl IntoIterator<Item = String>) -> String {
+    problems.into_iter().fold(msg, |msg, p| format!("{msg}\n{p}"))
+}
+
 /// What File > Open archive's options dialog says about the project it makes for `file`.
 fn new_project_note(file: &Path) -> String {
     match imports::new_project_dir(file) {
@@ -1454,7 +1473,8 @@ impl App {
             self.dialog = Some(Dialog::Message(why.to_owned()));
             return;
         }
-        let dir = match imports::new_project_dir(file).and_then(|d| prefs::absolute(&d)) {
+        // Made here, empty: the folder is ours, and only it is removed again.
+        let dir = match prefs::absolute(file).and_then(|f| imports::make_project_dir(&f)) {
             Ok(d) => d,
             Err(e) => {
                 self.dialog = Some(Dialog::Message(format!("{} was not opened: {e}", file.display())));
@@ -1462,12 +1482,12 @@ impl App {
             }
         };
         if let Err(e) = make_blank_project(&dir) {
-            let _ = std::fs::remove_dir_all(&dir);
-            self.dialog = Some(Dialog::Message(format!(
+            let msg = format!(
                 "{} was not opened: the project for it could not be made in {}: {e}",
                 file.display(),
                 dir.display()
-            )));
+            );
+            self.dialog = Some(Dialog::Message(with_problems(msg, remove_made_dir(&dir))));
             return;
         }
         let before = self.open.as_ref().map(|o| o.dir.clone());
@@ -1481,8 +1501,7 @@ impl App {
         if self.open.as_ref().map(|o| o.dir.clone()) == before {
             // Not opened: why shows, and the folder goes again.
             let said = self.dialog.take();
-            self.drop_made(made);
-            self.dialog = said;
+            self.fail_made(made, said, file);
             return;
         }
         self.import_from(kind, file, None, None, options);
@@ -1490,16 +1509,33 @@ impl App {
             Some(running) => running.made = Some(made),
             None => {
                 let said = self.dialog.take();
-                self.drop_made(made);
-                self.dialog = said;
+                self.fail_made(made, said, file);
             }
         }
     }
 
+    /// A project made for File > Open archive whose import did not start: it goes again
+    /// ([`App::drop_made`]) and `said` (why it did not start) shows, with what went wrong
+    /// undoing it added.
+    fn fail_made(&mut self, made: MadeForImport, said: Option<Dialog>, file: &Path) {
+        let problems = self.drop_made(made);
+        if problems.is_empty() {
+            self.dialog = said;
+            return;
+        }
+        let msg = match said {
+            Some(Dialog::Message(m)) => m,
+            _ => format!("{} was not opened.", file.display()),
+        };
+        self.dialog = Some(Dialog::Message(with_problems(msg, problems)));
+    }
+
     /// Remove the project File > Open archive made for an import that did not go through, so
     /// nothing is left next to the file, and open the project that was open before it again
-    /// (none: no project is open). Returns why the folder could not be removed, if it could not.
-    fn drop_made(&mut self, made: MadeForImport) -> Option<String> {
+    /// (none: no project is open). Returns what went wrong: why the project before could not
+    /// be opened again, why the folder could not be removed. The dialog shown is left as it was.
+    fn drop_made(&mut self, made: MadeForImport) -> Vec<String> {
+        let mut problems = Vec::new();
         if self.open.as_ref().map(|o| o.dir.clone()) != made.before {
             // Let go of the new project before its folder goes.
             self.open = None;
@@ -1507,19 +1543,23 @@ impl App {
             self.ed.layers = self.prefs.layers.clone();
             self.panels.reset();
             if let Some(before) = &made.before {
+                let shown = self.dialog.take();
                 let mut prefs = std::mem::take(&mut self.prefs);
                 self.replace_project(before, &mut prefs);
                 self.prefs = prefs;
+                if self.open.is_none() {
+                    problems.push(match self.dialog.take() {
+                        Some(Dialog::Message(m)) => format!("The project open before was not opened again. {m}"),
+                        _ => format!("The project open before, {}, was not opened again.", before.display()),
+                    });
+                }
+                self.dialog = shown;
             }
         }
         self.prefs.recent.retain(|r| r != &made.dir);
         self.prefs.save();
-        std::fs::remove_dir_all(&made.dir).err().map(|e| {
-            format!(
-                "The folder made for it, {}, could not be removed: {e}",
-                made.dir.display()
-            )
-        })
+        problems.extend(remove_made_dir(&made.dir));
+        problems
     }
 
     /// Start the import of `file` (parts into `lib`) with `options` on a worker thread; [`App::poll_import`]
@@ -1590,10 +1630,13 @@ impl App {
         let (done, msg) = job.finish(open, r, log);
         // File > Open archive: a project made for an import that failed is not kept.
         if let Some(made) = made.filter(|_| !done) {
-            let mut msg = format!("{msg}\n\nThe project made for it was removed again.");
-            if let Some(why) = self.drop_made(made) {
-                msg = format!("{msg}\n{why}");
-            }
+            let dir = made.dir.clone();
+            let problems = self.drop_made(made);
+            let msg = match std::fs::symlink_metadata(&dir) {
+                Err(_) => format!("{msg}\n\nThe project made for it was removed again."),
+                Ok(_) => msg,
+            };
+            let msg = with_problems(msg, problems);
             applog::info(&format!("import {kind:?} {} ended", file.display()));
             self.dialog = Some(Dialog::Message(msg));
             return;

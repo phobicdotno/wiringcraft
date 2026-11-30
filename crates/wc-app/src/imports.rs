@@ -392,13 +392,13 @@ pub fn archive_kind(file: &Path) -> Result<Kind, String> {
         "elk" => Ok(Kind::Eplan),
         "zip" => {
             let f = std::fs::File::open(file).map_err(|e| format!("{name}: {e}"))?;
-            if wc_import::eplan::zip_holds_project(std::io::BufReader::new(f)) {
-                Ok(Kind::Eplan)
-            } else {
-                Err(format!(
+            match wc_import::eplan::zip_holds_project(std::io::BufReader::new(f)) {
+                Ok(true) => Ok(Kind::Eplan),
+                Ok(false) => Err(format!(
                     "{name} holds no EPLAN project (no .eod tables of an .edb folder), so it is not opened as one. \
                      Another tool's archive is brought in with File > Import into an open project."
-                ))
+                )),
+                Err(e) => Err(format!("{name} was not opened: {e}")),
             }
         }
         _ => Err(format!(
@@ -409,8 +409,37 @@ pub fn archive_kind(file: &Path) -> Result<Kind, String> {
 
 /// The folder a project file is opened into as a new project: next to the file, named after
 /// it without the extension and a `.proj` before it (`Plant.proj.tewzip` gives `Plant`), with
-/// `-2`, `-3`... added when that name is taken. Nothing is made here.
+/// `-2`, `-3`... added when that name is taken. Nothing is made here: this is the name shown
+/// before Import is pressed; [`make_project_dir`] makes the folder.
 pub fn new_project_dir(file: &Path) -> Result<PathBuf, String> {
+    let (parent, base) = project_dir_base(file);
+    let free = |p: &PathBuf| std::fs::symlink_metadata(p).is_err();
+    project_dir_names(&parent, &base)
+        .find(free)
+        .ok_or_else(|| no_free_name(&parent, &base))
+}
+
+/// Make the folder [`new_project_dir`] names, empty, and return it. Making it is what claims
+/// the name: a folder is made only where nothing is (no recursive make), and a name taken
+/// meanwhile, also after [`new_project_dir`] looked, is passed over for the next number. So
+/// the folder returned is always one this call made, and only that one may be removed again.
+pub fn make_project_dir(file: &Path) -> Result<PathBuf, String> {
+    let (parent, base) = project_dir_base(file);
+    claim_dir(project_dir_names(&parent, &base)).ok_or_else(|| no_free_name(&parent, &base))?
+}
+
+/// The first of `names` made as a new folder here, or why it could not be made; None when
+/// every one was taken.
+fn claim_dir(mut names: impl Iterator<Item = PathBuf>) -> Option<Result<PathBuf, String>> {
+    names.find_map(|dir| match std::fs::create_dir(&dir) {
+        Ok(()) => Some(Ok(dir)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(e) => Some(Err(format!("{} cannot be made: {e}", dir.display()))),
+    })
+}
+
+/// The folder a project file's new project goes in, and the name it starts from.
+fn project_dir_base(file: &Path) -> (PathBuf, String) {
     let parent = file
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -427,15 +456,16 @@ pub fn new_project_dir(file: &Path) -> Result<PathBuf, String> {
         "" => "Project",
         b => b,
     };
-    let free = |p: &PathBuf| std::fs::symlink_metadata(p).is_err();
-    let first = parent.join(base);
-    if free(&first) {
-        return Ok(first);
-    }
-    (2..1000)
-        .map(|n| parent.join(format!("{base}-{n}")))
-        .find(free)
-        .ok_or_else(|| format!("no free folder name for {base} in {}", parent.display()))
+    (parent.to_path_buf(), base.to_owned())
+}
+
+/// The names tried for a new project folder in turn: `base`, then `base-2` to `base-999`.
+fn project_dir_names<'a>(parent: &'a Path, base: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    std::iter::once(parent.join(base)).chain((2..1000).map(move |n| parent.join(format!("{base}-{n}"))))
+}
+
+fn no_free_name(parent: &Path, base: &str) -> String {
+    format!("no free folder name for {base} in {}", parent.display())
 }
 
 /// The first page number for an import: `default`, or the number after the project's highest
@@ -1117,6 +1147,40 @@ pub(crate) mod tests {
         std::fs::create_dir(dir.join("Line")).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("Line-2"), b"").map_err(|e| e.to_string())?;
         assert_eq!(new_project_dir(&dir.join("Line.elk"))?, dir.join("Line-3"));
+        Ok(())
+    }
+
+    /// The new project's folder is claimed by making it: a folder that is there by the time it
+    /// is made (made after the name was looked at) is passed over, never taken as ours.
+    #[test]
+    fn a_new_project_folder_is_one_made_here_never_one_already_there() -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = tmp.path();
+        let made = make_project_dir(&dir.join("Plant.proj.tewzip"))?;
+        assert_eq!(made, dir.join("Plant"));
+        assert!(made.is_dir());
+        assert_eq!(std::fs::read_dir(&made).map_err(|e| e.to_string())?.count(), 0);
+        // Taken now: the next number.
+        assert_eq!(make_project_dir(&dir.join("Plant.tewzip"))?, dir.join("Plant-2"));
+
+        // A folder another program made after the free name was picked is not claimed.
+        let theirs = dir.join("Line");
+        std::fs::create_dir(&theirs).map_err(|e| e.to_string())?;
+        std::fs::write(theirs.join("theirs.txt"), b"keep").map_err(|e| e.to_string())?;
+        let claimed = claim_dir([theirs.clone(), dir.join("Line-2")].into_iter());
+        assert_eq!(claimed, Some(Ok(dir.join("Line-2"))));
+        assert!(theirs.join("theirs.txt").is_file());
+        // Every name taken: none.
+        assert_eq!(claim_dir([theirs].into_iter()), None);
+        // A .zip that is no zip says so, not that it holds no EPLAN tables.
+        let broken = dir.join("broken.zip");
+        std::fs::write(&broken, b"not a zip").map_err(|e| e.to_string())?;
+        let why = archive_kind(&broken).err().unwrap_or_default();
+        assert!(why.contains("the zip cannot be read: "), "{why}");
+        assert!(!why.contains("no EPLAN"), "{why}");
+        // A name that cannot be made says why.
+        let under_file = dir.join("Line-2").join("x").join("y");
+        assert!(matches!(claim_dir([under_file].into_iter()), Some(Err(_))));
         Ok(())
     }
 
