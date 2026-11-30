@@ -1510,6 +1510,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: Point::new(100.0, 100.0),
@@ -1552,6 +1553,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: Point::new(0.0, 0.0),
@@ -1584,6 +1586,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: Point::new(100.0, 100.0),
@@ -1628,6 +1631,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: Vec::new(),
         };
         let start = Point::new(100.0, 100.0);
@@ -1683,6 +1687,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: start,

@@ -13325,6 +13325,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: first,
@@ -13434,6 +13435,7 @@ mod tests {
             width: 400.0,
             height: 300.0,
             enclosure: None,
+            location: None,
             items: vec![device(start)],
         });
         open.save().unwrap();

@@ -765,6 +765,10 @@ enum PanelCmd {
         /// Plate height in mm.
         #[arg(long, default_value_t = 800.0)]
         height: f64,
+        /// The location (cabinet) the plate is mounted in, e.g. `+CAB1`: `panel arrange` then
+        /// takes only its devices.
+        #[arg(long)]
+        location: Option<String>,
     },
     /// Change a layout's name or plate size. Rails, ducts and devices stay where they are; a
     /// size that would leave any of them sticking out of the plate is refused.
@@ -780,13 +784,18 @@ enum PanelCmd {
         /// New plate height in mm.
         #[arg(long)]
         height: Option<f64>,
+        /// The location (cabinet) the plate is mounted in, e.g. `+CAB1`; `""` takes every
+        /// location.
+        #[arg(long)]
+        location: Option<String>,
     },
     /// Put devices that have a part and are not on the plate yet onto its rails, sized by the
     /// part's `Width` and `Height` properties.
     Arrange {
         /// The layout's id.
         id: String,
-        /// Only devices in this location, e.g. `+CAB1`.
+        /// Only devices in this location, e.g. `+CAB1`. Default: the layout's location, else
+        /// every location.
         #[arg(long)]
         location: Option<String>,
         /// Keep this percentage (at least 0, below 100) of each rail's length free for later changes: a
@@ -3316,6 +3325,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     name,
                     width,
                     height,
+                    location,
                 } => {
                     store::check_id(&id).map_err(e)?;
                     if p.panels.iter().any(|x| x.id == id) {
@@ -3323,7 +3333,8 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     check_plate_size(width, height)?;
                     let name = if name.is_empty() { id.clone() } else { name };
-                    let panel = wc_core::panel::Panel::with_rails(id, name, width, height);
+                    let mut panel = wc_core::panel::Panel::with_rails(id, name, width, height);
+                    panel.location = location.as_deref().and_then(wc_core::panel::location_text);
                     let rails = panel
                         .items
                         .iter()
@@ -3338,9 +3349,10 @@ fn run(mut cli: Cli) -> Res<()> {
                     name,
                     width,
                     height,
+                    location,
                 } => {
-                    if name.is_none() && width.is_none() && height.is_none() {
-                        return Err("nothing to change: give --name, --width or --height".into());
+                    if name.is_none() && width.is_none() && height.is_none() && location.is_none() {
+                        return Err("nothing to change: give --name, --width, --height or --location".into());
                     }
                     let Some(panel) = p.panels.iter_mut().find(|x| x.id == id) else {
                         return Err(format!("no panel {id:?}"));
@@ -3355,11 +3367,15 @@ fn run(mut cli: Cli) -> Res<()> {
                     if let Some(name) = name {
                         panel.name = if name.is_empty() { id.clone() } else { name };
                     }
+                    if let Some(location) = location {
+                        panel.location = wc_core::panel::location_text(&location);
+                    }
                     println!(
-                        "panel {id}: {} ({} x {} mm)",
+                        "panel {id}: {} ({} x {} mm){}",
                         escape_field(&panel.name),
                         panel.width,
-                        panel.height
+                        panel.height,
+                        panel_location_text(panel)
                     );
                 }
                 PanelCmd::Arrange { id, location, reserve } => {
@@ -8209,13 +8225,24 @@ fn remove_rail_or_duct(panel: &mut wc_core::panel::Panel, rail: bool, n: usize) 
 
 /// `panel show`: the plate, its numbered rails and ducts, then each device with its place,
 /// size and turn, one per line.
+/// `, in +CAB1` for a layout with a location, else nothing.
+fn panel_location_text(panel: &wc_core::panel::Panel) -> String {
+    panel
+        .location
+        .as_deref()
+        .and_then(wc_core::panel::location_text)
+        .map(|l| format!(", in +{}", escape_field(&l)))
+        .unwrap_or_default()
+}
+
 fn panel_show(panel: &wc_core::panel::Panel) -> String {
     let mut out = format!(
-        "{} {} ({} x {} mm)\n",
+        "{} {} ({} x {} mm{})\n",
         panel.id,
         escape_field(&panel.name),
         panel.width,
-        panel.height
+        panel.height,
+        panel_location_text(panel)
     );
     let (mut rails, mut ducts) = (0, 0);
     for item in &panel.items {

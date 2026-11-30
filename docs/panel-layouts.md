@@ -206,7 +206,12 @@ menu → Arrange devices, then keep that share free; in the app it is set in Pro
 Rail reserve (%).
 
 `--location +CAB1` keeps only the devices of one location, so each cabinet can have its own
-layout. Devices already on the plate stay where they are, so you can arrange again after
+layout. To keep that for good, give the layout the location it is mounted in: `panel new plate1
+--location +CAB1` or `panel edit plate1 --location +CAB1` (`--location ""` takes every location
+again), or the Location field in the app's panel layout properties. `panel arrange` without
+`--location`, the app's Arrange devices and its "Not on the plate yet" list then take only that
+location's devices, `panel show` names the location, and the project check warns about a
+device of another location (or of none) on the plate. Devices already on the plate stay where they are, so you can arrange again after
 adding devices to the schematic. A device that fits on no rail is listed as not fitting.
 
 You can also put one device on the plate yourself, move it or turn it (`panel device`). That

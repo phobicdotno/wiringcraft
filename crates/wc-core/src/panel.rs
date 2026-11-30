@@ -38,6 +38,18 @@ pub struct Panel {
     /// ([`crate::heat::temperature_rise`]). Old files without it read as none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enclosure: Option<Enclosure>,
+    /// The location (cabinet) the plate is mounted in, without its `+`, e.g. `CAB1`: arranging
+    /// takes only that location's devices, and the project check warns about a device of
+    /// another location on the plate. `None` takes every location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+/// A location as typed (`+CAB1`, ` CAB1 `) as [`Panel::location`] keeps it: without the `+`
+/// and spaces, `None` when nothing is left.
+pub fn location_text(text: &str) -> Option<String> {
+    let text = text.trim().trim_start_matches('+').trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// An enclosure's outside size in millimetres.
@@ -303,6 +315,16 @@ impl Panel {
             height,
             items: Vec::new(),
             enclosure: None,
+            location: None,
+        }
+    }
+
+    /// Whether a device belongs on this plate by its location: always when the plate has no
+    /// [`Panel::location`], else when the tag's location is that one.
+    pub fn takes(&self, tag: &DeviceTag) -> bool {
+        match self.location.as_deref().and_then(location_text) {
+            None => true,
+            Some(location) => location == tag.location.join("."),
         }
     }
 
@@ -724,7 +746,10 @@ pub fn arrange_with_reserve(
     } else {
         1.0
     };
-    let wanted = location.map(|l| l.trim().trim_start_matches('+').to_owned());
+    // Without a location asked for, the plate's own location picks the devices.
+    let wanted = location
+        .map(|l| l.trim().trim_start_matches('+').to_owned())
+        .or_else(|| panel.location.as_deref().and_then(location_text));
     let mut tags: BTreeSet<DeviceTag> = project
         .pages
         .iter()
@@ -1039,6 +1064,51 @@ mod tests {
             let done = arrange_with_reserve(&mut plain, &project, &parts, Some("+CAB1"), bad);
             assert_eq!(done.placed.len(), 3, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_plate_with_a_location_takes_only_that_location_s_devices() -> Result<(), crate::Error> {
+        assert_eq!(location_text(" +CAB1 "), Some("CAB1".into()));
+        assert_eq!(location_text("+"), None);
+        let mut project = Project::new("t");
+        let mut parts = BTreeMap::new();
+        parts.insert(
+            "c".to_string(),
+            Part {
+                id: "c".into(),
+                ..Default::default()
+            },
+        );
+        for t in ["+CAB1-K1", "+CAB2-K2", "-K3"] {
+            project.devices.insert(
+                DeviceTag::parse(t)?,
+                crate::project::Device {
+                    part: Some("c".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut panel = Panel::with_rails("main", "Main", 600.0, 400.0);
+        panel.location = Some("+CAB2".into());
+        assert!(panel.takes(&DeviceTag::parse("+CAB2-K2")?));
+        assert!(!panel.takes(&DeviceTag::parse("+CAB1-K1")?));
+        assert!(!panel.takes(&DeviceTag::parse("-K3")?));
+        assert_eq!(arrange(&mut panel, &project, &parts, None).placed, vec!["+CAB2-K2"]);
+        // A location asked for wins over the plate's.
+        assert_eq!(
+            arrange(&mut panel, &project, &parts, Some("+CAB1")).placed,
+            vec!["+CAB1-K1"]
+        );
+        // A saved location that is empty, or only a `+`, takes every location, as arrange does.
+        for blank in ["", "+", "  "] {
+            panel.location = Some(blank.into());
+            assert!(panel.takes(&DeviceTag::parse("-K3")?), "{blank:?}");
+            assert!(panel.takes(&DeviceTag::parse("+CAB1-K1")?), "{blank:?}");
+        }
+        let mut every = Panel::with_rails("all", "All", 600.0, 400.0);
+        assert!(every.takes(&DeviceTag::parse("-K3")?));
+        assert_eq!(arrange(&mut every, &project, &parts, None).placed.len(), 3);
+        Ok(())
     }
 
     #[test]

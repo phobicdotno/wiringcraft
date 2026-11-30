@@ -14,15 +14,15 @@ running down the plate.
 
 | Command | What it does |
 |---|---|
-| `panel new <ID> [--name N] [--width W] [--height H]` | A new plate, 600 x 800 mm by default (200 to 5000 mm each way), with ducts around the edge and a 35 mm DIN rail in every 125 mm row between horizontal ducts. A height below 205 mm gets no ducts or rails. The name shows on the layout's page; left out, the id is used |
-| `panel edit <ID> [--name N] [--width W] [--height H]` | Rename the layout or change the plate size. Rails, ducts and devices stay where they are; a size that would leave any of them off the plate is refused |
+| `panel new <ID> [--name N] [--width W] [--height H] [--location +LOC]` | A new plate, 600 x 800 mm by default (200 to 5000 mm each way), with ducts around the edge and a 35 mm DIN rail in every 125 mm row between horizontal ducts. A height below 205 mm gets no ducts or rails. The name shows on the layout's page; left out, the id is used. `--location` is the location (cabinet) the plate is mounted in, as for `panel edit` |
+| `panel edit <ID> [--name N] [--width W] [--height H] [--location +LOC]` | Rename the layout, change the plate size, or set the location (cabinet) the plate is mounted in (`--location ""` takes every location). Rails, ducts and devices stay where they are; a size that would leave any of them off the plate is refused. With a location, `panel arrange` takes only its devices and the check warns about a device of another location on the plate |
 | `panel show <ID>` | The plate, its numbered rails and ducts, and each device with its position, size and turn |
 | `panel list` | Every layout, its plate size and how many devices are on it |
 | `panel rail <ID> --at X,Y --length L` | Add a rail. `--at` is its left end on its centre line; it runs `L` mm to the right |
 | `panel rail <ID> --remove N` | Take off rail `N`, numbered as `panel show` lists them |
 | `panel duct <ID> --at X,Y --length L [--width W] [--vertical]` | Add a duct. `--at` is its top-left corner. It runs to the right, or down with `--vertical`; `--width` is across the length (default 40) |
 | `panel duct <ID> --remove N` | Take off duct `N`, numbered as `panel show` lists them |
-| `panel arrange <ID> [--location +LOC] [--reserve PCT]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location; `--reserve` keeps that percentage of each rail free for later changes, by default the project's `panel rail-reserve` |
+| `panel arrange <ID> [--location +LOC] [--reserve PCT]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location, by default the layout's own location (`panel edit --location`); `--reserve` keeps that percentage of each rail free for later changes, by default the project's `panel rail-reserve` |
 | `panel device <ID> <TAG> --at X,Y [--rotate 0\|90\|180\|270]` | Put one device on the plate, or move or turn it. `--at` is the top-left corner of its (turned) outline. A device already on the plate keeps its place or turn when that option is left out |
 | `panel device <ID> <TAG> --remove` | Take the device off the plate |
 | `panel step <ID> <OUT>` | Write the layout as a 3D STEP model (plate, rails, ducts and devices as solids) |

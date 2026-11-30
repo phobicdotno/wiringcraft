@@ -1022,6 +1022,7 @@ fn comments_and_panels_go_through_the_host() -> TestResult {
         height: 800.0,
         items: Vec::new(),
         enclosure: None,
+        location: None,
     };
 
     // Comments are put on the page named by the edit, whatever page they claim.
@@ -2723,6 +2724,7 @@ fn a_whole_record_edit_from_a_copy_that_missed_a_change_is_refused() -> TestResu
         height: 800.0,
         items: Vec::new(),
         enclosure: None,
+        location: None,
     };
     let meta = |title: &str| {
         let mut m = s.host.project().meta.clone();
