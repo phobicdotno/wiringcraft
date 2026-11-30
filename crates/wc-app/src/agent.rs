@@ -4821,6 +4821,7 @@ mod tests {
         let made = crate::MadeForImport {
             dir: stuck.clone(),
             before: Some(before.clone()),
+            starter: None,
         };
         a.fail_made(
             made,
@@ -4838,6 +4839,7 @@ mod tests {
         let made = crate::MadeForImport {
             dir: gone.clone(),
             before: Some(before),
+            starter: None,
         };
         a.fail_made(
             made,
@@ -5347,6 +5349,66 @@ mod tests {
         );
         assert!(m.contains("could not be recorded"), "{m}");
         assert!(m.contains("invalid gitfile format"), "git's reason: {m}");
+    }
+
+    /// Makes the starter library's save fail: a folder stands where `project.toml` is staged.
+    fn block_project_file(dir: &std::path::Path) {
+        let mut staged = dir.join(wc_core::store::PROJECT_FILE).into_os_string();
+        staged.push(".tmp");
+        if let Err(e) = std::fs::create_dir_all(std::path::PathBuf::from(staged)) {
+            unreachable!("the folder in the way could not be made: {e}");
+        }
+    }
+
+    #[test]
+    fn a_blank_new_project_without_its_starter_library_opens_and_says_why_and_how_to_add_it() {
+        let (tmp, mut a) = app(vec![]);
+        let dir = tmp.path().join("New");
+        wc_core::store::create(&dir, "New").unwrap();
+        block_project_file(&dir);
+        a.finish_new_project(&dir, true);
+        assert_eq!(
+            a.open.as_ref().unwrap().dir,
+            dir,
+            "the new project is open all the same"
+        );
+        assert!(a.open.as_ref().unwrap().project.meta.libraries.is_empty());
+        let m = said(&a);
+        assert!(m.contains("starter symbol library could not be added"), "{m}");
+        assert!(m.contains("project.toml.tmp"), "the save's reason: {m}");
+        assert!(m.contains("lib add starter folder"), "how to add it by hand: {m}");
+    }
+
+    #[test]
+    fn a_path_in_the_hand_command_is_pasted_as_it_is() {
+        // Nothing in a path is expanded when the command is pasted, spaces and quotes included.
+        assert_eq!(crate::shell_quoted("/tmp/$HOME/a b", false), "'/tmp/$HOME/a b'");
+        assert_eq!(crate::shell_quoted("/tmp/it's", false), "'/tmp/it'\\''s'");
+        assert_eq!(crate::shell_quoted(r"C:\$x\a b", true), r"'C:\$x\a b'");
+        assert_eq!(crate::shell_quoted(r"C:\it's", true), r"'C:\it''s'");
+    }
+
+    #[test]
+    fn a_project_file_opened_as_a_new_project_without_its_starter_library_says_so_when_imported() {
+        let (tmp, mut a) = app(vec![]);
+        let files = tmp.path().join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        let archive = files.join("Plant.proj.tewzip");
+        assert!(crate::imports::tests::swe_archive(&archive));
+        crate::STARTER_REFUSED.with(|r| r.set(Some("the disk is full")));
+        let imported = open_archive_and_import(&mut a, &archive);
+        crate::STARTER_REFUSED.with(|r| r.set(None));
+        assert_eq!(imported, Ok(crate::imports::Kind::Swe));
+        let m = said(&a);
+        assert!(m.starts_with("Imported Plant.proj.tewzip."), "{m}");
+        assert_eq!(
+            a.open.as_ref().unwrap().dir,
+            files.join("Plant"),
+            "the new project is kept"
+        );
+        assert!(m.contains("starter symbol library could not be added"), "{m}");
+        assert!(m.contains("the disk is full"), "the reason: {m}");
+        assert!(m.contains("lib add starter folder"), "how to add it by hand: {m}");
     }
 
     #[test]

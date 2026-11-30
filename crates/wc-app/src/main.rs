@@ -423,6 +423,8 @@ struct Importing {
 struct MadeForImport {
     dir: PathBuf,
     before: Option<PathBuf>,
+    /// Why the starter library could not be added to it, told when the import is done.
+    starter: Option<String>,
 }
 
 /// File > Open archive waiting for the answer about the open project's unsaved changes.
@@ -515,32 +517,69 @@ fn record_new_project(dir: &std::path::Path) -> Result<(), wc_vcs::Error> {
     git.commit("New project").map(|_| ())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: why adding the starter library to a new project fails, in place of adding it.
+    pub(crate) static STARTER_REFUSED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
 /// A blank new project in `dir` gets the starter library next to the app, when there is one,
-/// so the symbol picker is not empty.
-fn add_starter_library(dir: &Path) {
-    if let Some(lib) = starter_library()
-        && let Ok(mut p) = wc_core::store::load(dir)
-    {
-        p.meta.libraries.push(wc_core::project::LibrarySource {
-            name: "starter".into(),
-            kind: "folder".into(),
-            location: lib.display().to_string(),
-            reference: None,
-        });
-        let _ = wc_core::store::save(dir, &p);
+/// so the symbol picker is not empty. When it could not be added: what the person is told, why
+/// and how to add it by hand. The project is left as it was then. An app installed without the
+/// starter library has none to add: that is no problem.
+fn add_starter_library(dir: &Path) -> Result<(), String> {
+    let Some(lib) = starter_library() else { return Ok(()) };
+    let location = lib.display().to_string();
+    #[cfg(test)]
+    let refused = STARTER_REFUSED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let refused: Option<&str> = None;
+    let loaded = match refused {
+        Some(why) => Err(wc_core::Error::Invalid(why.to_owned())),
+        None => wc_core::store::load(dir),
+    };
+    loaded
+        .and_then(|mut p| {
+            p.meta.libraries.push(wc_core::project::LibrarySource {
+                name: "starter".into(),
+                kind: "folder".into(),
+                location: location.clone(),
+                reference: None,
+            });
+            wc_core::store::save(dir, &p).map(|_| ())
+        })
+        .map_err(|e| {
+            format!(
+                "The starter symbol library could not be added to the new project, so it has no symbols to place yet:\n{e}\nTo add it by hand: wiringcraft-cli -C {} lib add starter folder {}",
+                shell_quoted(&dir.display().to_string(), cfg!(windows)),
+                shell_quoted(&location, cfg!(windows)),
+            )
+        })
+}
+
+/// `arg` quoted for pasting into the shell people use on this system, with nothing in it
+/// expanded: single quotes (PowerShell on Windows, a POSIX shell elsewhere), with a single
+/// quote inside written the way that shell reads it.
+fn shell_quoted(arg: &str, windows: bool) -> String {
+    if windows {
+        format!("'{}'", arg.replace('\'', "''"))
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
     }
 }
 
 /// A blank project made in `dir` as File > New makes one: the starter library, and recorded
-/// as its first version.
-fn make_blank_project(dir: &Path) -> Result<(), String> {
+/// as its first version. The project is made also when the starter library could not be added:
+/// what to tell the person about that then.
+fn make_blank_project(dir: &Path) -> Result<Option<String>, String> {
     let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Project".into());
     wc_core::store::create(dir, &name).map_err(|e| e.to_string())?;
-    add_starter_library(dir);
-    record_new_project(dir).map_err(|e| format!("its first version could not be recorded: {e}"))
+    let starter = add_starter_library(dir).err();
+    record_new_project(dir).map_err(|e| format!("its first version could not be recorded: {e}"))?;
+    Ok(starter)
 }
 
 /// Remove the folder File > Open archive made for a new project ([`imports::make_project_dir`]
@@ -1481,19 +1520,23 @@ impl App {
                 return;
             }
         };
-        if let Err(e) = make_blank_project(&dir) {
-            let msg = format!(
-                "{} was not opened: the project for it could not be made in {}: {e}",
-                file.display(),
-                dir.display()
-            );
-            self.dialog = Some(Dialog::Message(with_problems(msg, remove_made_dir(&dir))));
-            return;
-        }
+        let starter = match make_blank_project(&dir) {
+            Ok(starter) => starter,
+            Err(e) => {
+                let msg = format!(
+                    "{} was not opened: the project for it could not be made in {}: {e}",
+                    file.display(),
+                    dir.display()
+                );
+                self.dialog = Some(Dialog::Message(with_problems(msg, remove_made_dir(&dir))));
+                return;
+            }
+        };
         let before = self.open.as_ref().map(|o| o.dir.clone());
         let made = MadeForImport {
             dir: dir.clone(),
             before: before.clone(),
+            starter,
         };
         let mut prefs = std::mem::take(&mut self.prefs);
         self.replace_project(&dir, &mut prefs);
@@ -1628,6 +1671,8 @@ impl App {
             return;
         };
         let (done, msg) = job.finish(open, r, log);
+        // File > Open archive: a project kept without its starter library says so.
+        let starter = made.as_ref().and_then(|m| m.starter.clone());
         // File > Open archive: a project made for an import that failed is not kept.
         if let Some(made) = made.filter(|_| !done) {
             let dir = made.dir.clone();
@@ -1666,7 +1711,7 @@ impl App {
         }
         applog::info(&format!("import {kind:?} {} ended", file.display()));
         self.prune_selection();
-        self.dialog = Some(Dialog::Message(msg));
+        self.dialog = Some(Dialog::Message(with_problems(msg, starter)));
     }
 
     /// While an import runs: a window with what it has said so far, over the editor, which
@@ -5408,9 +5453,7 @@ impl App {
     /// recorded as a first version and opened.
     fn finish_new_project(&mut self, dir: &std::path::Path, blank: bool) {
         // A base project brings its own library sources.
-        if blank {
-            add_starter_library(dir);
-        }
+        let starter = if blank { add_starter_library(dir).err() } else { None };
         let recorded = record_new_project(dir);
         // The new project replaces the open one: keep its unsaved work first.
         if let Some(o) = self.open.as_mut()
@@ -5426,7 +5469,7 @@ impl App {
                     "\nThe new project's first version could not be recorded either:\n{e}"
                 ));
             }
-            self.dialog = Some(Dialog::Message(m));
+            self.dialog = Some(Dialog::Message(with_problems(m, starter)));
             return;
         }
         let mut prefs = std::mem::take(&mut self.prefs);
@@ -5444,6 +5487,19 @@ impl App {
                 Some(Dialog::Message(m)) => format!("{m}\nIts first version could not be recorded either:\n{e}"),
                 _ => format!("The new project is open, but its first version could not be recorded:\n{e}"),
             }));
+        }
+        // The starter library's problem is told with whatever else is said, or on its own.
+        if let Some(starter) = starter {
+            match &mut self.dialog {
+                Some(Dialog::Message(m)) => m.push_str(&format!("\n{starter}")),
+                None => self.dialog = Some(Dialog::Message(starter)),
+                // Another question, such as the open project's unsaved changes, stays.
+                Some(_) => {
+                    self.ed.message = with_problems(std::mem::take(&mut self.ed.message), [starter])
+                        .trim_start()
+                        .to_owned();
+                }
+            }
         }
     }
 
