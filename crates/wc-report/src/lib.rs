@@ -502,10 +502,12 @@ pub enum Kind {
     /// How full each wire duct on the panel layouts is ([`duct_fill_list`], with the project's
     /// duct depth, [`wc_core::project::ProjectMeta::duct_depth`]).
     DuctFill,
+    /// How much heat the devices on each panel layout give off ([`power_loss_list`]).
+    PowerLoss,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -519,13 +521,14 @@ impl Kind {
         Kind::Networks,
         Kind::CutList,
         Kind::DuctFill,
+        Kind::PowerLoss,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
-    /// which is for the workshop rather than the drawings, and the duct fill, which is for
-    /// planning the panel.
+    /// which is for the workshop rather than the drawings, and the duct fill and power loss,
+    /// which are for planning the panel.
     pub fn printed_unnamed(self) -> bool {
-        !matches!(self, Kind::CutList | Kind::DuctFill)
+        !matches!(self, Kind::CutList | Kind::DuctFill | Kind::PowerLoss)
     }
 
     pub fn name(self) -> &'static str {
@@ -543,6 +546,7 @@ impl Kind {
             Kind::Networks => "networks",
             Kind::CutList => "cut-list",
             Kind::DuctFill => "duct-fill",
+            Kind::PowerLoss => "power-loss",
         }
     }
 
@@ -562,6 +566,7 @@ impl Kind {
             Kind::Networks => "Networks",
             Kind::CutList => "Cut list",
             Kind::DuctFill => "Duct fill",
+            Kind::PowerLoss => "Power loss",
         }
     }
 
@@ -768,6 +773,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Networks => network_list(i),
         Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
         Kind::DuctFill => duct_fill_list(i, i.project.meta.duct_depth()),
+        Kind::PowerLoss => power_loss_list(i),
     }
 }
 
@@ -873,19 +879,10 @@ fn pages_of(p: &Project, uses: &[(String, String)]) -> String {
     nums.join(", ")
 }
 
-/// Parts list (bill of materials): one row per part, with quantity and the devices using it.
-/// A device's accessories count with their quantity. A device that terminals tagged with only
-/// their strip are drawn as (`-X2`) counts its part once per terminal. Devices without any part
-/// come last so the gaps are visible. Tags are sorted with numbers by value (`-K2` before `-K10`).
-pub fn parts_list(i: &Inputs<'_>) -> Table {
-    let mut t = Table::new(
-        "Parts list",
-        &["Pos", "Qty", "Manufacturer", "Order number", "Description", "Devices"],
-    );
-    let mut by_part: BTreeMap<String, (u64, Vec<DeviceTag>)> = BTreeMap::new();
-    let mut without: Vec<DeviceTag> = Vec::new();
-    // Terminals tagged with only their strip (`-X2`) are each a terminal of the strip device's
-    // part, as in the WAGO configurator: that part counts once per terminal number.
+/// How many terminals each strip has that are drawn with only the strip's tag (`-X2`): each is a
+/// terminal of the strip device's part, as in the WAGO configurator, so that part counts once
+/// per terminal number (in the parts list and the power loss). Strips with none are left out.
+pub fn strip_terminal_counts(i: &Inputs<'_>) -> BTreeMap<DeviceTag, u32> {
     let mut strip_terminals: BTreeMap<DeviceTag, BTreeSet<String>> = BTreeMap::new();
     let numbers = wc_core::project::terminal_numbers(i.project, |id| i.symbols.get(id).map(|s| s.role));
     for ((page, item), (strip, number)) in numbers {
@@ -899,6 +896,24 @@ pub fn parts_list(i: &Inputs<'_>) -> Table {
             strip_terminals.entry(strip).or_default().insert(number);
         }
     }
+    strip_terminals
+        .into_iter()
+        .map(|(tag, n)| (tag, u32::try_from(n.len()).unwrap_or(u32::MAX).max(1)))
+        .collect()
+}
+
+/// Parts list (bill of materials): one row per part, with quantity and the devices using it.
+/// A device's accessories count with their quantity. A device that terminals tagged with only
+/// their strip are drawn as (`-X2`) counts its part once per terminal. Devices without any part
+/// come last so the gaps are visible. Tags are sorted with numbers by value (`-K2` before `-K10`).
+pub fn parts_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new(
+        "Parts list",
+        &["Pos", "Qty", "Manufacturer", "Order number", "Description", "Devices"],
+    );
+    let mut by_part: BTreeMap<String, (u64, Vec<DeviceTag>)> = BTreeMap::new();
+    let mut without: Vec<DeviceTag> = Vec::new();
+    let strip_terminals = strip_terminal_counts(i);
     for tag in all_tags(i) {
         let Some(device) = i.project.devices.get(&tag) else {
             without.push(tag);
@@ -909,10 +924,10 @@ pub fn parts_list(i: &Inputs<'_>) -> Table {
             without.push(tag);
             continue;
         }
-        if device.part.is_some()
+        if device.part.as_deref().is_some_and(|p| !p.trim().is_empty())
             && let (Some(main), Some(terminals)) = (parts.first_mut(), strip_terminals.get(&tag))
         {
-            main.1 = u32::try_from(terminals.len()).unwrap_or(u32::MAX).max(1);
+            main.1 = *terminals;
         }
         for (part, qty) in parts {
             let (n, tags) = by_part.entry(part.to_owned()).or_default();
@@ -1232,6 +1247,36 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
             f.cables.to_string(),
             format!("{:.0}", f.fill() * 100.0),
         ]);
+    }
+    t
+}
+
+/// Power loss: each device on the panel layouts, by panel, with its main part and the heat its
+/// parts give off in W ([`wc_core::heat::panel_heat`], a strip's part once per terminal as the
+/// parts list counts it, [`strip_terminal_counts`]; empty when no part says), and after each
+/// panel's devices a `Total` row with their sum.
+pub fn power_loss_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new("Power loss", &["Panel", "Device", "Part", "Power loss W"]);
+    let watts = |w: f64| format!("{}", (w * 100.0).round() / 100.0);
+    for h in wc_core::heat::panel_heat(i.project, i.parts, None, &strip_terminal_counts(i)) {
+        let panel = i
+            .project
+            .panels
+            .iter()
+            .find(|p| p.id == h.panel)
+            .map_or(h.panel.clone(), |p| p.name.clone());
+        for d in &h.devices {
+            let part = i
+                .project
+                .devices
+                .get(&d.tag)
+                .and_then(|x| x.part.clone())
+                .unwrap_or_default();
+            let loss = if d.unknown { String::new() } else { watts(d.watts) };
+            t.rows.push(vec![panel.clone(), d.tag.to_string(), part, loss]);
+        }
+        t.rows
+            .push(vec![panel, "Total".into(), String::new(), watts(h.total())]);
     }
     t
 }

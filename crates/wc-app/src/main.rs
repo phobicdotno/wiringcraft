@@ -5957,7 +5957,7 @@ fn parse_depth(text: &str) -> Result<Option<f64>, String> {
 /// The reports `meta.pdf_reports` names, as [`pdf_report_kinds`] takes them, and the names
 /// that are no report (a hand-edited `project.toml`), which Export PDF refuses.
 fn pdf_report_choice(meta: &wc_core::project::ProjectMeta) -> (Vec<wc_report::Kind>, Vec<String>) {
-    // The cut list and the duct fill print only when they are named.
+    // The cut list, the duct fill and the power loss print only when they are named.
     let unnamed = || wc_report::Kind::ALL.into_iter().filter(|k| k.printed_unnamed());
     let Some(names) = &meta.pdf_reports else {
         return (unnamed().collect(), Vec::new());
@@ -6015,6 +6015,7 @@ fn report_title(k: wc_report::Kind) -> &'static str {
         wc_report::Kind::Networks => "Networks",
         wc_report::Kind::CutList => "Cut list",
         wc_report::Kind::DuctFill => "Duct fill",
+        wc_report::Kind::PowerLoss => "Power loss",
     }
 }
 
@@ -10735,10 +10736,11 @@ mod nudge_tests {
         use wc_report::Kind;
         let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
         let o = app.open.as_mut().unwrap();
-        // Every report but the cut list and the duct fill, which print only when named.
+        // Every report but the cut list, the duct fill and the power loss, which print only when
+        // named.
         let unnamed: Vec<Kind> = Kind::ALL
             .into_iter()
-            .filter(|k| !matches!(k, Kind::CutList | Kind::DuctFill))
+            .filter(|k| !matches!(k, Kind::CutList | Kind::DuctFill | Kind::PowerLoss))
             .collect();
         assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
         let before = o.project.clone();
@@ -10765,7 +10767,12 @@ mod nudge_tests {
         assert_eq!(unknown, ["\"nonsense\""]);
         o.project.meta.pdf_reports = Some(vec!["all".into()]);
         assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
-        o.project.meta.pdf_reports = Some(vec!["all".into(), "cut-list".into(), "duct-fill".into()]);
+        o.project.meta.pdf_reports = Some(vec![
+            "all".into(),
+            "cut-list".into(),
+            "duct-fill".into(),
+            "power-loss".into(),
+        ]);
         assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
         o.project.meta.pdf_reports = Some(Vec::new());
         assert!(pdf_report_kinds(&o.project.meta).is_empty());

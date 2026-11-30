@@ -3327,11 +3327,12 @@ fn parts_list_counts_the_strip_devices_part_once_per_terminal_tagged_with_only_t
     overview.overview = true;
     overview.symbols.push(place("o1", "term", 10.0, Some("-X2")));
     p.pages.push(overview);
-    let term = Part {
+    let mut term = Part {
         id: "wago.2002-1201".into(),
         order_number: "2002-1201".into(),
         ..Default::default()
     };
+    term.properties.insert("Power loss".into(), "0.4 W".into());
     parts.insert(term.id.clone(), term.clone());
     p.devices.insert(
         DeviceTag::parse("-X2").unwrap(),
@@ -3364,6 +3365,25 @@ fn parts_list_counts_the_strip_devices_part_once_per_terminal_tagged_with_only_t
         .filter(|r| r[1] == "Terminal" && r[6] == "2002-1201")
         .count();
     assert_eq!(configured, 3);
+    // The power loss counts the strip's part the same three times.
+    let mut placed = p.clone();
+    let mut plate = wc_core::panel::Panel::new("p1", "Main", 600.0, 400.0);
+    let Ok(()) = plate.place_device(
+        DeviceTag::parse("-X2").unwrap(),
+        Point::new(100.0, 100.0),
+        (40.0, 80.0),
+        Rotation::R0,
+    ) else {
+        unreachable!()
+    };
+    placed.panels.push(plate);
+    let heat = power_loss_list(&Inputs {
+        project: &placed,
+        symbols: &s,
+        parts: &parts,
+    });
+    assert_eq!(heat.rows[0][..2], ["Main", "-X2"]);
+    assert_eq!(heat.rows[0][3], "1.2");
 }
 
 #[test]
@@ -5628,4 +5648,60 @@ fn terminals_tagged_with_only_their_strip_are_not_drawn_twice_but_one_number_is(
             (Some("s9".into()), "-X1.1 is drawn 2 times (page 2)".into()),
         ]
     );
+}
+
+#[test]
+fn power_loss_lists_each_plate_s_devices_and_their_total() {
+    use wc_core::panel::Panel;
+    let (mut p, s, _) = fixture();
+    let tag = |t: &str| {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        tag
+    };
+    let mut psu = Part {
+        id: "acme.psu".into(),
+        ..Default::default()
+    };
+    psu.properties.insert("Power loss".into(), "18.5 W".into());
+    let mut aux = Part {
+        id: "acme.aux".into(),
+        ..Default::default()
+    };
+    aux.properties.insert("Verlustleistung".into(), "0,25".into());
+    let parts = BTreeMap::from([(psu.id.clone(), psu), (aux.id.clone(), aux)]);
+    let psu_device = p.devices.entry(tag("-T9")).or_default();
+    psu_device.part = Some("acme.psu".into());
+    psu_device.accessories.push(wc_core::project::DevicePart {
+        part: "acme.aux".into(),
+        qty: 2,
+    });
+    let mut plate = Panel::new("p1", "Main", 600.0, 400.0);
+    for (n, t) in ["-T9", "-K9"].into_iter().enumerate() {
+        let Ok(()) = plate.place_device(tag(t), Point::new(100.0 * n as f64, 100.0), (40.0, 80.0), Rotation::R0) else {
+            unreachable!()
+        };
+    }
+    p.panels.push(plate);
+    let t = build_builtin(
+        Kind::PowerLoss,
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+    );
+    assert_eq!(t.title, "Power loss");
+    assert_eq!(t.columns, ["Panel", "Device", "Part", "Power loss W"]);
+    assert_eq!(
+        t.rows,
+        [
+            ["Main", "-T9", "acme.psu", "19"],
+            ["Main", "-K9", "", ""],
+            ["Main", "Total", "", "19"],
+        ]
+    );
+    assert_eq!(Kind::parse("power-loss"), Some(Kind::PowerLoss));
+    assert!(!Kind::PowerLoss.printed_unnamed());
 }

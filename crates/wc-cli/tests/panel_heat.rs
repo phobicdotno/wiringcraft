@@ -1,0 +1,95 @@
+//! `wiringcraft panel heat`: how much heat the devices on a plate give off.
+
+use std::path::Path;
+use std::process::Command;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(String::from_utf8(out.stderr)?.into());
+    }
+    Ok(String::from_utf8(out.stdout)?)
+}
+
+#[test]
+fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("p");
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("new")
+        .arg(&dir)
+        .arg("--no-git")
+        .status()?;
+    assert!(status.success());
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("parts"))?;
+    std::fs::write(
+        lib.join("parts/acme.psu.json"),
+        r#"{"id": "acme.psu", "manufacturer": "Acme", "order_number": "PSU", "properties": {"Power loss": "18,5 W"}}"#,
+    )?;
+    std::fs::write(
+        lib.join("parts/acme.relay.json"),
+        r#"{"id": "acme.relay", "manufacturer": "Acme", "order_number": "RELAY"}"#,
+    )?;
+    run(&dir, &["lib", "add", "mine", "folder", lib.to_str().ok_or("path")?])?;
+    run(&dir, &["device", "--part", "acme.psu", "--", "-T1"])?;
+    run(&dir, &["device", "--part", "acme.relay", "--", "-K1"])?;
+    run(&dir, &["panel", "new", "main", "--width", "600", "--height", "400"])?;
+    run(&dir, &["panel", "device", "main", "-T1", "--at", "100,100"])?;
+    run(&dir, &["panel", "device", "main", "-K1", "--at", "300,100"])?;
+
+    assert_eq!(
+        run(&dir, &["panel", "heat"])?,
+        "main\t-T1\t18.5 W\nmain\t-K1\tno power loss\nmain\ttotal\t18.5 W (1 device(s) without a power loss)\n"
+    );
+    assert!(run(&dir, &["panel", "heat", "main"])?.ends_with("\ttotal\t18.5 W (1 device(s) without a power loss)\n"));
+    // A symbol without its vendored copy: terminals drawn with it cannot be counted, and the
+    // command says so.
+    let quiet = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(String::from_utf8(quiet.stderr)?.is_empty());
+    let coil = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/symbols/wc.coil.json");
+    std::fs::create_dir_all(lib.join("symbols"))?;
+    std::fs::copy(coil, lib.join("symbols/wc.coil.json"))?;
+    let page = wc_core::store::load(&dir)?.pages[0].id.clone();
+    run(&dir, &["place", &page, "wc.coil", "--at", "50,50", "--tag", "-K1"])?;
+    std::fs::remove_file(dir.join("vendor/symbols/wc.coil.json"))?;
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(out.status.success());
+    let warned = String::from_utf8(out.stderr)?;
+    assert!(
+        warned.contains("symbol wc.coil has no vendored copy") && warned.contains("power loss may be too low"),
+        "{warned}"
+    );
+    // With stderr closed (its reader gone before the command starts) the warning is dropped
+    // and the result still printed.
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(writer)
+        .output()?;
+    assert!(out.status.success(), "{:?}", out.status);
+    assert!(String::from_utf8(out.stdout)?.contains("\ttotal\t18.5 W"));
+    let err = run(&dir, &["panel", "heat", "other"])
+        .err()
+        .ok_or("unknown panel taken")?;
+    assert!(err.to_string().contains("no panel \"other\""), "{err}");
+    Ok(())
+}

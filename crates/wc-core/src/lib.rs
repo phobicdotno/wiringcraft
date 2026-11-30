@@ -15,6 +15,7 @@ pub mod generate;
 pub mod geom;
 pub mod guard;
 pub mod hash;
+pub mod heat;
 pub mod lock;
 pub mod macros;
 pub mod network;

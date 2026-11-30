@@ -30,6 +30,7 @@ wiringcraft-cli report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep 
 | `locations` | the locations (`+` part of the tags) and how many devices each holds |
 | `networks` | the network ports of devices: network, address, station, port, cable |
 | `cut-list` | the cut list for wire processing, as [`export cut-list`](#export-cut-list) writes it, with the project's reserve (`panel reserve`) |
+| `power-loss` | each device on the panel layouts with its part and power loss in W, and each panel's total, as [`panel heat`](../panel-layouts.md#power-loss) adds it up |
 | `duct-fill` | each wire duct on the panel layouts: panel, duct number, width, depth, wires along it, how many without a cross-section, and how full it is in %, as [`panel fill`](../panel-layouts.md#duct-fill) works it out with the project's duct depth (`panel depth`) |
 
 `--format` picks the output:

@@ -100,6 +100,28 @@ as the project's depth, else 60 mm). In the app, each duct with wires along it s
 panel view. The panel layout pages in the PDF (and their SVG and DXF drawings) mark each duct
 the same way, in red beyond 70 %.
 
+## Power loss
+
+`panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or
+cooling unit. A part says its power loss in its `Power loss` property, in W (also read as `Power
+dissipation`, `Heat dissipation`, `Verlustleistung`, `Effekttap`, `Varmetap` or `Pv`, each with
+or without ` W` after it; a number from 0 up to 100 kW, in W unless it says `kW` or `mW`; a value
+in another unit is not read). A device gives off its main part's power loss plus its accessories',
+each as many times as the device needs it. A terminal strip whose terminals are drawn with only
+the strip's tag (`-X2`) has its part once per terminal, as the parts list counts it. A device whose parts say nothing is
+listed as `no power loss`, and the total says how many there were, since it is too low by their
+share.
+
+```console
+$ wiringcraft-cli panel heat main
+main	-T1	18.5 W
+main	-K1	no power loss
+main	total	18.5 W (1 device(s) without a power loss)
+```
+
+The same list is the `power-loss` report (`wiringcraft-cli report power-loss`, the Reports window,
+or a PDF report page when named), with a `Total` row per panel.
+
 ## Devices come from the schematic
 
 Devices on a plate are named by their device tag, the same tag the schematic and the device
