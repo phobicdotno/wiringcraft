@@ -688,6 +688,12 @@ type RailEnd = (Point, f64, Option<crate::DeviceTag>, bool);
 /// furthest left and furthest right of them all, where a rail a copy draws runs on into the
 /// copy next to it.
 fn open_ends(m: &Macro) -> (Vec<Point>, Vec<Point>) {
+    edge_ends(m, |p| p.x, |p| p.y)
+}
+
+/// The free wire ends of `m` with the least and the most `along` (both edges across that
+/// axis), each sorted by `across` with ends at the same place given once.
+fn edge_ends(m: &Macro, along: fn(&Point) -> f64, across: fn(&Point) -> f64) -> (Vec<Point>, Vec<Point>) {
     let ends: Vec<Point> = m
         .wires
         .iter()
@@ -697,46 +703,25 @@ fn open_ends(m: &Macro) -> (Vec<Point>, Vec<Point>) {
             _ => None,
         })
         .collect();
-    let (Some(left), Some(right)) = (
-        ends.iter().map(|p| p.x).reduce(f64::min),
-        ends.iter().map(|p| p.x).reduce(f64::max),
+    let (Some(low), Some(high)) = (
+        ends.iter().map(along).reduce(f64::min),
+        ends.iter().map(along).reduce(f64::max),
     ) else {
         return (Vec::new(), Vec::new());
     };
-    let at = |x: f64| {
-        let mut out: Vec<Point> = ends.iter().copied().filter(|p| (p.x - x).abs() < 1e-6).collect();
-        out.sort_by(|a, b| a.y.total_cmp(&b.y));
-        out.dedup_by(|a, b| (a.y - b.y).abs() < 1e-6);
+    let at = |v: f64| {
+        let mut out: Vec<Point> = ends.iter().copied().filter(|p| (along(p) - v).abs() < 1e-6).collect();
+        out.sort_by(|a, b| across(a).total_cmp(&across(b)));
+        out.dedup_by(|a, b| (across(a) - across(b)).abs() < 1e-6);
         out
     };
-    (at(left), at(right))
+    (at(low), at(high))
 }
 
 /// The free wire ends of `m` on its top edge (the free ends highest on the page, least `y`)
 /// and on its bottom edge (most `y`), each row left to right.
 fn end_rows(m: &Macro) -> (Vec<Point>, Vec<Point>) {
-    let ends: Vec<Point> = m
-        .wires
-        .iter()
-        .flat_map(|w| [&w.from, &w.to])
-        .filter_map(|e| match e {
-            Endpoint::Point { at } => Some(*at),
-            _ => None,
-        })
-        .collect();
-    let (Some(top), Some(bottom)) = (
-        ends.iter().map(|p| p.y).reduce(f64::min),
-        ends.iter().map(|p| p.y).reduce(f64::max),
-    ) else {
-        return (Vec::new(), Vec::new());
-    };
-    let at = |y: f64| {
-        let mut out: Vec<Point> = ends.iter().copied().filter(|p| (p.y - y).abs() < 1e-6).collect();
-        out.sort_by(|a, b| a.x.total_cmp(&b.x));
-        out.dedup_by(|a, b| (a.x - b.x).abs() < 1e-6);
-        out
-    };
-    (at(top), at(bottom))
+    edge_ends(m, |p| p.y, |p| p.x)
 }
 
 /// The free ends of `m` that lie on another wire's segment or bend where that wire has no
