@@ -1743,6 +1743,29 @@ impl WireSpec {
             .is_ok_and(|v| !(v.is_finite() && v > 0.0))
     }
 
+    /// The cross-section in mm², when it can be read: a size in mm² (or a plain number, mm² as
+    /// in EPLAN) above 0, or an AWG gauge (`18 AWG`, `AWG 4`, `1/0 AWG`).
+    pub fn section_mm2(&self) -> Option<f64> {
+        let lower = self.section.as_deref()?.trim().to_lowercase();
+        let mm2 = if let Some(n) = lower.strip_suffix("awg").or_else(|| lower.strip_prefix("awg")) {
+            let n = n.trim();
+            let gauge = match n.strip_suffix("/0") {
+                Some(k) => 1.0 - k.trim().parse::<u8>().ok().filter(|k| *k >= 1)? as f64,
+                None => n.parse::<u8>().ok()? as f64,
+            };
+            // The diameter is 0.127 mm * 92^((36 - n) / 39).
+            let d = 0.127 * 92f64.powf((36.0 - gauge) / 39.0);
+            std::f64::consts::PI / 4.0 * d * d
+        } else {
+            let n = ["mm²", "mm2", "mm"]
+                .iter()
+                .find_map(|u| lower.strip_suffix(u))
+                .unwrap_or(&lower);
+            n.trim().replace(',', ".").parse::<f64>().ok()?
+        };
+        Some(mm2).filter(|v| v.is_finite() && *v > 0.0)
+    }
+
     /// Whether the colour is made of IEC 60757 codes (`BU`, `GNYE`, `GN/YE`, any case), or
     /// there is none.
     pub fn colour_is_iec(&self) -> bool {
@@ -3505,6 +3528,28 @@ mod tests {
         assert_eq!(serde_json::from_str::<Wire>(&text)?, w);
         assert_eq!(WireSpec::value("  "), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_wire_spec_reads_its_section_in_mm2() {
+        let mm2 = |section: &str| {
+            WireSpec {
+                section: WireSpec::value(section),
+                ..Default::default()
+            }
+            .section_mm2()
+        };
+        assert_eq!(mm2("1.5 mm²"), Some(1.5));
+        assert_eq!(mm2(" 2,5mm2 "), Some(2.5));
+        assert_eq!(mm2("6"), Some(6.0));
+        let near = |got: Option<f64>, want: f64| got.is_some_and(|g| (g - want).abs() < 0.01);
+        assert!(near(mm2("18 AWG"), 0.823), "{:?}", mm2("18 AWG"));
+        assert!(near(mm2("AWG 10"), 5.26), "{:?}", mm2("AWG 10"));
+        assert!(near(mm2("1/0 AWG"), 53.48), "{:?}", mm2("1/0 AWG"));
+        assert!(near(mm2("2/0 AWG"), 67.43), "{:?}", mm2("2/0 AWG"));
+        for bad in ["", "0", "-1 mm²", "thick", "0/0 AWG", "x AWG"] {
+            assert_eq!(mm2(bad), None, "{bad}");
+        }
     }
 
     #[test]
