@@ -22,7 +22,7 @@ running down the plate.
 | `panel rail <ID> --remove N` | Take off rail `N`, numbered as `panel show` lists them |
 | `panel duct <ID> --at X,Y --length L [--width W] [--vertical]` | Add a duct. `--at` is its top-left corner. It runs to the right, or down with `--vertical`; `--width` is across the length (default 40) |
 | `panel duct <ID> --remove N` | Take off duct `N`, numbered as `panel show` lists them |
-| `panel arrange <ID> [--location +LOC] [--reserve PCT]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location, by default the layout's own location (`panel edit --location`); `--reserve` keeps that percentage of each rail free for later changes |
+| `panel arrange <ID> [--location +LOC] [--reserve PCT]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location, by default the layout's own location (`panel edit --location`); `--reserve` keeps that percentage of each rail free for later changes, by default the project's `panel rail-reserve` |
 | `panel device <ID> <TAG> --at X,Y [--rotate 0\|90\|180\|270]` | Put one device on the plate, or move or turn it. `--at` is the top-left corner of its (turned) outline. A device already on the plate keeps its place or turn when that option is left out |
 | `panel device <ID> <TAG> --remove` | Take the device off the plate |
 | `panel step <ID> <OUT>` | Write the layout as a 3D STEP model (plate, rails, ducts and devices as solids) |
@@ -32,6 +32,7 @@ running down the plate.
 | `panel heat [ID] [--enclosure WxHxD] [--k W/m²K]` | How much heat the devices on each plate (or plate `ID`) give off, from their parts' `Power loss` property: one tab-separated line per device (plate, tag, watts or `no power loss`), then each plate's total and how many devices had none. With `--enclosure` (mm), also how much warmer the closed enclosure gets inside (`--k` defaults to 5.5, painted steel), and over 20 K the filter fan airflow that keeps it at 20 K. See [Power loss](../panel-layouts.md#power-loss) |
 | `panel enclosure <ID> [WxHxD] [--clear]` | The enclosure the layout's plate is mounted in, outside sizes in mm (`600x800x250`), kept with the layout for `panel heat`'s temperature rise: set it, print it (no size), or remove it |
 | `panel depth [MM] [--clear]` | How deep the project's wire ducts are, in mm, for `panel fill` and the check's full-duct warning: set it, print it (no depth), or go back to 60 mm |
+| `panel rail-reserve [PCT] [--clear]` | The share of each rail, in percent (at least 0, below 100), that `panel arrange` and the app's Arrange devices keep free for later changes: set it, print it (no percentage), or remove it (0 %) |
 | `panel reserve [MM] [--clear]` | The project's reserve in mm, added to every wire on the cut list and in `panel lengths` for the loops at its ends: set it, print it (no length), or remove it |
 | `panel remove <ID>` | Delete the layout |
 

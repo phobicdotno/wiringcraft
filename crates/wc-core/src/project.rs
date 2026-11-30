@@ -103,6 +103,11 @@ pub struct ProjectMeta {
     /// `None` takes [`crate::wire_length::DUCT_DEPTH`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duct_depth: Option<f64>,
+    /// The percentage of each rail's length that arranging devices keeps free for later
+    /// changes (`wiringcraft-cli panel rail-reserve`, the app's Arrange devices). `None` keeps
+    /// none free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail_reserve: Option<f64>,
 }
 
 impl ProjectMeta {
@@ -118,6 +123,15 @@ impl ProjectMeta {
         self.duct_depth
             .filter(|d| d.is_finite() && *d > 0.0)
             .unwrap_or(crate::wire_length::DUCT_DEPTH)
+    }
+
+    /// The share of each rail arranging keeps free, as a fraction from 0 up to but not
+    /// including 1: [`ProjectMeta::rail_reserve`] / 100, or 0 when it is unset, or not a
+    /// percentage of at least 0 and below 100 (a hand-edited `project.toml`).
+    pub fn rail_reserve(&self) -> f64 {
+        self.rail_reserve
+            .filter(|r| r.is_finite() && (0.0..100.0).contains(r))
+            .map_or(0.0, |r| r / 100.0)
     }
 }
 
@@ -912,6 +926,7 @@ impl ProjectMeta {
             wire_reserve: None,
             potential_specs: Vec::new(),
             duct_depth: None,
+            rail_reserve: None,
         }
     }
 
@@ -4547,5 +4562,17 @@ mod tests {
         let back: Page = toml::from_str(&text)?;
         assert_eq!(back, page);
         Ok(())
+    }
+
+    #[test]
+    fn the_rail_reserve_is_a_fraction_and_bad_values_keep_none_free() {
+        let mut p = Project::new("t");
+        assert_eq!(p.meta.rail_reserve(), 0.0);
+        p.meta.rail_reserve = Some(20.0);
+        assert!((p.meta.rail_reserve() - 0.2).abs() < 1e-12);
+        for bad in [-1.0, 100.0, 150.0, f64::NAN, f64::INFINITY] {
+            p.meta.rail_reserve = Some(bad);
+            assert_eq!(p.meta.rail_reserve(), 0.0, "{bad}");
+        }
     }
 }

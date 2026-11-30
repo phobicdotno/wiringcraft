@@ -232,6 +232,8 @@ pub struct PanelSettings {
     pub wire_reserve: Option<Option<f64>>,
     /// How deep the wire ducts are, in mm.
     pub duct_depth: Option<Option<f64>>,
+    /// The share of each rail Arrange devices keeps free, in percent.
+    pub rail_reserve: Option<Option<f64>>,
 }
 
 /// One revision as the project properties dialog edits it.
@@ -4718,6 +4720,12 @@ impl Open {
                 return Err("The duct depth must be above 0 mm.".into());
             }
             meta.duct_depth = depth;
+        }
+        if let Some(rail) = panel.rail_reserve {
+            if rail.is_some_and(|r| !r.is_finite() || !(0.0..100.0).contains(&r)) {
+                return Err("The rail reserve must be a percentage of at least 0 and below 100.".into());
+            }
+            meta.rail_reserve = rail;
         }
         if meta == self.project.meta {
             return Ok(());

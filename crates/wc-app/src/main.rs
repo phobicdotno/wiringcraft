@@ -97,6 +97,10 @@ enum Dialog {
         /// The ducts' depth in mm, as typed (empty: 60 mm), and as loaded.
         depth: String,
         loaded_depth: String,
+        /// The share of each rail Arrange devices keeps free, in percent, as typed (empty:
+        /// none), and as loaded.
+        rail_reserve: String,
+        loaded_rail_reserve: String,
     },
     /// The cover page form: changes show on the page as they are typed; `since` is the undo
     /// mark from when it opened, so OK keeps them as one undo step and Cancel takes them back.
@@ -2314,7 +2318,10 @@ impl App {
                     let mut panels = std::mem::take(&mut open.project.panels);
                     let done = panels
                         .get_mut(pi)
-                        .map(|p| wc_core::panel::arrange(p, &open.project, &open.parts, None))
+                        .map(|p| {
+                            let reserve = open.project.meta.rail_reserve();
+                            wc_core::panel::arrange_with_reserve(p, &open.project, &open.parts, None, reserve)
+                        })
                         .unwrap_or_default();
                     open.project.panels = panels;
                     let mut m = format!("Placed {} device(s) on the rails.", done.placed.len());
@@ -2554,6 +2561,8 @@ impl App {
                     loaded_reserve: reserve_text(open.project.meta.wire_reserve),
                     depth: reserve_text(open.project.meta.duct_depth),
                     loaded_depth: reserve_text(open.project.meta.duct_depth),
+                    rail_reserve: reserve_text(open.project.meta.rail_reserve),
+                    loaded_rail_reserve: reserve_text(open.project.meta.rail_reserve),
                 });
             }
             Action::CoverPage => {
@@ -3767,6 +3776,8 @@ impl App {
                     loaded_reserve,
                     depth,
                     loaded_depth,
+                    rail_reserve,
+                    loaded_rail_reserve,
                 } => {
                     egui::Grid::new("projprops")
                         .num_columns(2)
@@ -3908,6 +3919,11 @@ impl App {
                         ui.add(egui::TextEdit::singleline(depth).hint_text("60").desired_width(60.0))
                             .on_hover_text("How deep the wire ducts are, for how full they are (panel view, project check)");
                     });
+                    ui.horizontal(|ui| {
+                        ui.label("Rail reserve (%)");
+                        ui.add(egui::TextEdit::singleline(rail_reserve).hint_text("0").desired_width(60.0))
+                            .on_hover_text("The share of each rail's length Arrange devices keeps free for later changes");
+                    });
                     let rev_bad = self
                         .open
                         .as_ref()
@@ -3916,11 +3932,15 @@ impl App {
                     // A depth left as loaded is not checked: a hand-edited one that is no
                     // depth (60 mm is taken) must not block other changes.
                     let depth_bad = (depth != loaded_depth).then(|| parse_depth(depth).err()).flatten();
+                    let rail_bad = (rail_reserve != loaded_rail_reserve)
+                        .then(|| parse_rail_reserve(rail_reserve).err())
+                        .flatten();
                     let bad = wc_core::project::location_rows(locations)
                         .err()
                         .or(rev_bad)
                         .or(reserve_bad)
-                        .or(depth_bad);
+                        .or(depth_bad)
+                        .or(rail_bad);
                     if let Some(why) = &bad {
                         ui.colored_label(theme::Theme::of(ui.ctx()).error, why);
                     }
@@ -3939,6 +3959,9 @@ impl App {
                             let panel = state::PanelSettings {
                                 wire_reserve: (reserve != loaded_reserve).then(|| parse_reserve(reserve).ok()).flatten(),
                                 duct_depth: (depth != loaded_depth).then(|| parse_depth(depth).ok()).flatten(),
+                                rail_reserve: (rail_reserve != loaded_rail_reserve)
+                                    .then(|| parse_rail_reserve(rail_reserve).ok())
+                                    .flatten(),
                             };
                             then = Some(Box::new(move |app: &mut App| {
                                 let Some(o) = app.open.as_mut() else {
@@ -6318,6 +6341,24 @@ fn parse_depth(text: &str) -> Result<Option<f64>, String> {
         )),
         Err(e) => Err(format!(
             "Wire duct depth {text:?} is no number ({e}): give a depth in mm above 0, or leave it empty for 60 mm."
+        )),
+    }
+}
+
+/// The Project properties rail reserve field as typed: empty for none, else a percentage of at
+/// least 0 and below 100 (a decimal comma is read as a point).
+fn parse_rail_reserve(text: &str) -> Result<Option<f64>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match text.replace(',', ".").parse::<f64>() {
+        Ok(pct) if pct.is_finite() && (0.0..100.0).contains(&pct) => Ok(Some(pct)),
+        Ok(_) => Err(format!(
+            "Rail reserve {text:?}: give a percentage of at least 0 and below 100, or leave it empty."
+        )),
+        Err(e) => Err(format!(
+            "Rail reserve {text:?} is no number ({e}): give a percentage of at least 0 and below 100, or leave it empty."
         )),
     }
 }
@@ -11228,6 +11269,62 @@ mod nudge_tests {
         assert!(o.undo());
         assert!(o.undo());
         assert_eq!(o.project, before);
+    }
+
+    /// Project properties' rail reserve: empty for none, 0 to below 100 %, and Arrange devices
+    /// keeps that share of each rail free.
+    #[test]
+    fn arrange_devices_keeps_the_project_s_rail_reserve_free() {
+        assert_eq!(parse_rail_reserve(""), Ok(None));
+        assert_eq!(parse_rail_reserve(" 30 "), Ok(Some(30.0)));
+        assert_eq!(parse_rail_reserve("12,5"), Ok(Some(12.5)));
+        for bad in ["100", "-1", "lots", "inf", "NaN"] {
+            assert!(parse_rail_reserve(bad).is_err(), "{bad}");
+        }
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let o = app.open.as_mut().unwrap();
+        let name = o.project.meta.name.clone();
+        let fields = form_fields(&o.project.meta.title_block);
+        let rail = |r: Option<f64>| state::PanelSettings {
+            rail_reserve: Some(r),
+            ..Default::default()
+        };
+        assert!(
+            o.set_project_props_with(&name, &fields, None, None, None, rail(Some(100.0)))
+                .is_err()
+        );
+        o.set_project_props_with(&name, &fields, None, None, None, rail(Some(30.0)))
+            .unwrap();
+        assert_eq!(o.project.meta.rail_reserve, Some(30.0));
+        // Eight 100 mm drives on two 510 mm rails: four fit on each, three with 30 % kept free.
+        let mut drive = wc_core::part::Part {
+            id: "drive".into(),
+            ..Default::default()
+        };
+        drive.properties.insert("Width".into(), "100".into());
+        drive.properties.insert("Height".into(), "90".into());
+        o.parts.insert("drive".into(), drive);
+        for n in 1..=8 {
+            o.project.devices.insert(
+                wc_core::tag::DeviceTag::parse(&format!("-T{n}")).unwrap(),
+                wc_core::project::Device {
+                    part: Some("drive".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let placed = |app: &mut App| {
+            let o = app.open.as_mut().unwrap();
+            o.project.panels = vec![wc_core::panel::Panel::with_rails("main", "Main", 600.0, 400.0)];
+            app.ed.panel = Some(0);
+            app.run(Action::ArrangePanel);
+            app.open.as_ref().unwrap().project.panels[0].device_tags().len()
+        };
+        assert_eq!(placed(&mut app), 6);
+        let o = app.open.as_mut().unwrap();
+        o.set_project_props_with(&name, &fields, None, None, None, rail(None))
+            .unwrap();
+        assert_eq!(placed(&mut app), 8);
     }
 
     /// Project properties' report choice: Export PDF prints those reports in their order,
