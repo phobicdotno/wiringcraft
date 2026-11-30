@@ -65,7 +65,11 @@ impl Enclosure {
         let bad = || "give width x height x depth in mm, like 600x800x250".to_owned();
         let sizes: Vec<f64> = text
             .split(['x', 'X', '×'])
-            .map(|s| s.trim().parse::<f64>().map_err(|_| bad()))
+            .map(|s| {
+                let s = s.trim();
+                s.parse::<f64>()
+                    .map_err(|e| format!("\"{s}\" is not a size ({e}); {}", bad()))
+            })
             .collect::<Result<_, _>>()?;
         let [w, h, d] = sizes[..] else {
             return Err(bad());
@@ -750,6 +754,9 @@ mod tests {
             600.5
         );
         assert!(Enclosure::parse("600x800").is_err_and(|e| e.contains("like 600x800x250")));
+        assert!(Enclosure::parse("600xabcx250").is_err_and(|e| {
+            e.contains("\"abc\" is not a size (invalid float literal)") && e.contains("like 600x800x250")
+        }));
         assert!(Enclosure::parse("600x0x250").is_err_and(|e| e.contains("the height is 0")));
         assert_eq!(
             Enclosure::new(600.0, f64::NAN, 250.0),

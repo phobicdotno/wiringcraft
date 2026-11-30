@@ -3027,6 +3027,44 @@ mod tests {
         assert_eq!(h.o.project.panels[0].enclosure, None);
     }
 
+    /// Typed in the properties, the Enclosure field is entered on Enter and when it is left,
+    /// shows the layout's enclosure, is one undo step, and clears the enclosure when emptied.
+    #[test]
+    fn the_enclosure_field_is_typed_in_the_properties() {
+        let mut h = PanelHarness::new();
+        h.frame(Vec::new());
+        assert!(h.type_in_name("B"), "the name field never took the typing");
+        // Tab on past the width and height to the Enclosure field and enter a size there.
+        for _ in 0..3 {
+            h.key(egui::Key::Tab);
+        }
+        let mark = h.o.undo_mark();
+        h.type_text("600x800x250");
+        assert_eq!(h.texts()[3], "600x800x250", "the Enclosure field never took the typing");
+        assert_eq!(h.o.project.panels[0].enclosure, None, "nothing is changed while typing");
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(
+            h.o.project.panels[0].enclosure,
+            wc_core::panel::Enclosure::new(600.0, 800.0, 250.0).ok()
+        );
+        assert_eq!(h.o.undo_mark(), mark + 1);
+        assert!(h.o.undo());
+        h.frame(Vec::new());
+        assert_eq!(h.o.project.panels[0].enclosure, None);
+        assert_eq!(h.texts()[3], "", "the field shows the enclosure undone");
+
+        // Set from elsewhere, the field shows it; emptied and left, the enclosure is gone.
+        h.o.project.panels[0].enclosure = wc_core::panel::Enclosure::new(400.0, 500.0, 200.0).ok();
+        h.frame(Vec::new());
+        assert_eq!(h.texts()[3], "400x500x200");
+        h.ps.panel_fields[3].text.clear();
+        h.ps.panel_fields[3].edited = true;
+        h.ps.panel_for = Some("panel1".into());
+        assert_eq!(enter_panel_draft(&mut h.o, &mut h.ps), None);
+        assert_eq!(h.o.project.panels[0].enclosure, None);
+    }
+
     #[test]
     fn a_black_box_size_outside_the_field_range_is_kept_until_it_is_edited() -> Result<(), Box<dyn std::error::Error>> {
         use wc_core::{BoxPin, BoxSide};
