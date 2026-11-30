@@ -2176,7 +2176,7 @@ pub(crate) fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
 }
 
 /// The devices with a part that could go on the plate but are not on it, nor on another of the
-/// project's layouts: not door-mounted, and of the plate's location when it has one. Each with
+/// project's layouts: door-mounted ones on a door, the others on a mounting plate, and of the plate's location when it has one. Each with
 /// its label, the tag and the part's size.
 fn not_on_plate(open: &Open, panel: &wc_core::panel::Panel) -> Vec<(wc_core::DeviceTag, String)> {
     let placed: std::collections::BTreeSet<wc_core::DeviceTag> = open
@@ -2192,7 +2192,8 @@ fn not_on_plate(open: &Open, panel: &wc_core::panel::Panel) -> Vec<(wc_core::Dev
         .filter(|(tag, _)| !placed.contains(*tag) && panel.takes(tag))
         .filter_map(|(tag, d)| {
             let part = open.parts.get(d.part.as_ref()?)?;
-            (!wc_core::panel::on_door(part)).then(|| {
+            // A door takes the door-mounted parts, a mounting plate the others.
+            (wc_core::panel::on_door(part) == panel.door).then(|| {
                 let size =
                     wc_core::panel::part_size(part).map_or_else(|| "no size".to_owned(), |(w, h)| format!("{w} x {h}"));
                 (tag.clone(), format!("{tag}  ({size})"))

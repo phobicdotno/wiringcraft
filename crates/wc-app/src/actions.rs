@@ -53,6 +53,7 @@ pub enum Action {
     NextPage,
     DeletePage,
     NewPanel,
+    NewDoorPanel,
     ArrangePanel,
     DeletePanel,
     CopyPanel,
@@ -199,6 +200,7 @@ impl Action {
         Action::NextPage,
         Action::DeletePage,
         Action::NewPanel,
+        Action::NewDoorPanel,
         Action::ArrangePanel,
         Action::DeletePanel,
         Action::CopyPanel,
@@ -500,6 +502,12 @@ impl Action {
             Action::NewPanel => i(
                 "Panel layout",
                 "Add a cabinet panel layout: a 600 x 800 mm mounting plate with wire ducts and DIN rails",
+                Icon::Panel,
+                "",
+            ),
+            Action::NewDoorPanel => i(
+                "Door layout",
+                "Add a cabinet door layout: Arrange devices puts the door-mounted parts (push buttons, pilot lights) on it in rows",
                 Icon::Panel,
                 "",
             ),

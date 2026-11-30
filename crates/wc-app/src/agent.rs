@@ -606,12 +606,13 @@ pub fn specs() -> Vec<Value> {
         ),
         tool(
             "panels",
-            "Cabinet panel layouts: get (items as JSON), new (mounting plate with ducts and DIN rails), arrange (put devices with parts onto the rails, optionally one location like +CAB1), delete, or replace (set the layout's items, name and size from JSON).",
+            "Cabinet panel layouts: get (items as JSON), new (mounting plate with ducts and DIN rails, or with door true an empty cabinet door), arrange (put devices with parts onto the rails, or the door-mounted ones onto a door, optionally one location like +CAB1), delete, or replace (set the layout's items, name and size from JSON).",
             json!({
                 "action": {"type": "string", "enum": ["get", "new", "arrange", "delete", "replace"]},
                 "panel": {"type": "string", "description": "Layout id or name (default: the one shown)."},
                 "name": {"type": "string"}, "width": {"type": "number"}, "height": {"type": "number"},
                 "location": {"type": "string"},
+                "door": {"type": "boolean", "description": "new: a cabinet door for door-mounted parts instead of a mounting plate."},
                 "content": {"type": "object"}
             }),
             &["action"],
@@ -3691,7 +3692,11 @@ impl App {
             let name = s(v, "name").map(str::to_owned).unwrap_or_else(|| format!("Panel {n}"));
             let (width, height) = (num(v, "width").unwrap_or(600.0), num(v, "height").unwrap_or(800.0));
             crate::panels::check_plate_size(width, height)?;
-            let panel = wc_core::panel::Panel::with_rails(id.clone(), name, width, height);
+            let panel = if v.get("door").and_then(Value::as_bool).unwrap_or(false) {
+                wc_core::panel::Panel::door(id.clone(), name, width, height)
+            } else {
+                wc_core::panel::Panel::with_rails(id.clone(), name, width, height)
+            };
             open.checkpoint();
             open.project.panels.push(panel);
             open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
@@ -13330,6 +13335,7 @@ mod tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: first,
@@ -13440,6 +13446,7 @@ mod tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![device(start)],
         });
         open.save().unwrap();

@@ -674,6 +674,7 @@ mod helper_tests {
             items: Vec::new(),
             enclosure: None,
             location: None,
+            door: false,
         }
     }
 
