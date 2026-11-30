@@ -1769,6 +1769,37 @@ pub fn draw_panel_page(
             pen.text((cx, cy + size / 2.0), size, 1, &label);
         }
     }
+    // How full each rail with devices on it is, at its right end on its centre line where no
+    // device covers that end; red beyond the limit the project check notes.
+    let rails = panel.items.iter().filter_map(|item| match item {
+        PanelItem::Rail { at, length } => Some((at.y, at.x.max(at.x + length))),
+        _ => None,
+    });
+    for (r, (y, right)) in panel.rail_fill().iter().zip(rails) {
+        if r.devices.is_empty() {
+            continue;
+        }
+        let size = 2.0;
+        let label = format!("{}%", r.percent_shown());
+        // The label's room on the plate, in mm of the plate.
+        let room = (text_width_mm(&label, size) + 1.0) / k;
+        let half = size / k;
+        let covered = panel
+            .items
+            .iter()
+            .filter_map(PanelItem::device_bounds)
+            .any(|(a, b)| b.x > right - room && a.x < right && b.y > y - half && a.y < y + half);
+        if covered || room > r.length {
+            continue;
+        }
+        if r.fill() > wc_core::panel::RAIL_FULL {
+            pen.colour(0.8, 0.1, 0.1);
+        } else {
+            pen.colour(0.3, 0.3, 0.3);
+        }
+        let (rx, ry) = p(right, y);
+        pen.text((rx - 0.5, ry + size / 2.0), size, 2, &label);
+    }
     pen.colour(0.0, 0.0, 0.0);
     pen.width(0.35);
     // How many devices on the plate share each product part (`-K1`), so a shared one is

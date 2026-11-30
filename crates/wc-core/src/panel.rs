@@ -117,6 +117,17 @@ impl RailFill {
         (self.length - self.used).max(0.0)
     }
 
+    /// How full it is in whole percent, rounded up as the check note and the PDF mark show it,
+    /// so a rail just over a limit never reads as at it: worked out from the mm, with a tiny
+    /// allowance, so a rail exactly 56 % full reads 56, not 57 from a rounding error.
+    pub fn percent_shown(&self) -> f64 {
+        if self.length > 0.0 {
+            (self.used * 100.0 / self.length - 1e-9).ceil().clamp(0.0, 100.0)
+        } else {
+            100.0
+        }
+    }
+
     /// How full it is, 0 to 1; a rail of no length is full.
     pub fn fill(&self) -> f64 {
         if self.length > 0.0 {
@@ -1599,6 +1610,26 @@ mod tests {
             devices: Vec::new(),
         };
         assert_eq!(short.fill(), 1.0);
+        assert_eq!(short.percent_shown(), 100.0);
+        // Shown rounded up, but a whole percentage stays as it is.
+        let shown = |used: f64, length: f64| {
+            RailFill {
+                rail: 1,
+                length,
+                used,
+                devices: Vec::new(),
+            }
+            .percent_shown()
+        };
+        assert_eq!(shown(224.0, 400.0), 56.0);
+        assert_eq!(shown(180.2, 200.0), 91.0);
+        assert_eq!(shown(0.0, 200.0), 0.0);
+        for length in [100.0, 300.0, 400.0, 510.0, 700.0, 1000.0] {
+            for pct in 0..=100 {
+                let used = length * f64::from(pct) / 100.0;
+                assert_eq!(shown(used, length), f64::from(pct), "{used} of {length}");
+            }
+        }
         Ok(())
     }
 

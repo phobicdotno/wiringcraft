@@ -715,8 +715,7 @@ pub fn check_with_unreadable(
                         "panel {}: rail {} is {}% full, {} mm free, more than {}%; leave room on it for later changes (see panel rails)",
                         panel.name,
                         r.rail,
-                        // Rounded up, so a rail just over the limit never reads as at it.
-                        (r.fill() * 100.0).ceil(),
+                        r.percent_shown(),
                         r.free().round(),
                         (wc_core::panel::RAIL_FULL * 100.0).round()
                     ),
