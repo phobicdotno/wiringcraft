@@ -89,6 +89,11 @@ impl Enclosure {
     }
 }
 
+/// The left and right ends of a rail from `at` over `length` (negative: right to left).
+fn rail_span(at: Point, length: f64) -> (f64, f64) {
+    (at.x.min(at.x + length), at.x.max(at.x + length))
+}
+
 /// How full one rail is ([`Panel::rail_fill`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RailFill {
@@ -329,13 +334,21 @@ impl Panel {
         let Some(PanelItem::Rail { at, length }) = self.items.get(index) else {
             return None;
         };
-        let (left, right) = (at.x.min(at.x + length), at.x.max(at.x + length));
-        self.items
-            .iter()
-            .filter_map(PanelItem::device_bounds)
-            .filter(|(a, b)| ((a.y + b.y) / 2.0 - at.y).abs() < 20.0 && b.x > left && a.x < right)
-            .map(|(_, b)| b.x)
-            .reduce(f64::max)
+        self.devices_on_rail(*at, *length).map(|(_, _, b)| b.x).reduce(f64::max)
+    }
+
+    /// The devices clipped onto the rail from `at` over `length` (negative: right to left),
+    /// with their outline's corners: their middle within 20 mm of its centre line and their
+    /// outline over its length. [`Panel::rail_devices_end`] and [`Panel::rail_fill`] both take
+    /// them from here.
+    fn devices_on_rail(&self, at: Point, length: f64) -> impl Iterator<Item = (&DeviceTag, Point, Point)> {
+        let (left, right) = rail_span(at, length);
+        self.items.iter().filter_map(move |item| {
+            let (PanelItem::Device { tag, .. }, Some((a, b))) = (item, item.device_bounds()) else {
+                return None;
+            };
+            (((a.y + b.y) / 2.0 - at.y).abs() < 20.0 && b.x > left && a.x < right).then_some((tag, a, b))
+        })
     }
 
     /// How much of each rail the devices clipped onto it take up (as
@@ -349,17 +362,12 @@ impl Panel {
             let PanelItem::Rail { at, length } = item else {
                 continue;
             };
-            let (left, right) = (at.x.min(at.x + length), at.x.max(at.x + length));
+            let (left, right) = rail_span(*at, *length);
             let mut spans = Vec::new();
             let mut devices = Vec::new();
-            for device in &self.items {
-                let (PanelItem::Device { tag, .. }, Some((a, b))) = (device, device.device_bounds()) else {
-                    continue;
-                };
-                if ((a.y + b.y) / 2.0 - at.y).abs() < 20.0 && b.x > left && a.x < right {
-                    spans.push((a.x.max(left), b.x.min(right)));
-                    devices.push(tag.clone());
-                }
+            for (tag, a, b) in self.devices_on_rail(*at, *length) {
+                spans.push((a.x.max(left), b.x.min(right)));
+                devices.push(tag.clone());
             }
             spans.sort_by(|x, y| x.0.total_cmp(&y.0));
             let mut used = 0.0;

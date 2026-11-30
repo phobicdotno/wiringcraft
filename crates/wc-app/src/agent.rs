@@ -4203,8 +4203,10 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     // `panel reserve` or `panel depth` write no file at all: a plate id or a length is a word of the command,
     // not an output path.
     let panel_read = arg(0) == Some("panel")
-        && (matches!(arg(1), Some("lengths" | "fill" | "heat" | "rails" | "reserve" | "depth"))
-            || (arg(1) == Some("enclosure") && args.len() == 3));
+        && (matches!(
+            arg(1),
+            Some("lengths" | "fill" | "heat" | "rails" | "reserve" | "depth")
+        ) || (arg(1) == Some("enclosure") && args.len() == 3));
     let words = match arg(0) {
         Some("vcs") => 2,
         _ if panel_read => args.len(),

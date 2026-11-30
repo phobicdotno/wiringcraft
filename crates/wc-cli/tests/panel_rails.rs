@@ -52,7 +52,9 @@ fn each_rail_says_how_much_of_it_its_devices_take() -> TestResult {
     run(&dir, &["panel", "new", "door", "--width", "200", "--height", "200"])?;
     assert_eq!(run(&dir, &["panel", "rails", "door"])?, "no rails\n");
     assert!(run(&dir, &["panel", "rails", "main"])?.starts_with("main\trail 1\t"));
-    let err = run(&dir, &["panel", "rails", "other"]).err().ok_or("an unknown layout taken")?;
+    let err = run(&dir, &["panel", "rails", "other"])
+        .err()
+        .ok_or("an unknown layout taken")?;
     assert!(err.to_string().contains("no panel \"other\""), "{err}");
     Ok(())
 }
