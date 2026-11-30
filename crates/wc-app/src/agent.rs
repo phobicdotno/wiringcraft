@@ -4173,6 +4173,8 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         // The potential table alone or `list` is printed; `set`, `remove` and `apply` change.
         (Some("potential-spec"), None | Some("list")) => true,
         (Some("panel"), Some("reserve" | "depth")) => arg(2).is_none(),
+        // `panel enclosure <ID>` alone prints it; with a size or `--clear` it is set.
+        (Some("panel"), Some("enclosure")) => args.len() == 3,
         (
             Some(
                 "page" | "panel" | "location" | "jumper" | "strip" | "macro" | "revision" | "template" | "lib"
@@ -4200,8 +4202,9 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     // `panel lengths [ID] [--reserve MM]`, `panel fill [ID] [--depth MM]`, `panel heat [ID]` and a bare
     // `panel reserve` or `panel depth` write no file at all: a plate id or a length is a word of the command,
     // not an output path.
-    let panel_read =
-        arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "fill" | "heat" | "reserve" | "depth"));
+    let panel_read = arg(0) == Some("panel")
+        && (matches!(arg(1), Some("lengths" | "fill" | "heat" | "reserve" | "depth"))
+            || (arg(1) == Some("enclosure") && args.len() == 3));
     let words = match arg(0) {
         Some("vcs") => 2,
         _ if panel_read => args.len(),
@@ -12149,6 +12152,7 @@ mod tests {
             &["panel", "fill", "main", "--depth", "80"],
             &["panel", "heat"],
             &["panel", "heat", "main"],
+            &["panel", "enclosure", "main"],
             &["panel", "reserve"],
             &["panel", "depth"],
         ] {
@@ -12161,6 +12165,8 @@ mod tests {
             &["panel", "reserve", "--clear"],
             &["panel", "depth", "80"],
             &["panel", "depth", "--clear"],
+            &["panel", "enclosure", "main", "600x800x250"],
+            &["panel", "enclosure", "main", "--clear"],
         ] {
             assert!(classify(words).is_some(), "{words:?}");
         }
@@ -13123,6 +13129,7 @@ mod tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap_or_default(),
                 at: first,
@@ -13231,6 +13238,7 @@ mod tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: vec![device(start)],
         });
         open.save().unwrap();

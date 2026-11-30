@@ -34,6 +34,36 @@ pub struct Panel {
     pub height: f64,
     #[serde(default)]
     pub items: Vec<PanelItem>,
+    /// The enclosure the plate is mounted in, for how warm it gets inside
+    /// ([`crate::heat::temperature_rise`]). Old files without it read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enclosure: Option<Enclosure>,
+}
+
+/// An enclosure's outside size in millimetres.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Enclosure {
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+}
+
+impl Enclosure {
+    /// An enclosure of these sizes, or why not: each must be finite and above 0 mm.
+    pub fn new(width: f64, height: f64, depth: f64) -> Result<Self, String> {
+        for (name, v) in [("width", width), ("height", height), ("depth", depth)] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(format!("the {name} is {v}; each size must be above 0 mm"));
+            }
+        }
+        Ok(Self { width, height, depth })
+    }
+
+    /// Its effective cooling surface in m² ([`crate::heat::enclosure_surface`]); `None` for a
+    /// size not above 0 (a hand-edited file).
+    pub fn surface(&self) -> Option<f64> {
+        crate::heat::enclosure_surface(self.width, self.height, self.depth)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,6 +230,7 @@ impl Panel {
             width,
             height,
             items: Vec::new(),
+            enclosure: None,
         }
     }
 
@@ -682,6 +713,24 @@ pub fn arrange(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The enclosure is kept with the layout, and a layout without one is saved as before.
+    #[test]
+    fn a_layout_keeps_its_enclosure() -> Result<(), Box<dyn std::error::Error>> {
+        let mut p = Panel::new("main", "Main", 600.0, 800.0);
+        let plain = serde_json::to_string(&p)?;
+        assert!(!plain.contains("enclosure"), "{plain}");
+        p.enclosure = Some(Enclosure::new(600.0, 800.0, 250.0)?);
+        let back: Panel = serde_json::from_str(&serde_json::to_string(&p)?)?;
+        assert_eq!(back, p);
+        assert!((back.enclosure.and_then(|e| e.surface()).unwrap_or_default() - 1.434).abs() < 1e-9);
+        assert_eq!(serde_json::from_str::<Panel>(&plain)?.enclosure, None);
+        assert_eq!(
+            Enclosure::new(600.0, f64::NAN, 250.0),
+            Err("the height is NaN; each size must be above 0 mm".to_owned())
+        );
+        Ok(())
+    }
     use crate::project::{Device, Page, PlacedSymbol};
 
     fn tag(s: &str) -> Option<DeviceTag> {

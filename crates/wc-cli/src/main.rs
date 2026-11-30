@@ -889,17 +889,18 @@ enum PanelCmd {
     /// How much heat the devices on each plate give off, to size the cabinet's cooling: each
     /// device's parts' `Power loss` property (in W; accessories times their count). Prints one
     /// tab-separated line per device (plate, tag, watts, or `no power loss`), then each
-    /// plate's total and how many devices had none. With `--enclosure`, also how much warmer
-    /// than outside the closed enclosure gets from that total, without fans.
+    /// plate's total and how many devices had none. With `--enclosure`, or for a layout with
+    /// its own (`panel enclosure`), also how much warmer than outside the closed enclosure gets
+    /// from that total, without fans.
     Heat {
         /// Only this layout's devices.
         id: Option<String>,
         /// The enclosure's outside size, `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`), standing
-        /// free with every side open to the air.
+        /// free with every side open to the air. Default: each layout's own enclosure.
         #[arg(long)]
         enclosure: Option<String>,
         /// Its walls' heat transfer coefficient in W/(m²·K). Default: 5.5, painted sheet steel.
-        #[arg(long, requires = "enclosure")]
+        #[arg(long)]
         k: Option<f64>,
     },
     /// The length added to every wire on the cut list and in `panel lengths` for the loops at
@@ -921,6 +922,19 @@ enum PanelCmd {
         #[arg(conflicts_with = "clear")]
         mm: Option<f64>,
         /// Remove the project's depth (60 mm).
+        #[arg(long)]
+        clear: bool,
+    },
+    /// The enclosure a layout's plate is mounted in (outside sizes, `600x800x250` in mm), kept
+    /// with the layout for `panel heat`'s temperature rise. With no size it prints it;
+    /// `--clear` removes it.
+    Enclosure {
+        /// The layout's id.
+        id: String,
+        /// `WIDTHxHEIGHTxDEPTH` in mm.
+        #[arg(conflicts_with = "clear")]
+        size: Option<String>,
+        /// Remove the layout's enclosure.
         #[arg(long)]
         clear: bool,
     },
@@ -3564,11 +3578,24 @@ fn run(mut cli: Cli) -> Res<()> {
                             n => format!(" ({n} device(s) without a power loss)"),
                         };
                         println!("{panel}\ttotal\t{} W{unknown}", round2(h.total()));
-                        if let Some((w, hh, d, surface)) = enclosure
+                        // `--enclosure` for every plate, else each layout's own.
+                        let own = || p.panels.iter().find(|x| x.id == h.panel).and_then(|x| x.enclosure);
+                        let chosen = enclosure.or_else(own);
+                        // A hand-edited layout file can hold a size not above 0: say so.
+                        if let Some(e) = chosen
+                            && let Err(why) = wc_core::panel::Enclosure::new(e.width, e.height, e.depth)
+                        {
+                            warn([format!("panel {}: its enclosure is left out: {why}", h.panel)]);
+                        }
+                        if let Some(e) = chosen
+                            && let Some(surface) = e.surface()
                             && let Some(rise) = wc_core::heat::temperature_rise(h.total(), surface, k)
                         {
                             println!(
-                                "{panel}\tenclosure\t{w} x {hh} x {d} mm, {} m², {} K warmer inside",
+                                "{panel}\tenclosure\t{} x {} x {} mm, {} m², {} K warmer inside",
+                                e.width,
+                                e.height,
+                                e.depth,
                                 round2(surface),
                                 (rise * 10.0).round() / 10.0
                             );
@@ -3669,6 +3696,29 @@ fn run(mut cli: Cli) -> Res<()> {
                     match p.meta.duct_depth {
                         Some(_) => println!("{} mm", p.meta.duct_depth()),
                         None => println!("no depth set: {} mm", p.meta.duct_depth()),
+                    }
+                    return Ok(());
+                }
+                PanelCmd::Enclosure { id, size, clear } => {
+                    let chosen = match size {
+                        Some(text) => Some(Some(parse_enclosure(&text).map_err(|e| e.replace("--enclosure ", ""))?)),
+                        None if clear => Some(None),
+                        None => None,
+                    };
+                    let panel = p
+                        .panels
+                        .iter_mut()
+                        .find(|x| x.id == id)
+                        .ok_or_else(|| format!("no panel {id:?}"))?;
+                    if let Some(chosen) = chosen
+                        && panel.enclosure != chosen
+                    {
+                        panel.enclosure = chosen;
+                        save(dir, &p)?;
+                    }
+                    match p.panels.iter().find(|x| x.id == id).and_then(|x| x.enclosure) {
+                        Some(e) => println!("{} x {} x {} mm", e.width, e.height, e.depth),
+                        None => println!("no enclosure set"),
                     }
                     return Ok(());
                 }
@@ -7425,9 +7475,8 @@ fn check_reserve(mm: f64) -> Res<f64> {
 }
 
 /// A duct depth from the command line: above 0 mm.
-/// An enclosure size `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X` or `×`), with
-/// its effective cooling surface in m² ([`wc_core::heat::enclosure_surface`]).
-fn parse_enclosure(text: &str) -> Res<(f64, f64, f64, f64)> {
+/// An enclosure size `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X` or `×`).
+fn parse_enclosure(text: &str) -> Res<wc_core::panel::Enclosure> {
     let bad = || format!("--enclosure {text:?}: give width x height x depth in mm, like 600x800x250");
     let sizes: Vec<f64> = text
         .split(['x', 'X', '×'])
@@ -7436,15 +7485,7 @@ fn parse_enclosure(text: &str) -> Res<(f64, f64, f64, f64)> {
     let [w, h, d] = sizes[..] else {
         return Err(bad());
     };
-    for (name, v) in [("width", w), ("height", h), ("depth", d)] {
-        if !(v.is_finite() && v > 0.0) {
-            return Err(format!(
-                "--enclosure {text:?}: the {name} is {v}; each size must be above 0 mm"
-            ));
-        }
-    }
-    let surface = wc_core::heat::enclosure_surface(w, h, d).ok_or_else(bad)?;
-    Ok((w, h, d, surface))
+    wc_core::panel::Enclosure::new(w, h, d).map_err(|why| format!("--enclosure {text:?}: {why}"))
 }
 
 fn check_depth(mm: f64) -> Res<f64> {

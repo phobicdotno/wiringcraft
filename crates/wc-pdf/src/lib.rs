@@ -667,6 +667,7 @@ mod helper_tests {
             width: 600.0,
             height: 800.0,
             items: Vec::new(),
+            enclosure: None,
         }
     }
 

@@ -57,6 +57,45 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
     );
     let out = run(&dir, &["panel", "heat", "--enclosure", "600 X 800 X 250", "--k", "3.7"])?;
     assert!(out.ends_with(", 3.5 K warmer inside\n"), "{out}");
+    // Kept with the layout, it is the default; --enclosure still wins.
+    assert_eq!(run(&dir, &["panel", "enclosure", "main"])?, "no enclosure set\n");
+    assert_eq!(
+        run(&dir, &["panel", "enclosure", "main", "600x800x250"])?,
+        "600 x 800 x 250 mm\n"
+    );
+    assert!(run(&dir, &["panel", "heat"])?.ends_with(", 2.3 K warmer inside\n"));
+    assert!(run(&dir, &["panel", "heat", "--k", "3.7"])?.ends_with(", 3.5 K warmer inside\n"));
+    assert!(run(&dir, &["panel", "heat", "--enclosure", "1200x2000x500"])?.contains("1200 x 2000 x 500 mm"));
+    let err = run(&dir, &["panel", "enclosure", "main", "600x-1x250"])
+        .err()
+        .ok_or("height -1 taken")?;
+    assert!(err.to_string().contains("\"600x-1x250\": the height is -1"), "{err}");
+    assert!(run(&dir, &["panel", "enclosure", "other", "600x800x250"]).is_err());
+    // A hand-edited size not above 0 is left out with a warning.
+    let mut p = wc_core::store::load(&dir)?;
+    p.panels[0].enclosure = Some(wc_core::panel::Enclosure {
+        width: 600.0,
+        height: 0.0,
+        depth: 250.0,
+    });
+    wc_core::store::save(&dir, &p)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(out.status.success());
+    assert!(!String::from_utf8(out.stdout)?.contains("enclosure"));
+    let warned = String::from_utf8(out.stderr)?;
+    assert!(
+        warned.contains("panel main: its enclosure is left out: the height is 0"),
+        "{warned}"
+    );
+    assert_eq!(
+        run(&dir, &["panel", "enclosure", "main", "--clear"])?,
+        "no enclosure set\n"
+    );
+    assert!(run(&dir, &["panel", "heat"])?.ends_with("without a power loss)\n"));
     let err = run(&dir, &["panel", "heat", "--enclosure", "600x0x250"])
         .err()
         .ok_or("height 0 taken")?;
