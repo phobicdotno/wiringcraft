@@ -57,6 +57,25 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
     );
     let out = run(&dir, &["panel", "heat", "--enclosure", "600 X 800 X 250", "--k", "3.7"])?;
     assert!(out.ends_with(", 3.5 K warmer inside\n"), "{out}");
+    // Kept with the layout, it is the default; --enclosure still wins.
+    assert_eq!(run(&dir, &["panel", "enclosure", "main"])?, "no enclosure set\n");
+    assert_eq!(
+        run(&dir, &["panel", "enclosure", "main", "600x800x250"])?,
+        "600 x 800 x 250 mm\n"
+    );
+    assert!(run(&dir, &["panel", "heat"])?.ends_with(", 2.3 K warmer inside\n"));
+    assert!(run(&dir, &["panel", "heat", "--k", "3.7"])?.ends_with(", 3.5 K warmer inside\n"));
+    assert!(run(&dir, &["panel", "heat", "--enclosure", "1200x2000x500"])?.contains("1200 x 2000 x 500 mm"));
+    let err = run(&dir, &["panel", "enclosure", "main", "600x-1x250"])
+        .err()
+        .ok_or("height -1 taken")?;
+    assert!(err.to_string().contains("\"600x-1x250\": the height is -1"), "{err}");
+    assert!(run(&dir, &["panel", "enclosure", "other", "600x800x250"]).is_err());
+    assert_eq!(
+        run(&dir, &["panel", "enclosure", "main", "--clear"])?,
+        "no enclosure set\n"
+    );
+    assert!(run(&dir, &["panel", "heat"])?.ends_with("without a power loss)\n"));
     let err = run(&dir, &["panel", "heat", "--enclosure", "600x0x250"])
         .err()
         .ok_or("height 0 taken")?;

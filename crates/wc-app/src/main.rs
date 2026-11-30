@@ -11114,6 +11114,7 @@ mod nudge_tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11151,6 +11152,7 @@ mod nudge_tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11196,6 +11198,7 @@ mod nudge_tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11263,6 +11266,7 @@ mod nudge_tests {
             name: "Panel 1".into(),
             width: 400.0,
             height: 300.0,
+            enclosure: None,
             items: devices
                 .iter()
                 .map(|at| PanelItem::Device {

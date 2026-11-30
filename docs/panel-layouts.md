@@ -127,6 +127,11 @@ sizes in m (the formula IEC TR 60890 gives for an enclosure standing free with e
 the air). An enclosure against a wall or in a row cools less, so the figure
 is a lower bound there.
 
+`wiringcraft-cli panel enclosure main 600x800x250` keeps the enclosure with the layout (in its
+file as `"enclosure": {"width": 600.0, "height": 800.0, "depth": 250.0}`), so `panel heat` gives
+the rise without `--enclosure`; `panel enclosure main` prints it and `--clear` removes it.
+`--enclosure` still wins, for trying another size.
+
 ```console
 $ wiringcraft-cli panel heat main --enclosure 600x800x250
 main	-T1	18.5 W
