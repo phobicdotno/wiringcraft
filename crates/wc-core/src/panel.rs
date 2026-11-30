@@ -59,6 +59,29 @@ impl Enclosure {
         Ok(Self { width, height, depth })
     }
 
+    /// An enclosure from `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X`, `×` or
+    /// spaces around the sizes), or why it cannot be read.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let bad = || "give width x height x depth in mm, like 600x800x250".to_owned();
+        let sizes: Vec<f64> = text
+            .split(['x', 'X', '×'])
+            .map(|s| {
+                let s = s.trim();
+                s.parse::<f64>()
+                    .map_err(|e| format!("\"{s}\" is not a size ({e}); {}", bad()))
+            })
+            .collect::<Result<_, _>>()?;
+        let [w, h, d] = sizes[..] else {
+            return Err(bad());
+        };
+        Self::new(w, h, d)
+    }
+
+    /// Its size as [`Enclosure::parse`] reads it: `600x800x250`.
+    pub fn text(&self) -> String {
+        format!("{}x{}x{}", self.width, self.height, self.depth)
+    }
+
     /// Its effective cooling surface in m² ([`crate::heat::enclosure_surface`]); `None` for a
     /// size not above 0 (a hand-edited file).
     pub fn surface(&self) -> Option<f64> {
@@ -725,6 +748,16 @@ mod tests {
         assert_eq!(back, p);
         assert!((back.enclosure.and_then(|e| e.surface()).unwrap_or_default() - 1.434).abs() < 1e-9);
         assert_eq!(serde_json::from_str::<Panel>(&plain)?.enclosure, None);
+        assert_eq!(Enclosure::parse(" 600 X 800×250 "), Enclosure::new(600.0, 800.0, 250.0));
+        assert_eq!(
+            Enclosure::parse(&Enclosure::new(600.5, 800.0, 250.0)?.text())?.width,
+            600.5
+        );
+        assert!(Enclosure::parse("600x800").is_err_and(|e| e.contains("like 600x800x250")));
+        assert!(Enclosure::parse("600xabcx250").is_err_and(|e| {
+            e.contains("\"abc\" is not a size (invalid float literal)") && e.contains("like 600x800x250")
+        }));
+        assert!(Enclosure::parse("600x0x250").is_err_and(|e| e.contains("the height is 0")));
         assert_eq!(
             Enclosure::new(600.0, f64::NAN, 250.0),
             Err("the height is NaN; each size must be above 0 mm".to_owned())
