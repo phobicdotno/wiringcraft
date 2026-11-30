@@ -8,6 +8,7 @@
 
 mod layout;
 mod picture;
+mod subset;
 mod topology;
 mod vector;
 mod writer;
@@ -678,9 +679,9 @@ mod helper_tests {
     }
 
     #[test]
-    fn unprintable_is_none_for_latin_text_and_arrows() {
+    fn unprintable_is_none_for_latin_cyrillic_and_greek_text_and_arrows() {
         assert_eq!(
-            unprintable("1", &drawn(&["K1 \u{2192} 3.4", "Müller 10 °C", "€"])),
+            unprintable("1", &drawn(&["K1 \u{2192} 3.4", "Müller 10 °C", "€", "10 kΩ Ш1"])),
             None
         );
         assert_eq!(unprintable("1", &writer::Drawn::default()), None);
@@ -688,10 +689,11 @@ mod helper_tests {
 
     #[test]
     fn unprintable_names_each_character_once_in_first_seen_order() {
-        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{3a9}", "a\tb"]));
+        // Ω prints with the embedded font; the font has no Chinese, and a tab is no glyph.
+        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{4e2d}", "a\tb"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{3a9} \u{4e2d} \\t in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{4e2d} \\t in its text; they show as ?")
         );
     }
 

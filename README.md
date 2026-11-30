@@ -43,7 +43,8 @@ Commands sit in classic menus and icon toolbars by default; View → Layout swit
 (the choice is saved). Both show the same commands from one registry. View → Dark mode (or the
 half-moon button at the right end of the toolbar) switches between the light and dark interface;
 the sheet stays paper-white in both. The interface font is Inter (SIL Open Font License, bundled
-in `crates/wc-app/assets/fonts`).
+in `crates/wc-core/assets/fonts` and `crates/wc-app/assets/fonts`); the PDF embeds a subset of it
+for text Helvetica cannot print, such as Cyrillic and Greek.
 
 | Classic toolbars (default) | Ribbon (optional) |
 |---|---|

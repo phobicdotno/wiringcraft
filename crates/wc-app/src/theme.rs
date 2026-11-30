@@ -143,9 +143,8 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "inter".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-Regular.ttf"
-        ))),
+        // The same bytes the PDF export embeds, so the binary holds the font once.
+        Arc::new(FontData::from_static(wc_core::font::UNICODE_FONT)),
     );
     fonts.font_data.insert(
         "inter-semibold".into(),

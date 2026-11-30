@@ -1,5 +1,42 @@
-//! Text metrics of the font the PDF and the editor print with (Helvetica), so everything that
-//! fits text into a box measures it the same way.
+//! Text metrics of the fonts the PDF and the editor print with, so everything that fits text
+//! into a box measures it the same way: Helvetica for what WinAnsi can encode, and the bundled
+//! Inter for every other character it has a glyph for (Cyrillic, Greek, ...).
+
+use std::sync::OnceLock;
+
+/// Inter Regular (SIL Open Font License, see `assets/fonts/Inter-LICENSE.txt`): the interface
+/// font, and the font the PDF embeds (as a subset) for text Helvetica's WinAnsi cannot encode.
+pub static UNICODE_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+
+/// A character's glyph in [`UNICODE_FONT`]: its glyph id and advance width (per 1000 em).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnicodeGlyph {
+    pub id: u16,
+    pub width: f64,
+}
+
+fn unicode_face() -> Option<&'static ttf_parser::Face<'static>> {
+    static FACE: OnceLock<Option<ttf_parser::Face<'static>>> = OnceLock::new();
+    FACE.get_or_init(|| ttf_parser::Face::parse(UNICODE_FONT, 0).ok())
+        .as_ref()
+}
+
+/// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
+/// Helvetica whenever it can). `None` for a character WinAnsi encodes, a control character, and
+/// one the bundled font has no glyph for: those print as before (`?`).
+pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
+    if c.is_control() || c == '\u{2192}' || winansi_code(c).is_some() {
+        return None;
+    }
+    let face = unicode_face()?;
+    let id = face.glyph_index(c).filter(|g| g.0 != 0)?;
+    let advance = face.glyph_hor_advance(id)?;
+    let per_em = f64::from(face.units_per_em());
+    (per_em > 0.0).then(|| UnicodeGlyph {
+        id: id.0,
+        width: f64::from(advance) * 1000.0 / per_em,
+    })
+}
 
 /// Helvetica advance widths (per 1000 em) for the printable ASCII characters, from Adobe's
 /// font metrics (WinAnsi: `'` is the straight quote).
@@ -64,9 +101,10 @@ pub fn winansi_code(c: char) -> Option<u8> {
     }
 }
 
-/// The width of `s` drawn in Helvetica at `height_mm` (cap height), from the font's advance
-/// widths, for the glyphs `pdf_text` writes (ASCII, Latin-1 and the rest of WinAnsi at their AFM
-/// widths); characters `pdf_text` cannot encode are measured as the `?` it writes.
+/// The width of `s` drawn at `height_mm` (cap height), from the fonts' advance widths: the
+/// glyphs WinAnsi encodes (ASCII, Latin-1 and the rest of WinAnsi) at Helvetica's AFM widths,
+/// the characters the PDF prints with the bundled Inter ([`unicode_glyph`]) at Inter's widths,
+/// and anything else as the `?` it prints as.
 pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
     let em = height_mm / 0.72;
     let units: f64 = s
@@ -84,11 +122,14 @@ pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
                     .map_or(556.0, |w| f64::from(*w)),
                 // `pdf_text` writes `>` for an arrow.
                 '\u{2192}' => 584.0,
-                // The rest of WinAnsi at its own widths; anything else is written as `?`.
+                // The rest of WinAnsi at its own widths, then Inter's glyphs; anything else is
+                // written as `?`.
                 _ => WINANSI_HIGH
                     .iter()
                     .find(|(h, _, _)| *h == c)
-                    .map_or(556.0, |(_, _, w)| f64::from(*w)),
+                    .map(|(_, _, w)| f64::from(*w))
+                    .or_else(|| unicode_glyph(c).map(|g| g.width))
+                    .unwrap_or(556.0),
             }
         })
         .sum();
@@ -96,10 +137,11 @@ pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
 }
 
 /// Whether the PDF writer prints `c` as itself: printable ASCII, Latin-1 and the rest of WinAnsi
-/// (euro, curly quotes, ellipsis, dashes, bullet, Œ Š Ž ...). Anything else comes out as `?` or
-/// a stand-in.
+/// (euro, curly quotes, ellipsis, dashes, bullet, Œ Š Ž ...) in Helvetica, and any other
+/// character the bundled Inter has a glyph for (Cyrillic, Greek, ...). Anything else comes out
+/// as `?` or a stand-in.
 pub fn pdf_prints(c: char) -> bool {
-    winansi_code(c).is_some()
+    winansi_code(c).is_some() || unicode_glyph(c).is_some()
 }
 
 #[cfg(test)]
@@ -116,10 +158,33 @@ mod tests {
     }
 
     #[test]
-    fn the_pdf_prints_ascii_and_latin1_only() {
+    fn the_pdf_prints_ascii_and_latin1_in_helvetica() {
         assert!("A01P1æøåÆØÅ".chars().all(pdf_prints));
-        assert!(!pdf_prints('Д'));
+        assert!("A01P1æøåÆØÅ€".chars().all(|c| unicode_glyph(c).is_none()));
+        // An arrow prints as `>` on purpose, and a control character as `?`.
         assert!(!pdf_prints('\u{2192}'));
+        assert!(!pdf_prints('\u{1}'));
+    }
+
+    #[test]
+    fn cyrillic_and_greek_print_with_the_bundled_font_at_its_widths() {
+        for c in "ДШжΩωαβΣ".chars() {
+            assert!(pdf_prints(c), "{c}");
+            let Some(g) = unicode_glyph(c) else {
+                unreachable!("{c} has no glyph");
+            };
+            assert!(g.id > 0 && g.width > 100.0 && g.width < 1500.0, "{c}: {g:?}");
+            assert!((text_width_mm(&c.to_string(), 0.72) - g.width / 1000.0).abs() < 1e-9);
+        }
+        // Different letters, different glyphs and widths: not all measured as `?`.
+        let (Some(i), Some(w)) = (unicode_glyph('і'), unicode_glyph('Ж')) else {
+            unreachable!("Inter has Cyrillic");
+        };
+        assert_ne!(i.id, w.id);
+        assert!(i.width < w.width);
+        // A character the font lacks still prints, and is measured, as `?`.
+        assert!(!pdf_prints('日'));
+        assert!((text_width_mm("日", 0.72) - 0.556).abs() < 1e-9);
     }
 
     #[test]
