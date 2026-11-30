@@ -598,6 +598,9 @@ pub struct Generated {
     /// How many rails [`generate_joined`] carried on over a row or page break, each with a
     /// pair of interruption points ([`BREAK_SYMBOL`]).
     pub breaks: usize,
+    /// How many rails [`generate_fed`] fed from the project's own interruption points, each
+    /// with one at the first copy's left edge.
+    pub feeds: usize,
 }
 
 /// The library symbol [`generate_joined`] places where a rail goes on over a row or page
@@ -911,6 +914,27 @@ pub fn generate_joined(
     title: &str,
     join: bool,
 ) -> Result<Generated> {
+    generate_fed(project, copies, pages, symbol, size, title, join, &[])
+}
+
+/// [`generate_joined`], with `feed` naming the interruption points the joined rails come
+/// from, top to bottom: the first copy's free wire ends on its left edge (those that are no T)
+/// each get an interruption point ([`BREAK_SYMBOL`]) with the next of these tags, so they join
+/// the project's own interruption points of the same tag (on a supply page, say), and each rail
+/// keeps its tag at the breaks after it. Rails below the last tag get `-JOIN` tags at a break as
+/// before. More tags than the first copy has such ends is an error. Without `join`, `feed` is
+/// not used.
+#[allow(clippy::too_many_arguments)]
+pub fn generate_fed(
+    project: &mut Project,
+    copies: &[Macro],
+    pages: &[Option<String>],
+    symbol: impl Fn(&str) -> Option<Symbol>,
+    size: PageSize,
+    title: &str,
+    join: bool,
+    feed: &[crate::DeviceTag],
+) -> Result<Generated> {
     let Some(first) = copies.first() else {
         return Ok(Generated::default());
     };
@@ -1038,6 +1062,32 @@ pub fn generate_joined(
             let is_tee = |p: &Point| tees.iter().any(|t| t.distance(*p) < 1e-6);
             // The break tag each left end's rail brings into this copy.
             let mut entering: Vec<Option<crate::DeviceTag>> = vec![None; left.len()];
+            // The first copy's rails come from the interruption points `feed` names.
+            if i == 0 && !feed.is_empty() {
+                let open: Vec<(usize, Point)> = left
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| !is_tee(p))
+                    .map(|(j, p)| (j, *p))
+                    .collect();
+                if feed.len() > open.len() {
+                    return Err(Error::Invalid(format!(
+                        "{} feed tag(s), but the first copy ({}) has {} free wire end(s) on its left edge to feed",
+                        feed.len(),
+                        m.name,
+                        open.len()
+                    )));
+                }
+                if let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id) {
+                    for ((j, p), tag) in open.into_iter().zip(feed) {
+                        put_break(sheet, on_page(p), tag, false);
+                        if let Some(slot) = entering.get_mut(j) {
+                            *slot = Some(tag.clone());
+                        }
+                        out.feeds += 1;
+                    }
+                }
+            }
             if let Some((page, before_row, ends)) = &before
                 && (*page != page_id || *before_row != row)
             {
@@ -1692,6 +1742,89 @@ mod tests {
 
     /// A rail goes on over a row or page break through a pair of interruption points per rail,
     /// one tag per rail for all its breaks, the first tag the project does not use.
+    /// Fed rails start at interruption points with the tags given, top to bottom, and keep
+    /// those tags at every break; a rail below the last tag breaks as `-JOIN` as before.
+    #[test]
+    fn fed_rails_start_at_the_project_s_interruption_points() -> Result<()> {
+        let free = |x: f64, y: f64| Endpoint::Point { at: Point::new(x, y) };
+        let wire = |id: &str, from: Endpoint, to: Endpoint| Wire {
+            id: id.into(),
+            from,
+            to,
+            via: Vec::new(),
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        };
+        // 250 mm rails: one copy to a row of an A3 page.
+        let rail = Macro {
+            name: "Rail".into(),
+            wires: vec![
+                wire("w1", free(0.0, 10.0), free(250.0, 10.0)),
+                wire("w2", free(0.0, 20.0), free(250.0, 20.0)),
+            ],
+            ..Default::default()
+        };
+        let l1 = DeviceTag::parse("-L1")?;
+        let mut project = Project::new("x");
+        let done = generate_fed(
+            &mut project,
+            &vec![rail.clone(); 2],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rails",
+            true,
+            std::slice::from_ref(&l1),
+        )?;
+        assert_eq!((done.feeds, done.breaks), (1, 2));
+        let page = project
+            .page(&done.pages[0])
+            .ok_or_else(|| Error::Invalid("page".into()))?;
+        let tagged = |tag: &str| {
+            page.symbols
+                .iter()
+                .filter(|s| s.symbol == BREAK_SYMBOL && s.tag.as_ref().is_some_and(|t| t.to_string() == tag))
+                .map(|s| (s.at, s.rotation))
+                .collect::<Vec<_>>()
+        };
+        // -L1: the feed at the first copy's top left end, pointing into it, then the pair at
+        // the row break. The lower rail is fed by nothing and breaks as -JOIN1.
+        let fed = tagged("-L1");
+        assert_eq!(fed.len(), 3, "{fed:?}");
+        let first = fed.iter().map(|(at, _)| at.x).fold(f64::INFINITY, f64::min);
+        assert!(
+            fed.iter()
+                .any(|(at, r)| at.x == first && *r == crate::geom::Rotation::R90),
+            "{fed:?}"
+        );
+        assert_eq!(tagged("-JOIN1").len(), 2);
+        // More tags than ends is refused, and nothing changes.
+        let before = project.clone();
+        let three = [l1.clone(), DeviceTag::parse("-L2")?, DeviceTag::parse("-L3")?];
+        let err = generate_fed(
+            &mut project,
+            &[rail],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rails",
+            true,
+            &three,
+        )
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+        assert!(
+            err.contains("3 feed tag(s), but the first copy (Rail) has 2 free wire end(s)"),
+            "{err}"
+        );
+        assert_eq!(project, before);
+        Ok(())
+    }
+
     #[test]
     fn joined_rails_go_on_over_a_row_break_through_interruption_points() -> Result<()> {
         let free = |x: f64, y: f64| Endpoint::Point { at: Point::new(x, y) };

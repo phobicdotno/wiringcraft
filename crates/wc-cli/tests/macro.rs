@@ -1572,6 +1572,26 @@ fn joined_copies_get_a_wire_between_their_rails() -> TestResult {
         .filter(|s| s.symbol == "wc.interruption")
         .count();
     assert_eq!(points, 4);
+    // --feed starts the rail at an interruption point of the project's, and implies --join.
+    let out = wiringcraft(&dir, &["macro", "generate", "long", "--table", table, "--feed=-L1"])?;
+    assert!(
+        out.ends_with("2 rails carried over a break\n1 rail fed from the project\n"),
+        "{out}"
+    );
+    let p = wc_core::store::load(&dir)?;
+    let id = out.lines().next().ok_or("no page")?;
+    let fed = p
+        .page(id)
+        .ok_or("page")?
+        .symbols
+        .iter()
+        .filter(|s| s.symbol == "wc.interruption" && s.tag.as_ref().is_some_and(|t| t.to_string() == "-L1"))
+        .count();
+    assert_eq!(fed, 5);
+    let Err(err) = wiringcraft(&dir, &["macro", "generate", "long", "--table", table, "--feed=-L1,-L2"]) else {
+        return Err("fed two rails from one end".into());
+    };
+    assert!(err.contains("2 feed tag(s)"), "{err}");
     Ok(())
 }
 
