@@ -540,6 +540,13 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             }
         }
     }
+    // The picked device's wires, the way their lengths are measured: into the nearest duct,
+    // along the ducts and out to the other device.
+    let route_stroke = Stroke::new(1.5_f32, t.accent);
+    for path in picked_routes(&open.project, &p, ed.panel_pick) {
+        let points: Vec<egui::Pos2> = path.iter().map(|q| xf.s(*q)).collect();
+        painter.add(egui::Shape::line(points, route_stroke));
+    }
     // The picked rail's or duct's resize handle, over the devices: a press
     // inside it resizes even where a device covers the rail's end.
     if let Some(h) = ed.panel_pick.and_then(|i| p.items.get(i)).and_then(handle) {
@@ -587,6 +594,14 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+}
+
+/// The ways the picked device's wires run on the plate (none when no device is picked).
+fn picked_routes(project: &wc_core::Project, panel: &wc_core::panel::Panel, pick: Option<usize>) -> Vec<Vec<Point>> {
+    match pick.and_then(|i| panel.items.get(i)) {
+        Some(PanelItem::Device { tag, .. }) => wc_core::wire_length::device_routes(project, &panel.id, tag),
+        _ => Vec::new(),
+    }
 }
 
 /// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts taken as
@@ -1028,6 +1043,14 @@ mod tests {
         ];
         project.panels.push(panel.clone());
         assert_eq!(duct_fill_note(&project, &panel, 1), "");
+        // A picked device shows its wire's way; a duct shows none.
+        let routes = picked_routes(&project, &panel, Some(0));
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].first(), Some(&Point::new(110.0, 120.0)));
+        assert_eq!(routes[0].last(), Some(&Point::new(310.0, 120.0)));
+        assert!(routes[0].contains(&Point::new(110.0, 2.0)), "{routes:?}");
+        assert!(picked_routes(&project, &panel, Some(1)).is_empty());
+        assert!(picked_routes(&project, &panel, None).is_empty());
         // 3.5 mm across: 12.25 of 240 mm².
         assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 5% full");
         if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
