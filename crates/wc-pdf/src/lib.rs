@@ -52,6 +52,9 @@ pub struct Options {
     /// Cable outer diameters by tag ([`wc_core::wire_length::cable_diameters`]): a cable with
     /// one counts by it, once, in the duct fill marked on panel layouts.
     pub cables: BTreeMap<wc_core::DeviceTag, f64>,
+    /// The heat each panel layout's devices give off, by panel id
+    /// ([`wc_report::heat_notes`]): said on its sheet, above the caption.
+    pub heat: BTreeMap<String, String>,
     /// PLC cards drawn after the panel layouts, one card per sheet (more for a long card),
     /// with a terminal per channel and the point drawn there (#437).
     pub plc_cards: Vec<wc_report::PlcCardSheet>,
@@ -78,6 +81,7 @@ impl Default for Options {
             networks: Vec::new(),
             footprints: BTreeMap::new(),
             cables: BTreeMap::new(),
+            heat: BTreeMap::new(),
             plc_cards: Vec::new(),
         }
     }
@@ -362,6 +366,7 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
             panel,
             &options.footprints,
             &options.cables,
+            options.heat.get(&panel.id).map_or("", String::as_str),
             &options.date,
         );
         place_logo(&mut drawn, &page);

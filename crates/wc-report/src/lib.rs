@@ -1251,6 +1251,57 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
     t
 }
 
+/// The heat the devices on `panel` give off, as `panel heat` adds it up, for the panel view and
+/// the PDF's panel sheet: "21.5 W power loss (2
+/// without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the layout
+/// has a usable enclosure (and ", over 20 K: fan 2.1 m³/h" when it gets too warm without one,
+/// [`wc_core::heat::fan_airflow`]); nothing when no device's parts give a power loss.
+pub fn plate_heat_note(i: &Inputs<'_>, panel: &wc_core::panel::Panel) -> String {
+    let terminals = strip_terminal_counts(i);
+    let h = wc_core::heat::plate_heat(i.project, i.parts, panel, &terminals);
+    if h.devices.iter().all(|d| d.unknown) {
+        return String::new();
+    }
+    let total = h.total();
+    let mut note = format!("{} W power loss", (total * 10.0).round() / 10.0);
+    if h.unknown() > 0 {
+        note.push_str(&format!(" ({} without one)", h.unknown()));
+    }
+    let (k, max) = (wc_core::heat::STEEL_K, wc_core::heat::MAX_RISE);
+    if let Some(e) = panel.enclosure
+        && let Some(a) = e.surface()
+        && let Some(rise) = wc_core::heat::temperature_rise(total, a, k)
+    {
+        note.push_str(&format!(
+            "  ·  +{} K inside its {} x {} x {} mm enclosure",
+            (rise * 10.0).round() / 10.0,
+            e.width,
+            e.height,
+            e.depth
+        ));
+        // Too warm: the filter fan that keeps it at the limit, as the project check says.
+        if rise > max
+            && let Some(fan) = wc_core::heat::fan_airflow(total, a, k, max)
+        {
+            note.push_str(&format!(
+                ", over {max} K: fan {} m³/h",
+                wc_core::heat::airflow_shown(fan)
+            ));
+        }
+    }
+    note
+}
+
+/// [`plate_heat_note`] for each of the project's panel layouts that has one, by panel id.
+pub fn heat_notes(i: &Inputs<'_>) -> BTreeMap<String, String> {
+    i.project
+        .panels
+        .iter()
+        .map(|panel| (panel.id.clone(), plate_heat_note(i, panel)))
+        .filter(|(_, note)| !note.is_empty())
+        .collect()
+}
+
 /// Power loss: each device on the panel layouts, by panel, with its main part and the heat its
 /// parts give off in W ([`wc_core::heat::panel_heat`], a strip's part once per terminal as the
 /// parts list counts it, [`strip_terminal_counts`]; empty when no part says), and after each

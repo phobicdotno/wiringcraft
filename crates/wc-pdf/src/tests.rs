@@ -1728,7 +1728,17 @@ fn a_panel_page_marks_how_full_each_duct_is() {
     }
     project.panels.push(panel.clone());
     let page = Page::new("panel-main", "P1", "Cabinet");
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(
+        &project,
+        &page,
+        0,
+        1,
+        &panel,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "",
+        "",
+    );
     let marks: Vec<&str> = drawn
         .prims
         .iter()
@@ -1747,7 +1757,7 @@ fn a_panel_page_marks_how_full_each_duct_is() {
         });
     }
     let cables = BTreeMap::from([(tag("-W1"), 10.0)]);
-    let in_cable = layout::draw_panel_page(&cabled, &page, 0, 1, &panel, &BTreeMap::new(), &cables, "");
+    let in_cable = layout::draw_panel_page(&cabled, &page, 0, 1, &panel, &BTreeMap::new(), &cables, "", "");
     assert!(
         in_cable
             .prims
@@ -1766,7 +1776,17 @@ fn a_panel_page_marks_how_full_each_duct_is() {
         max: Point::new(305.0, 800.0),
     });
     project.panels = vec![panel.clone()];
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(
+        &project,
+        &page,
+        0,
+        1,
+        &panel,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "",
+        "",
+    );
     let turned: Vec<(&str, f64)> = drawn
         .prims
         .iter()
@@ -1796,7 +1816,17 @@ fn devices_with_the_same_product_part_are_labelled_with_their_full_tags() {
     }
     let project = Project::new("x");
     let page = Page::new("panel-main", "P1", "Cabinet");
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(
+        &project,
+        &page,
+        0,
+        1,
+        &panel,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "",
+        "",
+    );
     // The two `-K1` devices print their full tags, so they can be told apart.
     assert!(drawn.ops.contains(&writer::pdf_text("+CAB1-K1")));
     assert!(drawn.ops.contains(&writer::pdf_text("+CAB2-K1")));
@@ -1849,7 +1879,7 @@ fn a_device_with_a_footprint_drawing_is_drawn_with_it_on_the_layout() {
     };
     let page = Page::new("panel-main", "P1", "Cabinet");
     let draw = |footprints: &BTreeMap<String, wc_core::Footprint>| {
-        layout::draw_panel_page(&project, &page, 0, 1, &panel, footprints, &BTreeMap::new(), "")
+        layout::draw_panel_page(&project, &page, 0, 1, &panel, footprints, &BTreeMap::new(), "", "")
     };
     let plain = draw(&BTreeMap::new());
     let drawn = draw(&footprints([&part]));
@@ -1916,6 +1946,7 @@ fn a_turned_device_is_drawn_turned_with_its_footprint() {
             &panel,
             &footprints([&part]),
             &BTreeMap::new(),
+            "",
             "",
         )
     };
@@ -4511,7 +4542,17 @@ fn a_long_panel_name_or_card_rack_is_cut_to_the_frame() {
     };
     let long = long.repeat(3);
     let panel = Panel::new("main", &long, 600.0, 800.0);
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(
+        &project,
+        &page,
+        0,
+        1,
+        &panel,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "",
+        "",
+    );
     let found = ends(&drawn, 2.5, "Main distribution");
     let [(end, text)] = found.as_slice() else {
         unreachable!("one panel caption, got {found:?}")
@@ -4677,4 +4718,57 @@ fn a_cross_reference_at_a_position_that_is_not_a_number_has_no_link() {
         assert!(!text.contains("NaN") && !text.contains("inf"), "{bad}: {text}");
         assert_eq!(text.matches("/Subtype /Link").count(), 1, "{bad}");
     }
+}
+
+#[test]
+fn a_panel_sheet_says_the_heat_its_devices_give_off_above_its_caption() {
+    use wc_core::panel::Panel;
+    let panel = Panel::new("main", "Cabinet", 600.0, 800.0);
+    let mut project = Project::new("x");
+    project.panels = vec![panel];
+    let note = "18.5 W power loss  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2.1 m³/h";
+    let lines = |heat: BTreeMap<String, String>| -> Vec<(String, f64)> {
+        let options = Options {
+            panels: project.panels.clone(),
+            heat,
+            ..Default::default()
+        };
+        let (pages, _) = page_drawings(&project, &BTreeMap::new(), &options);
+        pages
+            .iter()
+            .filter(|p| p.panel)
+            .flat_map(|p| p.prims.iter())
+            .filter_map(|p| match p {
+                writer::Prim::Text { text, at, .. }
+                    if text.contains("power loss") || text.starts_with("Cabinet  ·") =>
+                {
+                    Some((text.clone(), at.1))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let without = lines(BTreeMap::new());
+    assert_eq!(without.len(), 1, "only the caption: {without:?}");
+    let with = lines(BTreeMap::from([("main".to_owned(), note.to_owned())]));
+    let [(caption, y_caption), (heat, y_heat)] = &with[..] else {
+        unreachable!("the caption and the heat line: {with:?}")
+    };
+    assert!(caption.starts_with("Cabinet  ·  plate 600 x 800 mm"), "{caption}");
+    assert_eq!(heat, note);
+    // 4 mm higher on the sheet than the caption (y counts down from the top).
+    assert!((y_caption - y_heat - 4.0).abs() < 0.01, "{y_heat} {y_caption}");
+    // In the PDF too: the text is there in the sheet's content.
+    let (bytes, report) = export(
+        &project,
+        &BTreeMap::new(),
+        &Options {
+            panels: project.panels.clone(),
+            heat: BTreeMap::from([("main".to_owned(), note.to_owned())]),
+            ..Default::default()
+        },
+    );
+    assert_eq!(report.pages, 1, "{:?}", report.warnings);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert!(!bytes.is_empty());
 }

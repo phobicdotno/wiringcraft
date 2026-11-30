@@ -1667,7 +1667,8 @@ pub fn draw_card_page(
 
 /// One panel layout page: frame and title block, the mounting plate scaled to fit the drawing
 /// area with its ducts (hatched grey, each with wires along it marked with how full it is), DIN
-/// rails and device footprints labelled with their tags, and the scale and plate size under it.
+/// rails and device footprints labelled with their tags, and the scale and plate size under it,
+/// with the heat its devices give off (`heat`, nothing when empty) on the line above.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_panel_page(
     project: &Project,
@@ -1677,6 +1678,7 @@ pub fn draw_panel_page(
     panel: &wc_core::panel::Panel,
     footprints: &BTreeMap<String, wc_core::Footprint>,
     cables: &BTreeMap<wc_core::DeviceTag, f64>,
+    heat: &str,
     date: &str,
 ) -> Drawn {
     use wc_core::panel::PanelItem;
@@ -1827,6 +1829,10 @@ pub fn draw_panel_page(
     );
     let name = fit_at(&panel.name, ax1 - ax0 - text_width_mm(&facts, 2.5), 2.5);
     pen.text((ax0, h - MARGIN - band - 5.0), 2.5, 0, &format!("{name}{facts}"));
+    // The heat its devices give off, on a line of its own above the caption.
+    if !heat.is_empty() {
+        pen.text((ax0, h - MARGIN - band - 9.0), 2.5, 0, &fit_at(heat, ax1 - ax0, 2.5));
+    }
     Drawn {
         ops: pen.ops,
         links: Vec::new(),

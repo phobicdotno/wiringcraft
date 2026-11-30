@@ -5192,6 +5192,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     networks,
                     footprints: wc_pdf::footprints(parts.values()),
                     cables: wc_core::wire_length::cable_diameters(&p, &parts),
+                    heat: wc_report::heat_notes(&inputs),
                     plc_cards,
                 },
             );
@@ -5297,6 +5298,11 @@ fn run(mut cli: Cli) -> Res<()> {
                 date,
                 footprints: wc_pdf::footprints(parts.values()),
                 cables: wc_core::wire_length::cable_diameters(&p, &parts),
+                heat: wc_report::heat_notes(&wc_report::Inputs {
+                    project: &p,
+                    symbols: &symbols,
+                    parts: &parts,
+                }),
                 panels,
                 ..Default::default()
             };
