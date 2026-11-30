@@ -322,9 +322,10 @@ impl Panel {
     /// Whether a device belongs on this plate by its location: always when the plate has no
     /// [`Panel::location`], else when the tag's location is that one.
     pub fn takes(&self, tag: &DeviceTag) -> bool {
-        self.location
-            .as_deref()
-            .is_none_or(|l| location_text(l).as_deref() == Some(tag.location.join(".").as_str()))
+        match self.location.as_deref().and_then(location_text) {
+            None => true,
+            Some(location) => location == tag.location.join("."),
+        }
     }
 
     /// A plate with the usual arrangement: ducts around the edge and between rows, and a
@@ -1098,6 +1099,12 @@ mod tests {
             arrange(&mut panel, &project, &parts, Some("+CAB1")).placed,
             vec!["+CAB1-K1"]
         );
+        // A saved location that is empty, or only a `+`, takes every location, as arrange does.
+        for blank in ["", "+", "  "] {
+            panel.location = Some(blank.into());
+            assert!(panel.takes(&DeviceTag::parse("-K3")?), "{blank:?}");
+            assert!(panel.takes(&DeviceTag::parse("+CAB1-K1")?), "{blank:?}");
+        }
         let mut every = Panel::with_rails("all", "All", 600.0, 400.0);
         assert!(every.takes(&DeviceTag::parse("-K3")?));
         assert_eq!(arrange(&mut every, &project, &parts, None).placed.len(), 3);

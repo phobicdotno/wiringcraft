@@ -2170,6 +2170,25 @@ pub(crate) fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
     }
 }
 
+/// The devices with a part that could go on the plate but are not on it: not door-mounted, and
+/// of the plate's location when it has one. Each with its label, the tag and the part's size.
+fn not_on_plate(open: &Open, panel: &wc_core::panel::Panel) -> Vec<(wc_core::DeviceTag, String)> {
+    let on_plate = panel.device_tags();
+    open.project
+        .devices
+        .iter()
+        .filter(|(tag, _)| !on_plate.contains(*tag) && panel.takes(tag))
+        .filter_map(|(tag, d)| {
+            let part = open.parts.get(d.part.as_ref()?)?;
+            (!wc_core::panel::on_door(part)).then(|| {
+                let size =
+                    wc_core::panel::part_size(part).map_or_else(|| "no size".to_owned(), |(w, h)| format!("{w} x {h}"));
+                (tag.clone(), format!("{tag}  ({size})"))
+            })
+        })
+        .collect()
+}
+
 /// The panel layout fields, in order: name, plate width, plate height, enclosure, location.
 const PANEL_FIELDS: [&str; 5] = ["Name", "Plate width", "Plate height", "Enclosure", "Location"];
 
@@ -2348,7 +2367,7 @@ fn panel_fields(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut Pa
 /// The properties of the panel layout shown: plate size, the picked device, and the devices
 /// with a part that are not on the plate yet.
 fn panel_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut PanelState, pi: usize) {
-    use wc_core::panel::{PanelItem, on_door, part_size};
+    use wc_core::panel::PanelItem;
     let t = Theme::of(ui.ctx());
     panel_fields(ui, open, ed, ps, pi);
     let Some(panel) = open.project.panels.get(pi) else {
@@ -2454,21 +2473,7 @@ fn panel_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mu
         ui.label(RichText::new("Click a device on the plate to see it; drag it to move it.").color(t.muted));
         ui.add_space(6.0);
     }
-    // Devices with a part that could go on the plate but are not on it.
-    let on_plate = panel.device_tags();
-    let missing: Vec<(wc_core::DeviceTag, String)> = open
-        .project
-        .devices
-        .iter()
-        .filter(|(tag, _)| !on_plate.contains(*tag) && panel.takes(tag))
-        .filter_map(|(tag, d)| {
-            let part = open.parts.get(d.part.as_ref()?)?;
-            (!on_door(part)).then(|| {
-                let size = part_size(part).map_or_else(|| "no size".to_owned(), |(w, h)| format!("{w} x {h}"));
-                (tag.clone(), format!("{tag}  ({size})"))
-            })
-        })
-        .collect();
+    let missing = not_on_plate(open, panel);
     // Set when a Place button is pressed, applied once the panel is no longer borrowed (#928).
     let mut place: Option<wc_core::DeviceTag> = None;
     if missing.is_empty() {
@@ -3060,6 +3065,42 @@ mod tests {
         assert_eq!(h.o.undo_mark(), mark + 1, "the same location again is no undo step");
         assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, " + "), Ok(()));
         assert_eq!(h.o.project.panels[0].location, None);
+    }
+
+    /// The "Not on the plate yet" list of a layout with a location shows only that location's
+    /// devices; without one, every location's.
+    #[test]
+    fn a_layout_s_location_picks_the_devices_not_on_its_plate_yet() {
+        let mut h = PanelHarness::new();
+        h.o.parts.insert(
+            "c".into(),
+            wc_core::part::Part {
+                id: "c".into(),
+                ..Default::default()
+            },
+        );
+        for t in ["+CAB1-K1", "+CAB2-K2", "-K3"] {
+            let Ok(tag) = wc_core::DeviceTag::parse(t) else {
+                unreachable!("{t} is a tag")
+            };
+            h.o.project.devices.insert(
+                tag,
+                wc_core::project::Device {
+                    part: Some("c".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let shown = |h: &PanelHarness| -> Vec<String> {
+            not_on_plate(&h.o, &h.o.project.panels[0])
+                .into_iter()
+                .map(|(tag, _)| tag.to_string())
+                .collect()
+        };
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, "+CAB1"), Ok(()));
+        assert_eq!(shown(&h), ["+CAB1-K1"]);
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 4, ""), Ok(()));
+        assert_eq!(shown(&h).len(), 3);
     }
 
     /// Typed in the properties, the Enclosure field is entered on Enter and when it is left,
