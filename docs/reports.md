@@ -123,14 +123,15 @@ A report with nothing to list still has its title and column headings:
 
 - `report <kind>` prints the heading lines only (text and Markdown), or the header row only (CSV).
 - An Excel workbook from `report all --format xlsx` has a sheet for every report, also the empty
-  ones, and `report all --format csv --out <folder>` writes all twelve files.
+  ones, and `report all --format csv --out <folder>` writes all thirteen files.
 - On a PDF report page an empty table says `Nothing to list.`
 
 One exception: `pdf --report all` leaves out the PLC cards report when the project has no racks,
 and the networks report when it has no networks, so the PDF does not gain an empty page. Naming
 `plc-cards` or `networks` with `--report` prints them anyway. The cut list (`cut-list`) is for
-the workshop rather than the drawings: the PDF prints it only when it is named, with `--report
-cut-list`, in `pdf-reports` or in Project properties, or on a report page.
+the workshop rather than the drawings, and the duct fill (`duct-fill`) for planning the panel:
+the PDF prints them only when they are named, with `--report cut-list`, in `pdf-reports` or in
+Project properties, or on a report page.
 
 ## Example
 

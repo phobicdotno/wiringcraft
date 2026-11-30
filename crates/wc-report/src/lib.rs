@@ -499,10 +499,13 @@ pub enum Kind {
     /// The cut list for wire processing ([`cut_list`], with the project's reserve,
     /// [`wc_core::project::ProjectMeta::reserve`]).
     CutList,
+    /// How full each wire duct on the panel layouts is ([`duct_fill_list`], with the project's
+    /// duct depth, [`wc_core::project::ProjectMeta::duct_depth`]).
+    DuctFill,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -515,12 +518,14 @@ impl Kind {
         Kind::Locations,
         Kind::Networks,
         Kind::CutList,
+        Kind::DuctFill,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
-    /// which is for the workshop rather than the drawings.
+    /// which is for the workshop rather than the drawings, and the duct fill, which is for
+    /// planning the panel.
     pub fn printed_unnamed(self) -> bool {
-        self != Kind::CutList
+        !matches!(self, Kind::CutList | Kind::DuctFill)
     }
 
     pub fn name(self) -> &'static str {
@@ -537,6 +542,7 @@ impl Kind {
             Kind::Locations => "locations",
             Kind::Networks => "networks",
             Kind::CutList => "cut-list",
+            Kind::DuctFill => "duct-fill",
         }
     }
 
@@ -555,6 +561,7 @@ impl Kind {
             Kind::Locations => "Locations",
             Kind::Networks => "Networks",
             Kind::CutList => "Cut list",
+            Kind::DuctFill => "Duct fill",
         }
     }
 
@@ -760,6 +767,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Locations => location_list(i),
         Kind::Networks => network_list(i),
         Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
+        Kind::DuctFill => duct_fill_list(i, i.project.meta.duct_depth()),
     }
 }
 
@@ -1187,6 +1195,35 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
 /// at each end (ferrule, lug: what the machine puts on after cutting). Rows are grouped by
 /// cross-section, colour and type (so each wire spool is cut in one go), longest first.
 /// Wires that cannot be measured are left out: the second value counts them.
+/// Duct fill: each wire duct on the panel layouts, by panel and number (as `panel show` numbers
+/// them), with its size, the wires routed along it, how many of those had no cross-section
+/// (1.5 mm² is taken), and how full it is ([`wc_core::wire_length::duct_fill`]), ducts `depth`
+/// mm deep.
+pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
+    let mut t = Table::new(
+        "Duct fill",
+        &["Panel", "Duct", "Width", "Depth", "Wires", "No section", "Fill %"],
+    );
+    for f in wc_core::wire_length::duct_fill(i.project, None, depth) {
+        let panel = i
+            .project
+            .panels
+            .iter()
+            .find(|p| p.id == f.panel)
+            .map_or(f.panel.clone(), |p| p.name.clone());
+        t.rows.push(vec![
+            panel,
+            f.duct.to_string(),
+            format!("{:.0}", f.width),
+            format!("{:.0}", f.depth),
+            f.wires.to_string(),
+            f.guessed.to_string(),
+            format!("{:.0}", f.fill() * 100.0),
+        ]);
+    }
+    t
+}
+
 pub fn cut_list(i: &Inputs<'_>, reserve: f64) -> (Table, usize) {
     let mut t = Table::new(
         "Cut list",
