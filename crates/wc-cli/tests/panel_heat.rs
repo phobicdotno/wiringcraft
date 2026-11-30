@@ -71,6 +71,26 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
         .ok_or("height -1 taken")?;
     assert!(err.to_string().contains("\"600x-1x250\": the height is -1"), "{err}");
     assert!(run(&dir, &["panel", "enclosure", "other", "600x800x250"]).is_err());
+    // A hand-edited size not above 0 is left out with a warning.
+    let mut p = wc_core::store::load(&dir)?;
+    p.panels[0].enclosure = Some(wc_core::panel::Enclosure {
+        width: 600.0,
+        height: 0.0,
+        depth: 250.0,
+    });
+    wc_core::store::save(&dir, &p)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(out.status.success());
+    assert!(!String::from_utf8(out.stdout)?.contains("enclosure"));
+    let warned = String::from_utf8(out.stderr)?;
+    assert!(
+        warned.contains("panel main: its enclosure is left out: the height is 0"),
+        "{warned}"
+    );
     assert_eq!(
         run(&dir, &["panel", "enclosure", "main", "--clear"])?,
         "no enclosure set\n"

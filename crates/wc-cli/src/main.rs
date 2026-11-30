@@ -3580,7 +3580,14 @@ fn run(mut cli: Cli) -> Res<()> {
                         println!("{panel}\ttotal\t{} W{unknown}", round2(h.total()));
                         // `--enclosure` for every plate, else each layout's own.
                         let own = || p.panels.iter().find(|x| x.id == h.panel).and_then(|x| x.enclosure);
-                        if let Some(e) = enclosure.or_else(own)
+                        let chosen = enclosure.or_else(own);
+                        // A hand-edited layout file can hold a size not above 0: say so.
+                        if let Some(e) = chosen
+                            && let Err(why) = wc_core::panel::Enclosure::new(e.width, e.height, e.depth)
+                        {
+                            warn([format!("panel {}: its enclosure is left out: {why}", h.panel)]);
+                        }
+                        if let Some(e) = chosen
                             && let Some(surface) = e.surface()
                             && let Some(rise) = wc_core::heat::temperature_rise(h.total(), surface, k)
                         {
