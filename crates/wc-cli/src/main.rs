@@ -889,10 +889,18 @@ enum PanelCmd {
     /// How much heat the devices on each plate give off, to size the cabinet's cooling: each
     /// device's parts' `Power loss` property (in W; accessories times their count). Prints one
     /// tab-separated line per device (plate, tag, watts, or `no power loss`), then each
-    /// plate's total and how many devices had none.
+    /// plate's total and how many devices had none. With `--enclosure`, also how much warmer
+    /// than outside the closed enclosure gets from that total, without fans.
     Heat {
         /// Only this layout's devices.
         id: Option<String>,
+        /// The enclosure's outside size, `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`), standing
+        /// free with every side open to the air.
+        #[arg(long)]
+        enclosure: Option<String>,
+        /// Its walls' heat transfer coefficient in W/(m²·K). Default: 5.5, painted sheet steel.
+        #[arg(long, requires = "enclosure")]
+        k: Option<f64>,
     },
     /// The length added to every wire on the cut list and in `panel lengths` for the loops at
     /// its two ends, kept in `project.toml`. With no length it prints the reserve; `--clear`
@@ -3514,12 +3522,18 @@ fn run(mut cli: Cli) -> Res<()> {
                     );
                     return Ok(());
                 }
-                PanelCmd::Heat { id } => {
+                PanelCmd::Heat { id, enclosure, k } => {
                     if let Some(id) = &id
                         && !p.panels.iter().any(|x| x.id == *id)
                     {
                         return Err(format!("no panel {id:?}"));
                     }
+                    let enclosure = enclosure.as_deref().map(parse_enclosure).transpose()?;
+                    let k = match k {
+                        Some(k) if k.is_finite() && k > 0.0 => k,
+                        Some(k) => return Err(format!("--k {k}: give a coefficient above 0")),
+                        None => wc_core::heat::STEEL_K,
+                    };
                     let parts = vendored_parts_warning_unreadable(dir, &p);
                     // A strip's part counts once per terminal drawn with only its tag, as in
                     // the parts list.
@@ -3550,6 +3564,15 @@ fn run(mut cli: Cli) -> Res<()> {
                             n => format!(" ({n} device(s) without a power loss)"),
                         };
                         println!("{panel}\ttotal\t{} W{unknown}", round2(h.total()));
+                        if let Some((w, hh, d, surface)) = enclosure
+                            && let Some(rise) = wc_core::heat::temperature_rise(h.total(), surface, k)
+                        {
+                            println!(
+                                "{panel}\tenclosure\t{w} x {hh} x {d} mm, {} m², {} K warmer inside",
+                                round2(surface),
+                                (rise * 10.0).round() / 10.0
+                            );
+                        }
                     }
                     if heat.is_empty() {
                         println!("no panels");
@@ -7402,6 +7425,28 @@ fn check_reserve(mm: f64) -> Res<f64> {
 }
 
 /// A duct depth from the command line: above 0 mm.
+/// An enclosure size `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X` or `×`), with
+/// its effective cooling surface in m² ([`wc_core::heat::enclosure_surface`]).
+fn parse_enclosure(text: &str) -> Res<(f64, f64, f64, f64)> {
+    let bad = || format!("--enclosure {text:?}: give width x height x depth in mm, like 600x800x250");
+    let sizes: Vec<f64> = text
+        .split(['x', 'X', '×'])
+        .map(|s| s.trim().parse::<f64>().map_err(|_| bad()))
+        .collect::<Res<_>>()?;
+    let [w, h, d] = sizes[..] else {
+        return Err(bad());
+    };
+    for (name, v) in [("width", w), ("height", h), ("depth", d)] {
+        if !(v.is_finite() && v > 0.0) {
+            return Err(format!(
+                "--enclosure {text:?}: the {name} is {v}; each size must be above 0 mm"
+            ));
+        }
+    }
+    let surface = wc_core::heat::enclosure_surface(w, h, d).ok_or_else(bad)?;
+    Ok((w, h, d, surface))
+}
+
 fn check_depth(mm: f64) -> Res<f64> {
     if mm.is_finite() && mm > 0.0 {
         Ok(mm)

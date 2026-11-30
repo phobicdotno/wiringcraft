@@ -123,6 +123,31 @@ pub fn panel_heat(
         .collect()
 }
 
+/// The heat transfer coefficient of painted sheet steel, W/(m²·K): how many watts each square
+/// metre of enclosure wall gives off for each kelvin it is warmer inside than outside.
+pub const STEEL_K: f64 = 5.5;
+
+/// The effective cooling surface (m²) of a free-standing enclosure `width` x `height` x
+/// `depth` mm with every side open to the air: `1.8·H·(W + D) + 1.4·W·D` with the sizes in m
+/// (the formula IEC TR 60890 gives for a single free-standing enclosure). `None` unless all
+/// three sizes are above 0.
+pub fn enclosure_surface(width: f64, height: f64, depth: f64) -> Option<f64> {
+    if !(width.is_finite() && height.is_finite() && depth.is_finite()) || width <= 0.0 || height <= 0.0 || depth <= 0.0
+    {
+        return None;
+    }
+    let (w, h, d) = (width / 1000.0, height / 1000.0, depth / 1000.0);
+    Some(1.8 * h * (w + d) + 1.4 * w * d)
+}
+
+/// How much warmer (K) it gets inside than outside a closed enclosure with `surface` m² of
+/// effective cooling surface ([`enclosure_surface`]) and `k` W/(m²·K) ([`STEEL_K`]) when
+/// `watts` are given off inside, without fans: `watts / (k · surface)`. `None` for a surface
+/// or `k` not above 0.
+pub fn temperature_rise(watts: f64, surface: f64, k: f64) -> Option<f64> {
+    (surface > 0.0 && k > 0.0 && surface.is_finite() && k.is_finite()).then(|| watts / (k * surface))
+}
+
 fn device_heat(
     project: &Project,
     parts: &BTreeMap<String, Part>,
@@ -190,6 +215,19 @@ mod tests {
         for key in LOSS_KEYS {
             assert_eq!(power_loss(&part("a", &format!("{key} W"), "4").1), Some(4.0), "{key}");
         }
+    }
+
+    #[test]
+    fn an_enclosure_warms_by_its_power_loss_over_its_surface() {
+        // 600 x 800 x 250 mm: 1.8 x 0.8 x 0.85 + 1.4 x 0.6 x 0.25 = 1.224 + 0.21 m².
+        let a = enclosure_surface(600.0, 800.0, 250.0).unwrap_or_default();
+        assert!((a - 1.434).abs() < 1e-9, "{a}");
+        let rise = temperature_rise(100.0, a, STEEL_K).unwrap_or_default();
+        assert!((rise - 100.0 / (5.5 * 1.434)).abs() < 1e-9, "{rise}");
+        assert_eq!(enclosure_surface(600.0, 0.0, 250.0), None);
+        assert_eq!(enclosure_surface(f64::NAN, 800.0, 250.0), None);
+        assert_eq!(temperature_rise(100.0, a, 0.0), None);
+        assert_eq!(temperature_rise(100.0, 0.0, STEEL_K), None);
     }
 
     #[test]

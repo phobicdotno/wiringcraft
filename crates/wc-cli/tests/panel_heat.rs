@@ -49,6 +49,32 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
         "main\t-T1\t18.5 W\nmain\t-K1\tno power loss\nmain\ttotal\t18.5 W (1 device(s) without a power loss)\n"
     );
     assert!(run(&dir, &["panel", "heat", "main"])?.ends_with("\ttotal\t18.5 W (1 device(s) without a power loss)\n"));
+    // In a 600 x 800 x 250 mm steel enclosure (1.434 m²): 18.5 / (5.5 x 1.434) = 2.3 K.
+    let out = run(&dir, &["panel", "heat", "main", "--enclosure", "600x800x250"])?;
+    assert!(
+        out.ends_with("main\tenclosure\t600 x 800 x 250 mm, 1.43 m², 2.3 K warmer inside\n"),
+        "{out}"
+    );
+    let out = run(&dir, &["panel", "heat", "--enclosure", "600 X 800 X 250", "--k", "3.7"])?;
+    assert!(out.ends_with(", 3.5 K warmer inside\n"), "{out}");
+    let err = run(&dir, &["panel", "heat", "--enclosure", "600x0x250"])
+        .err()
+        .ok_or("height 0 taken")?;
+    assert!(
+        err.to_string()
+            .contains("the height is 0; each size must be above 0 mm"),
+        "{err}"
+    );
+    for bad in [
+        &["--enclosure", "600x800"][..],
+        &["--enclosure", "600x0x250"],
+        &["--enclosure", "600x800x250", "--k", "0"],
+    ] {
+        let mut args = vec!["panel", "heat"];
+        args.extend_from_slice(bad);
+        assert!(run(&dir, &args).is_err(), "{bad:?} taken");
+    }
+
     // A symbol without its vendored copy: terminals drawn with it cannot be counted, and the
     // command says so.
     let quiet = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
