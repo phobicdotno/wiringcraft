@@ -111,25 +111,21 @@ pub fn route(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>) {
 pub fn route_path(panel: &Panel, from: Point, to: Point) -> Vec<Point> {
     let (_, _, points) = solve(panel, from, to);
     let rects: Vec<(Point, Point)> = ducts(panel).into_iter().map(|(_, r)| r).collect();
-    let in_duct = |q: Point| {
-        rects
-            .iter()
-            .any(|(min, max)| (min.x..=max.x).contains(&q.x) && (min.y..=max.y).contains(&q.y))
-    };
+    let inside =
+        |(min, max): &(Point, Point), q: Point| (min.x..=max.x).contains(&q.x) && (min.y..=max.y).contains(&q.y);
+    // A straight piece stays in a duct when one duct holds both its ends.
+    let in_duct = |a: Point, b: Point| rects.iter().any(|r| inside(r, a) && inside(r, b));
     let mut out: Vec<Point> = Vec::new();
     for p in points {
-        // A step that is neither across nor down turns where it stays in a duct (a join of two
-        // ducts that touch at a corner), else goes across first.
+        // A step that is neither across nor down turns where both its pieces stay in ducts (a
+        // join of two ducts that touch at a corner), else goes across first.
         if let Some(&last) = out.last()
             && (last.x - p.x).abs() > 1e-9
             && (last.y - p.y).abs() > 1e-9
         {
             let (across, down) = (Point::new(p.x, last.y), Point::new(last.x, p.y));
-            out.push(if !in_duct(across) && in_duct(down) {
-                down
-            } else {
-                across
-            });
+            let stays = |c: Point| in_duct(last, c) && in_duct(c, p);
+            out.push(if !stays(across) && stays(down) { down } else { across });
         }
         if out.last().is_none_or(|l| l.distance(p) > 1e-9) {
             out.push(p);
@@ -720,6 +716,12 @@ mod tests {
             route_length(&corner, e, f)
         );
         // Its path turns at the contact point (500, 140), inside the ducts, not at (520, 120).
+        let path = route_path(&corner, e, f);
+        assert!(path.contains(&Point::new(500.0, 140.0)), "{path:?}");
+        assert!(!path.contains(&Point::new(520.0, 120.0)), "{path:?}");
+        // A duct on its own beside the join, which neither end takes, does not change that.
+        corner.items.push(duct(510.0, 100.0, 530.0, 130.0));
+        assert!((route_length(&corner, e, f) - 750.0).abs() < 1e-6);
         let path = route_path(&corner, e, f);
         assert!(path.contains(&Point::new(500.0, 140.0)), "{path:?}");
         assert!(!path.contains(&Point::new(520.0, 120.0)), "{path:?}");
