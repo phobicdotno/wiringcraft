@@ -197,6 +197,9 @@ with 1 mm between neighbours. It takes a device when:
   and pilot lights);
 - it is not on this plate yet.
 
+`--reserve 20` keeps the last 20 % of each rail's length free for later changes: a device that
+would reach into it goes on the next rail, as when a rail is full (see [Rail fill](#rail-fill)).
+
 `--location +CAB1` keeps only the devices of one location, so each cabinet can have its own
 layout. Devices already on the plate stay where they are, so you can arrange again after
 adding devices to the schematic. A device that fits on no rail is listed as not fitting.

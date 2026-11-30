@@ -706,6 +706,24 @@ pub fn arrange(
     parts: &BTreeMap<String, Part>,
     location: Option<&str>,
 ) -> Arranged {
+    arrange_with_reserve(panel, project, parts, location, 0.0)
+}
+
+/// [`arrange`], keeping the last `reserve` (0 to 1, such as 0.2 for 20 %) of each rail's length
+/// free for later changes: a device that would reach into it goes on a later rail, or does not
+/// fit. A reserve outside 0 to 1, or not a number, is taken as none.
+pub fn arrange_with_reserve(
+    panel: &mut Panel,
+    project: &Project,
+    parts: &BTreeMap<String, Part>,
+    location: Option<&str>,
+    reserve: f64,
+) -> Arranged {
+    let keep = if (0.0..1.0).contains(&reserve) {
+        1.0 - reserve
+    } else {
+        1.0
+    };
     let wanted = location.map(|l| l.trim().trim_start_matches('+').to_owned());
     let mut tags: BTreeSet<DeviceTag> = project
         .pages
@@ -795,8 +813,8 @@ pub fn arrange(
             {
                 x = past;
             }
-            // Only the part of the rail that lies on the plate counts.
-            let along = x + w <= (at.x + *length).min(panel.width) + 1e-9;
+            // Only the part of the rail that lies on the plate, short of its reserve, counts.
+            let along = x + w <= (at.x + *length * keep).min(panel.width) + 1e-9;
             if along && on_plate {
                 panel.items.push(PanelItem::Device {
                     tag: tag.clone(),
@@ -1009,6 +1027,18 @@ mod tests {
         let done = arrange(&mut small, &project, &parts, None);
         assert_eq!(done.placed, vec!["+CAB1-K1"]);
         assert_eq!(done.did_not_fit.len(), 3);
+
+        // Keeping 20 % of the 110 mm rail free (up to x 133): K2 would end at x 136, so the rail
+        // counts as full after K1, as a full rail does; a reserve outside 0 to 1 is none.
+        let mut kept = Panel::with_rails("main", "Main", 200.0, 205.0);
+        let done = arrange_with_reserve(&mut kept, &project, &parts, Some("+CAB1"), 0.2);
+        assert_eq!(done.placed, vec!["+CAB1-K1"]);
+        assert_eq!(done.did_not_fit, vec!["+CAB1-K2", "+CAB1-Q1"]);
+        for bad in [-0.1, 1.0, f64::NAN] {
+            let mut plain = Panel::with_rails("main", "Main", 200.0, 205.0);
+            let done = arrange_with_reserve(&mut plain, &project, &parts, Some("+CAB1"), bad);
+            assert_eq!(done.placed.len(), 3, "{bad}");
+        }
     }
 
     #[test]
