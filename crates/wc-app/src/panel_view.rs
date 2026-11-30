@@ -540,6 +540,13 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             }
         }
     }
+    // The picked device's wires, the way their lengths are measured: into the nearest duct,
+    // along the ducts and out to the other device.
+    let route_stroke = Stroke::new(1.5_f32, t.accent);
+    for path in picked_routes(&open.project, &p, ed.panel_pick) {
+        let points: Vec<egui::Pos2> = path.iter().map(|q| xf.s(*q)).collect();
+        painter.add(egui::Shape::line(points, route_stroke));
+    }
     // The picked rail's or duct's resize handle, over the devices: a press
     // inside it resizes even where a device covers the rail's end.
     if let Some(h) = ed.panel_pick.and_then(|i| p.items.get(i)).and_then(handle) {
@@ -587,6 +594,14 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+}
+
+/// The ways the picked device's wires run on the plate (none when no device is picked).
+fn picked_routes(project: &wc_core::Project, panel: &wc_core::panel::Panel, pick: Option<usize>) -> Vec<Vec<Point>> {
+    match pick.and_then(|i| panel.items.get(i)) {
+        Some(PanelItem::Device { tag, .. }) => wc_core::wire_length::device_routes(project, &panel.id, tag),
+        _ => Vec::new(),
+    }
 }
 
 /// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts as deep as
@@ -650,7 +665,7 @@ mod tests {
         /// Runs the panel view in egui frames, one context for all of them, and finds where a
         /// plate position is on screen.
         pub(super) struct Harness {
-            ctx: egui::Context,
+            pub(super) ctx: egui::Context,
             screen: Option<Vec2>,
             margin: bool,
             panel: usize,
@@ -1028,6 +1043,14 @@ mod tests {
         ];
         project.panels.push(panel.clone());
         assert_eq!(duct_fill_note(&project, &panel, 1), "");
+        // A picked device shows its wire's way; a duct shows none.
+        let routes = picked_routes(&project, &panel, Some(0));
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].first(), Some(&Point::new(110.0, 120.0)));
+        assert_eq!(routes[0].last(), Some(&Point::new(310.0, 120.0)));
+        assert!(routes[0].contains(&Point::new(110.0, 2.0)), "{routes:?}");
+        assert!(picked_routes(&project, &panel, Some(1)).is_empty());
+        assert!(picked_routes(&project, &panel, None).is_empty());
         // 3.5 mm across: 12.25 of 240 mm².
         assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 5% full");
         if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
@@ -1042,6 +1065,83 @@ mod tests {
             duct_fill_note(&project, &panel, 2),
             "  ·  1 wire(s), 112% full, more than 70% (taken as 60 mm deep)"
         );
+    }
+
+    /// A picked device's wires are painted along their routes; nothing is painted for them
+    /// once the pick is gone.
+    #[test]
+    fn a_picked_device_s_wire_routes_are_painted() {
+        use wc_core::project::{Endpoint, PlacedSymbol, Wire};
+        let (_tmp, mut open) = crate::state::tests::project();
+        let tag = |t: &str| wc_core::DeviceTag::parse(t).unwrap_or_default();
+        let Some(page) = open.project.pages.last_mut() else {
+            unreachable!("the project has a page")
+        };
+        for (id, t) in [("s1", "-K1"), ("s2", "-K2")] {
+            page.symbols.push(PlacedSymbol {
+                id: id.into(),
+                symbol: "wc.coil".into(),
+                at: Point::default(),
+                rotation: Default::default(),
+                mirror: false,
+                tag: Some(tag(t)),
+            });
+        }
+        let pin = |item: &str| Endpoint::Pin {
+            item: item.into(),
+            pin: "A1".into(),
+        };
+        page.wires.push(Wire {
+            id: "w1".into(),
+            from: pin("s1"),
+            to: pin("s2"),
+            via: vec![],
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        });
+        let device = |t: &str, x: f64| PanelItem::Device {
+            tag: tag(t),
+            at: Point::new(x, 100.0),
+            width: 20.0,
+            height: 40.0,
+            rotation: wc_core::geom::Rotation::R0,
+        };
+        let mut panel = wc_core::panel::Panel::new("panel1", "Main", 400.0, 300.0);
+        panel.items = vec![
+            device("-K1", 100.0),
+            device("-K2", 300.0),
+            PanelItem::Duct {
+                min: Point::new(0.0, 0.0),
+                max: Point::new(400.0, 40.0),
+            },
+        ];
+        open.project.panels.push(panel);
+        let mut ed = Editor::default();
+        ed.panel = Some(0);
+        let h = Harness::new();
+        let accent = crate::theme::Theme::of(&h.ctx).accent;
+        let routes = |ran: &harness::Ran| {
+            ran.out
+                .shapes
+                .iter()
+                .filter(|c| match &c.shape {
+                    egui::Shape::Path(path) => {
+                        path.stroke.width == 1.5 && path.stroke.color == egui::epaint::ColorMode::Solid(accent)
+                    }
+                    _ => false,
+                })
+                .count()
+        };
+        ed.panel_pick = Some(0);
+        h.frame(&mut open, &mut ed, Vec::new());
+        let ran = h.frame(&mut open, &mut ed, Vec::new());
+        assert_eq!(routes(&ran), 1, "one wire from -K1");
+        ed.panel_pick = None;
+        let ran = h.frame(&mut open, &mut ed, Vec::new());
+        assert_eq!(routes(&ran), 0);
     }
 
     #[test]

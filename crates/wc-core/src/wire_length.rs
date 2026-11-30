@@ -102,10 +102,44 @@ pub fn route_length(panel: &Panel, from: Point, to: Point) -> f64 {
 /// place among the panel's ducts, from 0, as `panel show` numbers them from 1), each once and
 /// in order. No ducts when it runs straight across.
 pub fn route(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>) {
+    let (length, used, _) = solve(panel, from, to);
+    (length, used)
+}
+
+/// The way [`route`] takes from `from` to `to`, as the corners of a line in right angles: from
+/// `from` into the duct, along it and out to `to`.
+pub fn route_path(panel: &Panel, from: Point, to: Point) -> Vec<Point> {
+    let (_, _, points) = solve(panel, from, to);
+    let rects: Vec<(Point, Point)> = ducts(panel).into_iter().map(|(_, r)| r).collect();
+    let inside =
+        |(min, max): &(Point, Point), q: Point| (min.x..=max.x).contains(&q.x) && (min.y..=max.y).contains(&q.y);
+    // A straight piece stays in a duct when one duct holds both its ends.
+    let in_duct = |a: Point, b: Point| rects.iter().any(|r| inside(r, a) && inside(r, b));
+    let mut out: Vec<Point> = Vec::new();
+    for p in points {
+        // A step that is neither across nor down turns where both its pieces stay in ducts (a
+        // join of two ducts that touch at a corner), else goes across first.
+        if let Some(&last) = out.last()
+            && (last.x - p.x).abs() > 1e-9
+            && (last.y - p.y).abs() > 1e-9
+        {
+            let (across, down) = (Point::new(p.x, last.y), Point::new(last.x, p.y));
+            let stays = |c: Point| in_duct(last, c) && in_duct(c, p);
+            out.push(if !stays(across) && stays(down) { down } else { across });
+        }
+        if out.last().is_none_or(|l| l.distance(p) > 1e-9) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The length, the ducts and the points of the way from `from` to `to`.
+fn solve(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>, Vec<Point>) {
     let direct = manhattan(from, to);
     let ducts = ducts(panel);
     if ducts.is_empty() {
-        return (direct, Vec::new());
+        return (direct, Vec::new(), vec![from, to]);
     }
     // The points on each line: its ends, its joins with other ducts, and where the two ends
     // come in. Node 0 is `from`, node 1 is `to`.
@@ -238,10 +272,11 @@ pub fn route(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>) {
         }
     }
     let Some(length) = dist.get(1).copied().filter(|d| d.is_finite()) else {
-        return (direct, Vec::new());
+        return (direct, Vec::new(), vec![from, to]);
     };
     // Walk back from `to`; a node is reached once, so the walk ends at `from`.
     let mut used: Vec<usize> = Vec::new();
+    let mut points: Vec<Point> = vec![to];
     let mut at = 1;
     for _ in 0..nodes.len() {
         let Some(Some((before, duct))) = prev.get(at).copied() else {
@@ -252,9 +287,13 @@ pub fn route(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>) {
         {
             used.push(d);
         }
+        if let Some(&p) = nodes.get(before) {
+            points.push(p);
+        }
         at = before;
     }
     used.reverse();
+    points.reverse();
     used.dedup();
     let mut seen = Vec::new();
     used.retain(|d| {
@@ -262,7 +301,7 @@ pub fn route(panel: &Panel, from: Point, to: Point) -> (f64, Vec<usize>) {
         seen.push(*d);
         first
     });
-    (length, used)
+    (length, used, points)
 }
 
 /// The device tags at the two ends of `w` on `page`, when both are pins of tagged symbols.
@@ -474,6 +513,17 @@ pub fn duct_fill(project: &Project, only: Option<&str>, depth: f64) -> Vec<DuctF
     out
 }
 
+/// The ways the wires of device `tag` run on panel `panel_id` ([`route_path`] between the two
+/// devices' middles), for each wire [`wire_lengths`] measures there that has `tag` at one end.
+pub fn device_routes(project: &Project, panel_id: &str, tag: &DeviceTag) -> Vec<Vec<Point>> {
+    let (placed, _) = placed_wires(project, Some(panel_id));
+    placed
+        .into_iter()
+        .filter(|(_, _, from, to, ..)| *from == tag || *to == tag)
+        .map(|(_, _, _, _, panel, pa, pb)| route_path(panel, pa, pb))
+        .collect()
+}
+
 /// The length of wire `wire_id` on page `page_id` alone, as [`wire_lengths`] gives it (no
 /// reserve): `None` when the page is an overview, the wire is not there, an end is on no
 /// tagged symbol's pin, or no panel holds both devices.
@@ -665,6 +715,16 @@ mod tests {
             "{}",
             route_length(&corner, e, f)
         );
+        // Its path turns at the contact point (500, 140), inside the ducts, not at (520, 120).
+        let path = route_path(&corner, e, f);
+        assert!(path.contains(&Point::new(500.0, 140.0)), "{path:?}");
+        assert!(!path.contains(&Point::new(520.0, 120.0)), "{path:?}");
+        // A duct on its own beside the join, which neither end takes, does not change that.
+        corner.items.push(duct(510.0, 100.0, 530.0, 130.0));
+        assert!((route_length(&corner, e, f) - 750.0).abs() < 1e-6);
+        let path = route_path(&corner, e, f);
+        assert!(path.contains(&Point::new(500.0, 140.0)), "{path:?}");
+        assert!(!path.contains(&Point::new(520.0, 120.0)), "{path:?}");
     }
 
     #[test]
@@ -780,6 +840,34 @@ mod tests {
         assert!((side.area - 2.9 * 2.9).abs() < 1e-9);
         assert_eq!((empty.duct, empty.wires, empty.fill()), (3, 0, 0.0));
         assert!(duct_fill(&p, Some("other"), DUCT_DEPTH).is_empty());
+        // -K1's two wires, from its middle (500, 100); -K3 has one.
+        let routes = device_routes(&p, "panel1", &tag("-K1")?);
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().all(|r| r.first() == Some(&Point::new(500.0, 100.0))));
+        assert_eq!(device_routes(&p, "panel1", &tag("-K3")?).len(), 1);
+        assert!(device_routes(&p, "other", &tag("-K1")?).is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn a_route_s_path_runs_in_right_angles_through_the_ducts() {
+        let mut panel = Panel::new("p1", "Main", 600.0, 800.0);
+        let (a, b) = (Point::new(500.0, 100.0), Point::new(100.0, 700.0));
+        // No ducts: across, then down.
+        assert_eq!(route_path(&panel, a, b), [a, Point::new(100.0, 100.0), b]);
+        panel.items.push(duct(0.0, 0.0, 600.0, 40.0));
+        panel.items.push(duct(0.0, 40.0, 40.0, 800.0));
+        // Up into the top duct, along it to the corner, down the side duct and out.
+        let path = route_path(&panel, a, b);
+        let length: f64 = path.windows(2).map(|w| manhattan(w[0], w[1])).sum();
+        assert!((length - 1320.0).abs() < 1e-6, "{path:?}");
+        assert_eq!(path.first(), Some(&a));
+        assert_eq!(path.last(), Some(&b));
+        assert!(path.contains(&Point::new(500.0, 20.0)), "{path:?}");
+        assert!(path.contains(&Point::new(20.0, 700.0)), "{path:?}");
+        for w in path.windows(2) {
+            assert!(w[0].x == w[1].x || w[0].y == w[1].y, "{path:?}");
+            assert!(w[0] != w[1], "{path:?}");
+        }
     }
 }

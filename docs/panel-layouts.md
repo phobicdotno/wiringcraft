@@ -52,6 +52,9 @@ cut list, its report and the app's File → Cut list add the same reserve. The w
 app shows it as the wire's Length in Properties. `export cut-list` (File → Cut list in the app) writes the measured
 wires as a cut list for wire processing, grouped by cross-section, colour and type.
 
+In the app's panel view, picking a device draws the way each of its measured wires runs: into the
+duct, along the ducts and out to the other device.
+
 Only wires whose two ends are on pins of tagged symbols, with both devices placed on one plate,
 are measured; a wire with a junction end, or with a device on no plate, is counted as not
 measured. Overview pages are left out, as in the wire list. This is an estimate on the plate in
