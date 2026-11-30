@@ -692,7 +692,7 @@ pub fn check_with_unreadable(
         }
     }
     // A device is mounted once: one on two layouts is named on the later one.
-    let mut first: BTreeMap<&DeviceTag, (usize, &str)> = BTreeMap::new();
+    let mut first: BTreeMap<&DeviceTag, (usize, String)> = BTreeMap::new();
     for (n, panel) in p.panels.iter().enumerate() {
         for it in &panel.items {
             let wc_core::panel::PanelItem::Device { tag, .. } = it else {
@@ -704,13 +704,13 @@ pub fn check_with_unreadable(
                     page_id: None,
                     item: None,
                     message: format!(
-                        "panel {}: {tag} is on panel {other} too; a device is mounted once, so take it off one of them",
-                        panel.name
+                        "panel {} ({}): {tag} is on panel {other} too; a device is mounted once, so take it off one of them",
+                        panel.name, panel.id
                     ),
                 }),
                 Some(_) => {}
                 None => {
-                    first.insert(tag, (n, &panel.name));
+                    first.insert(tag, (n, format!("{} ({})", panel.name, panel.id)));
                 }
             }
         }

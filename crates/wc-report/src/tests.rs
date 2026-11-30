@@ -5178,7 +5178,7 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
     assert_eq!(found.len(), 3, "{found:?}");
 }
 
-/// A device on two layouts is named once, on the later one, even when they share a name.
+/// A device on two layouts is named on each later one, by name and id, as their names can repeat.
 #[test]
 fn check_warns_about_a_device_on_two_layouts() {
     use wc_core::panel::Panel;
@@ -5186,7 +5186,7 @@ fn check_warns_about_a_device_on_two_layouts() {
     let Ok(tag) = DeviceTag::parse("=A+C1-K1") else {
         unreachable!()
     };
-    for id in ["p1", "p2"] {
+    for id in ["p1", "p2", "p3"] {
         let mut plate = Panel::new(id, "Main", 400.0, 300.0);
         let Ok(()) = plate.place_device(tag.clone(), Point::new(0.0, 0.0), (40.0, 80.0), Rotation::R0) else {
             unreachable!()
@@ -5205,7 +5205,10 @@ fn check_warns_about_a_device_on_two_layouts() {
         .collect();
     assert_eq!(
         found,
-        vec!["panel Main: =A+C1-K1 is on panel Main too; a device is mounted once, so take it off one of them"]
+        vec![
+            "panel Main (p2): =A+C1-K1 is on panel Main (p1) too; a device is mounted once, so take it off one of them",
+            "panel Main (p3): =A+C1-K1 is on panel Main (p1) too; a device is mounted once, so take it off one of them",
+        ]
     );
 }
 
