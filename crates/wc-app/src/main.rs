@@ -550,10 +550,22 @@ fn add_starter_library(dir: &Path) -> Result<(), String> {
         })
         .map_err(|e| {
             format!(
-                "The starter symbol library could not be added to the new project, so it has no symbols to place yet:\n{e}\nTo add it by hand: wiringcraft-cli -C \"{}\" lib add starter folder \"{location}\"",
-                dir.display()
+                "The starter symbol library could not be added to the new project, so it has no symbols to place yet:\n{e}\nTo add it by hand: wiringcraft-cli -C {} lib add starter folder {}",
+                shell_quoted(&dir.display().to_string(), cfg!(windows)),
+                shell_quoted(&location, cfg!(windows)),
             )
         })
+}
+
+/// `arg` quoted for pasting into the shell people use on this system, with nothing in it
+/// expanded: single quotes (PowerShell on Windows, a POSIX shell elsewhere), with a single
+/// quote inside written the way that shell reads it.
+fn shell_quoted(arg: &str, windows: bool) -> String {
+    if windows {
+        format!("'{}'", arg.replace('\'', "''"))
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
 }
 
 /// A blank project made in `dir` as File > New makes one: the starter library, and recorded

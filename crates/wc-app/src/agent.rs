@@ -5380,6 +5380,15 @@ mod tests {
     }
 
     #[test]
+    fn a_path_in_the_hand_command_is_pasted_as_it_is() {
+        // Nothing in a path is expanded when the command is pasted, spaces and quotes included.
+        assert_eq!(crate::shell_quoted("/tmp/$HOME/a b", false), "'/tmp/$HOME/a b'");
+        assert_eq!(crate::shell_quoted("/tmp/it's", false), "'/tmp/it'\\''s'");
+        assert_eq!(crate::shell_quoted(r"C:\$x\a b", true), r"'C:\$x\a b'");
+        assert_eq!(crate::shell_quoted(r"C:\it's", true), r"'C:\it''s'");
+    }
+
+    #[test]
     fn a_project_file_opened_as_a_new_project_without_its_starter_library_says_so_when_imported() {
         let (tmp, mut a) = app(vec![]);
         let files = tmp.path().join("files");
