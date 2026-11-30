@@ -6296,6 +6296,7 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
         panels: project.panels.clone(),
         networks,
         footprints: wc_pdf::footprints(open.parts.values()),
+        cables: wc_core::wire_length::cable_diameters(project, &open.parts),
         ..Default::default()
     };
     let (bytes, report) = wc_pdf::export(project, &open.symbols, &options);
@@ -6643,6 +6644,7 @@ fn export_drawings_logged(open: &Open, dir: &Path) -> (String, String) {
         unreadable: pictures.unreadable,
         panels: open.project.panels.clone(),
         footprints: wc_pdf::footprints(open.parts.values()),
+        cables: wc_core::wire_length::cable_diameters(&open.project, &open.parts),
         ..Default::default()
     };
     let (pages, report) = wc_pdf::page_drawings(&open.project, &open.symbols, &options);

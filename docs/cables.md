@@ -29,6 +29,10 @@ A cable part is a normal library part (`parts/<id>.json`): manufacturer, order n
 description and free properties. WiringCraft does not read the cores from the part, so the core
 names on the wires are up to you.
 
+A cable part (or the cable device itself) with an `Outer diameter` property, such as `9.6 mm`,
+fills a wire duct by that diameter instead of by its cores: see
+[Duct fill](panel-layouts.md#duct-fill).
+
 `import swe-library` reads the cable types of a SolidWorks Electrical archive (`.tewzip`) as
 parts. Each one gets the properties `Kind = Cable`, `Cores` (how many), `Core colours`
 (`1 BN, 2 BU, 3 GNYE`, when the archive has colours) and `Core cross-section` (when all cores

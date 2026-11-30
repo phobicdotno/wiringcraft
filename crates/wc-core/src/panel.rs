@@ -514,7 +514,7 @@ pub fn on_door(part: &Part) -> bool {
 /// The number at the start of a value like `17.5 mm` or `17,5`. With both `.` and `,` in it
 /// (`1,234.5` or `1.234,5`) the last one is the decimal point and the other groups thousands; a
 /// mark repeated (`1.234.567`) or left at the end (`17,5.`) is not a decimal point either.
-fn leading_number(v: &str) -> Option<f64> {
+pub(crate) fn leading_number(v: &str) -> Option<f64> {
     let run: String = v
         .trim()
         .chars()

@@ -678,7 +678,8 @@ pub fn check_with_unreadable(
         }
     }
     // Ducts the wires routed along them fill beyond the usual limit (`panel fill`).
-    for f in wc_core::wire_length::duct_fill(p, None, p.meta.duct_depth()) {
+    let cables = wc_core::wire_length::cable_diameters(p, i.parts);
+    for f in wc_core::wire_length::duct_fill(p, None, p.meta.duct_depth(), &cables) {
         if f.fill() > wc_core::wire_length::DUCT_FULL {
             let name = p
                 .panels
