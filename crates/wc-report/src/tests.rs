@@ -3327,11 +3327,12 @@ fn parts_list_counts_the_strip_devices_part_once_per_terminal_tagged_with_only_t
     overview.overview = true;
     overview.symbols.push(place("o1", "term", 10.0, Some("-X2")));
     p.pages.push(overview);
-    let term = Part {
+    let mut term = Part {
         id: "wago.2002-1201".into(),
         order_number: "2002-1201".into(),
         ..Default::default()
     };
+    term.properties.insert("Power loss".into(), "0.4 W".into());
     parts.insert(term.id.clone(), term.clone());
     p.devices.insert(
         DeviceTag::parse("-X2").unwrap(),
@@ -3364,6 +3365,25 @@ fn parts_list_counts_the_strip_devices_part_once_per_terminal_tagged_with_only_t
         .filter(|r| r[1] == "Terminal" && r[6] == "2002-1201")
         .count();
     assert_eq!(configured, 3);
+    // The power loss counts the strip's part the same three times.
+    let mut placed = p.clone();
+    let mut plate = wc_core::panel::Panel::new("p1", "Main", 600.0, 400.0);
+    let Ok(()) = plate.place_device(
+        DeviceTag::parse("-X2").unwrap(),
+        Point::new(100.0, 100.0),
+        (40.0, 80.0),
+        Rotation::R0,
+    ) else {
+        unreachable!()
+    };
+    placed.panels.push(plate);
+    let heat = power_loss_list(&Inputs {
+        project: &placed,
+        symbols: &s,
+        parts: &parts,
+    });
+    assert_eq!(heat.rows[0][..2], ["Main", "-X2"]);
+    assert_eq!(heat.rows[0][3], "1.2");
 }
 
 #[test]

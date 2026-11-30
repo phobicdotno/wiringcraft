@@ -3521,7 +3521,15 @@ fn run(mut cli: Cli) -> Res<()> {
                         return Err(format!("no panel {id:?}"));
                     }
                     let parts = vendored_parts_warning_unreadable(dir, &p);
-                    let heat = wc_core::heat::panel_heat(&p, &parts, id.as_deref());
+                    // A strip's part counts once per terminal drawn with only its tag, as in
+                    // the parts list.
+                    let (symbols, _) = store::vendored_symbols(dir, &p);
+                    let terminals = wc_report::strip_terminal_counts(&wc_report::Inputs {
+                        project: &p,
+                        symbols: &symbols,
+                        parts: &parts,
+                    });
+                    let heat = wc_core::heat::panel_heat(&p, &parts, id.as_deref(), &terminals);
                     for h in &heat {
                         let panel = escape_field(&h.panel);
                         for d in &h.devices {

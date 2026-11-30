@@ -879,19 +879,10 @@ fn pages_of(p: &Project, uses: &[(String, String)]) -> String {
     nums.join(", ")
 }
 
-/// Parts list (bill of materials): one row per part, with quantity and the devices using it.
-/// A device's accessories count with their quantity. A device that terminals tagged with only
-/// their strip are drawn as (`-X2`) counts its part once per terminal. Devices without any part
-/// come last so the gaps are visible. Tags are sorted with numbers by value (`-K2` before `-K10`).
-pub fn parts_list(i: &Inputs<'_>) -> Table {
-    let mut t = Table::new(
-        "Parts list",
-        &["Pos", "Qty", "Manufacturer", "Order number", "Description", "Devices"],
-    );
-    let mut by_part: BTreeMap<String, (u64, Vec<DeviceTag>)> = BTreeMap::new();
-    let mut without: Vec<DeviceTag> = Vec::new();
-    // Terminals tagged with only their strip (`-X2`) are each a terminal of the strip device's
-    // part, as in the WAGO configurator: that part counts once per terminal number.
+/// How many terminals each strip has that are drawn with only the strip's tag (`-X2`): each is a
+/// terminal of the strip device's part, as in the WAGO configurator, so that part counts once
+/// per terminal number (in the parts list and the power loss). Strips with none are left out.
+pub fn strip_terminal_counts(i: &Inputs<'_>) -> BTreeMap<DeviceTag, u32> {
     let mut strip_terminals: BTreeMap<DeviceTag, BTreeSet<String>> = BTreeMap::new();
     let numbers = wc_core::project::terminal_numbers(i.project, |id| i.symbols.get(id).map(|s| s.role));
     for ((page, item), (strip, number)) in numbers {
@@ -905,6 +896,24 @@ pub fn parts_list(i: &Inputs<'_>) -> Table {
             strip_terminals.entry(strip).or_default().insert(number);
         }
     }
+    strip_terminals
+        .into_iter()
+        .map(|(tag, n)| (tag, u32::try_from(n.len()).unwrap_or(u32::MAX).max(1)))
+        .collect()
+}
+
+/// Parts list (bill of materials): one row per part, with quantity and the devices using it.
+/// A device's accessories count with their quantity. A device that terminals tagged with only
+/// their strip are drawn as (`-X2`) counts its part once per terminal. Devices without any part
+/// come last so the gaps are visible. Tags are sorted with numbers by value (`-K2` before `-K10`).
+pub fn parts_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new(
+        "Parts list",
+        &["Pos", "Qty", "Manufacturer", "Order number", "Description", "Devices"],
+    );
+    let mut by_part: BTreeMap<String, (u64, Vec<DeviceTag>)> = BTreeMap::new();
+    let mut without: Vec<DeviceTag> = Vec::new();
+    let strip_terminals = strip_terminal_counts(i);
     for tag in all_tags(i) {
         let Some(device) = i.project.devices.get(&tag) else {
             without.push(tag);
@@ -918,7 +927,7 @@ pub fn parts_list(i: &Inputs<'_>) -> Table {
         if device.part.is_some()
             && let (Some(main), Some(terminals)) = (parts.first_mut(), strip_terminals.get(&tag))
         {
-            main.1 = u32::try_from(terminals.len()).unwrap_or(u32::MAX).max(1);
+            main.1 = *terminals;
         }
         for (part, qty) in parts {
             let (n, tags) = by_part.entry(part.to_owned()).or_default();
@@ -1231,12 +1240,13 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
 }
 
 /// Power loss: each device on the panel layouts, by panel, with its main part and the heat its
-/// parts give off in W ([`wc_core::heat::panel_heat`]; empty when no part says), and after each
+/// parts give off in W ([`wc_core::heat::panel_heat`], a strip's part once per terminal as the
+/// parts list counts it, [`strip_terminal_counts`]; empty when no part says), and after each
 /// panel's devices a `Total` row with their sum.
 pub fn power_loss_list(i: &Inputs<'_>) -> Table {
     let mut t = Table::new("Power loss", &["Panel", "Device", "Part", "Power loss W"]);
     let watts = |w: f64| format!("{}", (w * 100.0).round() / 100.0);
-    for h in wc_core::heat::panel_heat(i.project, i.parts, None) {
+    for h in wc_core::heat::panel_heat(i.project, i.parts, None, &strip_terminal_counts(i)) {
         let panel = i
             .project
             .panels

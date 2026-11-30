@@ -92,8 +92,10 @@ the same way, in red beyond 70 %.
 `panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or
 cooling unit. A part says its power loss in its `Power loss` property, in W (also read as `Power
 dissipation`, `Heat dissipation`, `Verlustleistung`, `Effekttap`, `Varmetap` or `Pv`, each with
-or without ` W` after it; a number from 0 up to 100 kW). A device gives off its main part's power loss plus its
-accessories', each as many times as the device needs it. A device whose parts say nothing is
+or without ` W` after it; a number from 0 up to 100 kW, in W unless it says `kW` or `mW`; a value
+in another unit is not read). A device gives off its main part's power loss plus its accessories',
+each as many times as the device needs it. A terminal strip whose terminals are drawn with only
+the strip's tag (`-X2`) has its part once per terminal, as the parts list counts it. A device whose parts say nothing is
 listed as `no power loss`, and the total says how many there were, since it is too low by their
 share.
 

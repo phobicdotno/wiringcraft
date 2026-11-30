@@ -26,7 +26,8 @@ const MAX_LOSS: f64 = 100_000.0;
 
 /// A part's power loss in watts: its `Power loss` property (also `Power dissipation`, `Heat
 /// dissipation`, `Verlustleistung`, `Effekttap`, `Varmetap`, `Pv`, with or without ` W`), the
-/// first with a number from 0 up to 100 kW.
+/// first with a number from 0 up to 100 kW. The number may be followed by `W`, `kW` or `mW`
+/// (or nothing, taken as W); another unit is not read.
 pub fn power_loss(part: &Part) -> Option<f64> {
     part.properties
         .iter()
@@ -34,7 +35,23 @@ pub fn power_loss(part: &Part) -> Option<f64> {
             let k = k.trim().to_lowercase();
             LOSS_KEYS.contains(&k.strip_suffix(" w").unwrap_or(&k).trim_end())
         })
-        .find_map(|(_, v)| crate::panel::leading_number(v).filter(|w| *w >= 0.0 && *w <= MAX_LOSS))
+        .find_map(|(_, v)| watts(v).filter(|w| *w >= 0.0 && *w <= MAX_LOSS))
+}
+
+/// A value like `2,5 W`, `1.5 kW`, `300 mW` or `12` in watts.
+fn watts(v: &str) -> Option<f64> {
+    let v = v.trim();
+    let number = crate::panel::leading_number(v)?;
+    let unit = v
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',')
+        .trim();
+    let scale = match unit.to_lowercase().as_str() {
+        "" | "w" | "watt" | "watts" => 1.0,
+        "kw" => 1000.0,
+        "mw" if unit.starts_with('m') => 0.001,
+        _ => return None,
+    };
+    Some(number * scale)
 }
 
 /// The power one device on a plate gives off.
@@ -70,10 +87,17 @@ impl PanelHeat {
 }
 
 /// The power each device on the panels gives off (with `only`, that panel's), from `parts`
-/// ([`power_loss`]): the device's main part plus its accessories, each as many times as the
-/// device needs it. A device counts once on each plate it is on. A device whose parts give no
-/// power loss is listed as unknown, with 0 W.
-pub fn panel_heat(project: &Project, parts: &BTreeMap<String, Part>, only: Option<&str>) -> Vec<PanelHeat> {
+/// ([`power_loss`]): the device's parts as [`crate::project::Device::all_parts`] counts them,
+/// its main part as many times as `terminals` says for its tag (a terminal strip whose
+/// terminals are drawn with only its tag, one main part per terminal, as the parts list counts
+/// them), else once. A device counts once on each plate it is on. A device whose parts give
+/// no power loss is listed as unknown, with 0 W.
+pub fn panel_heat(
+    project: &Project,
+    parts: &BTreeMap<String, Part>,
+    only: Option<&str>,
+    terminals: &BTreeMap<DeviceTag, u32>,
+) -> Vec<PanelHeat> {
     project
         .panels
         .iter()
@@ -86,7 +110,7 @@ pub fn panel_heat(project: &Project, parts: &BTreeMap<String, Part>, only: Optio
                 .filter_map(|item| match item {
                     PanelItem::Device { tag, .. } if !seen.contains(&tag) => {
                         seen.push(tag);
-                        Some(device_heat(project, parts, tag))
+                        Some(device_heat(project, parts, tag, terminals.get(tag).copied()))
                     }
                     _ => None,
                 })
@@ -99,15 +123,23 @@ pub fn panel_heat(project: &Project, parts: &BTreeMap<String, Part>, only: Optio
         .collect()
 }
 
-fn device_heat(project: &Project, parts: &BTreeMap<String, Part>, tag: &DeviceTag) -> DeviceHeat {
-    let device = project.devices.get(tag);
-    let main = device.and_then(|d| d.part.as_ref()).map(|id| (id.as_str(), 1));
-    let more = device
-        .into_iter()
-        .flat_map(|d| d.accessories.iter().map(|a| (a.part.as_str(), a.qty)));
+fn device_heat(
+    project: &Project,
+    parts: &BTreeMap<String, Part>,
+    tag: &DeviceTag,
+    terminals: Option<u32>,
+) -> DeviceHeat {
+    let mut all = project
+        .devices
+        .get(tag)
+        .map(|d| (d.part.is_some(), d.all_parts()))
+        .unwrap_or_default();
+    if let (true, Some(main), Some(n)) = (all.0, all.1.first_mut(), terminals) {
+        main.1 = n.max(1);
+    }
     let mut watts = 0.0;
     let mut known = false;
-    for (id, qty) in main.into_iter().chain(more) {
+    for (id, qty) in all.1 {
         if let Some(w) = parts.get(id).and_then(power_loss) {
             watts += w * f64::from(qty);
             known = true;
@@ -145,6 +177,12 @@ mod tests {
         assert_eq!(power_loss(&part("a", " PV ", "0 W").1), Some(0.0));
         assert_eq!(power_loss(&part("a", "Power loss", "about").1), None);
         assert_eq!(power_loss(&part("a", "Power loss", "200000").1), None);
+        // Other units are converted, or not read.
+        assert_eq!(power_loss(&part("a", "Power loss", "1.5 kW").1), Some(1500.0));
+        assert_eq!(power_loss(&part("a", "Power loss", "500 mW").1), Some(0.5));
+        assert_eq!(power_loss(&part("a", "Power loss", "3 watts").1), Some(3.0));
+        assert_eq!(power_loss(&part("a", "Power loss", "1.5 kVA").1), None);
+        assert_eq!(power_loss(&part("a", "Power loss", "2 MW").1), None);
         assert_eq!(power_loss(&part("a", "Weight", "3").1), None);
         // Every name is read with ` W` after it too.
         for key in LOSS_KEYS {
@@ -172,10 +210,17 @@ mod tests {
             tag("-Q1")?,
             device(
                 "contactor",
-                vec![DevicePart {
-                    part: "aux".into(),
-                    qty: 2,
-                }],
+                vec![
+                    DevicePart {
+                        part: "aux".into(),
+                        qty: 2,
+                    },
+                    // A hand-edited 0 counts once, as in the parts list.
+                    DevicePart {
+                        part: "aux".into(),
+                        qty: 0,
+                    },
+                ],
             ),
         );
         p.devices.insert(tag("-X1")?, device("terminal", Vec::new()));
@@ -192,20 +237,25 @@ mod tests {
         }
         p.panels.push(panel);
         p.panels.push(Panel::new("door", "Door", 600.0, 800.0));
-        let heat = panel_heat(&p, &parts, None);
+        let heat = panel_heat(&p, &parts, None, &BTreeMap::new());
         let [main, door] = &heat[..] else {
             unreachable!("two panels")
         };
         assert_eq!(main.devices.len(), 4);
-        // 18 + 2.2 + 2 x 0.5.
-        assert!((main.total() - 21.2).abs() < 1e-9, "{}", main.total());
-        assert_eq!(main.devices[1].watts, 3.2);
+        // 18 + 2.2 + 3 x 0.5.
+        assert!((main.total() - 21.7).abs() < 1e-9, "{}", main.total());
+        assert_eq!(main.devices[1].watts, 3.7);
         // -X1's part says nothing, and -K9 is no device of the project.
         assert_eq!(main.unknown(), 2);
         assert!(main.devices[2].unknown && main.devices[3].unknown);
         assert_eq!((door.total(), door.unknown()), (0.0, 0));
-        assert_eq!(panel_heat(&p, &parts, Some("door")).len(), 1);
-        assert!(panel_heat(&p, &parts, Some("other")).is_empty());
+        assert_eq!(panel_heat(&p, &parts, Some("door"), &BTreeMap::new()).len(), 1);
+        assert!(panel_heat(&p, &parts, Some("other"), &BTreeMap::new()).is_empty());
+        // A strip whose ten terminals are drawn with only its tag has its part ten times; the
+        // accessories stay as they are.
+        let strips = BTreeMap::from([(tag("-Q1")?, 10)]);
+        let heat = panel_heat(&p, &parts, Some("main"), &strips);
+        assert_eq!(heat[0].devices[1].watts, 23.5);
         Ok(())
     }
 }
