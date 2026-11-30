@@ -45,6 +45,87 @@ pub fn spec_for<'a>(specs: &'a [PotentialSpec], name: &str) -> Option<&'a WireSp
         .map(|s| &s.spec)
 }
 
+/// The potential of each wire the table can speak for, by place (page index, wire index): its
+/// own name, else the one name of its net. Wires on overview pages, and on a net with more than
+/// one name (a short), have none.
+pub fn wire_potentials<'s>(
+    project: &Project,
+    symbol: impl Fn(&str) -> Option<&'s Symbol>,
+) -> std::collections::BTreeMap<(usize, usize), String> {
+    let (nets, net_of) = connectivity::wire_nets_by_place(project, symbol);
+    let mut out = std::collections::BTreeMap::new();
+    for (pi, page) in project.pages.iter().enumerate().filter(|(_, p)| !p.overview) {
+        for (wi, w) in page.wires.iter().enumerate() {
+            let own = w.potential.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            let name = own.or_else(|| {
+                match net_of
+                    .get(&(pi, wi))
+                    .and_then(|n| nets.get(*n))
+                    .map(|net| &net.names[..])
+                {
+                    Some([one]) => Some(one.trim()),
+                    _ => None,
+                }
+            });
+            if let Some(name) = name {
+                out.insert((pi, wi), name.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// A wire value that differs from what the potential table gives its potential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mismatch {
+    /// The wire by place: page index, wire index.
+    pub page: usize,
+    pub wire: usize,
+    pub potential: String,
+    /// Which value, as [`WireSpec::parts`] orders them: 0 cross-section, 1 colour, 2 type,
+    /// 3 from end, 4 to end.
+    pub part: usize,
+    /// The wire's value, or `None` when it has none.
+    pub has: Option<String>,
+    /// The table's value.
+    pub wants: String,
+}
+
+/// The wire values that differ from the potential table (case and spaces around them do not
+/// count), and the ones the table gives that a wire lacks. The same wires as [`apply`] fills.
+pub fn mismatches<'s>(project: &Project, symbol: impl Fn(&str) -> Option<&'s Symbol>) -> Vec<Mismatch> {
+    let specs = &project.meta.potential_specs;
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for ((pi, wi), name) in wire_potentials(project, symbol) {
+        let (Some(spec), Some(w)) = (
+            spec_for(specs, &name),
+            project.pages.get(pi).and_then(|p| p.wires.get(wi)),
+        ) else {
+            continue;
+        };
+        for (part, (has, wants)) in w.spec.parts().into_iter().zip(spec.parts()).enumerate() {
+            let Some(wants) = wants.as_deref().and_then(WireSpec::value) else {
+                continue;
+            };
+            let has = has.as_deref().and_then(WireSpec::value);
+            if !has.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(&wants)) {
+                out.push(Mismatch {
+                    page: pi,
+                    wire: wi,
+                    potential: name.clone(),
+                    part,
+                    has,
+                    wants,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Fill the wires from the project's potential table: each wire whose potential (its own name,
 /// else the one name of its net) the table lists gets the table's values. A value the wire
 /// already has is kept unless `overwrite`. A net that carries more than one name (a short) is
@@ -59,25 +140,11 @@ pub fn apply<'s>(
     if specs.is_empty() {
         return Vec::new();
     }
-    let (nets, net_of) = connectivity::wire_nets_by_place(project, symbol);
+    let potentials = wire_potentials(project, symbol);
     let mut changed = Vec::new();
     for (pi, page) in project.pages.iter_mut().enumerate() {
-        if page.overview {
-            continue;
-        }
         for (wi, w) in page.wires.iter_mut().enumerate() {
-            let own = w.potential.as_deref().map(str::trim).filter(|n| !n.is_empty());
-            let name = own.or_else(|| {
-                match net_of
-                    .get(&(pi, wi))
-                    .and_then(|n| nets.get(*n))
-                    .map(|net| &net.names[..])
-                {
-                    Some([one]) => Some(one.as_str()),
-                    _ => None,
-                }
-            });
-            let Some(spec) = name.and_then(|n| spec_for(&specs, n)) else {
+            let Some(spec) = potentials.get(&(pi, wi)).and_then(|n| spec_for(&specs, n)) else {
                 continue;
             };
             let before = w.spec.clone();
@@ -184,6 +251,49 @@ mod tests {
         assert_eq!(changed, [("p1".into(), "w1".into()), ("p1".into(), "w2".into())]);
         assert!(p.pages[0].wires[2].spec.is_empty());
         assert!(p.pages[1].wires[0].spec.is_empty());
+    }
+
+    #[test]
+    fn values_that_differ_from_the_table_are_found() {
+        let mut page = Page::new("p1", "1", "");
+        page.wires = vec![
+            wire("w1", ("s1", "1"), ("s2", "1"), Some("24V")),
+            wire("w2", ("s3", "1"), ("s4", "1"), Some("24V")),
+            wire("w3", ("s5", "1"), ("s6", "1"), Some("L1")),
+        ];
+        page.wires[0].spec.colour = Some("RD".into());
+        page.wires[0].spec.section = Some("0.75 MM²".into());
+        page.wires[1].spec.colour = Some(" bu ".into());
+        let mut p = Project::new("t");
+        p.pages = vec![page];
+        assert!(mismatches(&p, |_| None).is_empty(), "no table, nothing to say");
+        p.meta.potential_specs = vec![spec("24V", Some("0.75 mm²"), "BU")];
+        let found = mismatches(&p, |_| None);
+        // w1: the wrong colour (its section differs in case only); w2: no section.
+        assert_eq!(
+            found,
+            [
+                Mismatch {
+                    page: 0,
+                    wire: 0,
+                    potential: "24V".into(),
+                    part: 1,
+                    has: Some("RD".into()),
+                    wants: "BU".into(),
+                },
+                Mismatch {
+                    page: 0,
+                    wire: 1,
+                    potential: "24V".into(),
+                    part: 0,
+                    has: None,
+                    wants: "0.75 mm²".into(),
+                },
+            ]
+        );
+        // Once applied with overwrite, nothing is left to find.
+        apply(&mut p, |_| None, true);
+        assert!(mismatches(&p, |_| None).is_empty());
     }
 
     #[test]

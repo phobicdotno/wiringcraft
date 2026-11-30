@@ -1750,9 +1750,10 @@ impl WireSpec {
         let mm2 = if let Some(n) = lower.strip_suffix("awg").or_else(|| lower.strip_prefix("awg")) {
             let n = n.trim();
             let gauge = match n.strip_suffix("/0") {
-                Some(k) => 1.0 - k.trim().parse::<u8>().ok().filter(|k| *k >= 1)? as f64,
+                // 4/0 is the largest gauge.
+                Some(k) => 1.0 - k.trim().parse::<u8>().ok().filter(|k| (1..=4).contains(k))? as f64,
                 // `00`, `000` and `0000` are `2/0`, `3/0` and `4/0`.
-                None if n.len() > 1 && n.chars().all(|c| c == '0') => 1.0 - n.len() as f64,
+                None if n.len() > 1 && n.chars().all(|c| c == '0') => 1.0 - Some(n.len()).filter(|z| *z <= 4)? as f64,
                 None => n.parse::<u8>().ok()? as f64,
             };
             // The diameter is 0.127 mm * 92^((36 - n) / 39).
@@ -3553,7 +3554,7 @@ mod tests {
         assert_eq!(mm2("AWG 000"), mm2("3/0 AWG"));
         assert_eq!(mm2("0000 AWG"), mm2("4/0 AWG"));
         assert_eq!(mm2("0 AWG"), mm2("1/0 AWG"));
-        for bad in ["", "0", "-1 mm²", "thick", "0/0 AWG", "x AWG"] {
+        for bad in ["", "0", "-1 mm²", "thick", "0/0 AWG", "5/0 AWG", "00000 AWG", "x AWG"] {
             assert_eq!(mm2(bad), None, "{bad}");
         }
     }
