@@ -484,10 +484,10 @@ impl DuctFill {
     }
 }
 
-/// The names of the property that gives a cable's outer diameter (mm), compared without case.
-const DIAMETER_KEYS: [&str; 8] = [
+/// The names of the property that gives a cable's outer diameter (mm), compared without case
+/// and without a ` mm` after them.
+const DIAMETER_KEYS: [&str; 7] = [
     "outer diameter",
-    "outer diameter mm",
     "outside diameter",
     "cable diameter",
     "diameter",
@@ -509,7 +509,8 @@ pub fn cable_diameters(project: &Project, parts: &BTreeMap<String, Part>) -> BTr
             .iter()
             .filter(|(k, _)| {
                 let k = k.trim().to_lowercase();
-                DIAMETER_KEYS.contains(&k.as_str())
+                let k = k.strip_suffix(" mm").unwrap_or(&k).trim_end();
+                DIAMETER_KEYS.contains(&k)
             })
             .find_map(|(_, v)| crate::panel::leading_number(v).filter(|d| *d > 0.0 && *d <= MAX_CABLE))
     };
@@ -567,7 +568,9 @@ pub fn duct_fill(
             let Some(n) = out.iter().position(|f| f.panel == panel.id && f.duct == duct + 1) else {
                 continue;
             };
-            let f = &mut out[n];
+            let Some(f) = out.get_mut(n) else {
+                continue;
+            };
             f.wires += 1;
             match cable {
                 Some((tag, cd)) => {
@@ -1012,12 +1015,20 @@ mod tests {
         assert!((top.area - (9.6 * 9.6 + 2.0 * 2.9 * 2.9)).abs() < 1e-9, "{}", top.area);
         // The device's own property wins over its part's; a nonsense value is not taken.
         if let Some(d) = p.devices.get_mut(&tag("-W1")?) {
-            d.properties.insert("Cable diameter".into(), "12 mm".into());
+            d.properties.insert("Cable diameter mm".into(), "12".into());
         }
         if let Some(d) = p.devices.get_mut(&tag("-W2")?) {
             d.properties.insert("Diameter".into(), "0".into());
         }
         assert_eq!(cable_diameters(&p, &parts), BTreeMap::from([(tag("-W1")?, 12.0)]));
+        // Every name is read with ` mm` after it too.
+        for key in DIAMETER_KEYS {
+            if let Some(d) = p.devices.get_mut(&tag("-W2")?) {
+                d.properties.clear();
+                d.properties.insert(format!("{key} mm").to_uppercase(), "7".into());
+            }
+            assert_eq!(cable_diameters(&p, &parts).get(&tag("-W2")?), Some(&7.0), "{key}");
+        }
         // Without diameters every core counts by its cross-section, as before.
         let plain = duct_fill(&p, None, DUCT_DEPTH, &BTreeMap::new());
         assert_eq!((plain[0].wires, plain[0].cables), (4, 0));
