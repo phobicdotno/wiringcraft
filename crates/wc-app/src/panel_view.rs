@@ -589,8 +589,8 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     );
 }
 
-/// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts taken as
-/// 60 mm deep): "  ·  3 wire(s), 12% full", or nothing when no wire runs along it.
+/// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts as deep as
+/// the project says, else 60 mm): "  ·  3 wire(s), 12% full", or nothing when no wire runs along it.
 fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, index: usize) -> String {
     let number = panel
         .items
@@ -598,7 +598,7 @@ fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, ind
         .take(index + 1)
         .filter(|it| matches!(it, PanelItem::Duct { .. }))
         .count();
-    let depth = wc_core::wire_length::DUCT_DEPTH;
+    let depth = project.meta.duct_depth();
     wc_core::wire_length::duct_fill(project, Some(&panel.id), depth)
         .into_iter()
         .find(|f| f.duct == number && f.wires > 0)

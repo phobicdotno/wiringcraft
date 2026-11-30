@@ -4172,7 +4172,7 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         (Some("panel"), Some("lengths" | "fill")) => true,
         // The potential table alone or `list` is printed; `set`, `remove` and `apply` change.
         (Some("potential-spec"), None | Some("list")) => true,
-        (Some("panel"), Some("reserve")) => arg(2).is_none(),
+        (Some("panel"), Some("reserve" | "depth")) => arg(2).is_none(),
         (
             Some(
                 "page" | "panel" | "location" | "jumper" | "strip" | "macro" | "revision" | "template" | "lib"
@@ -4198,9 +4198,9 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         && arg(1) == Some("show")
         && arg(2).is_some_and(|k| wc_report::Kind::parse(k).is_some());
     // `panel lengths [ID] [--reserve MM]`, `panel fill [ID] [--depth MM]` and a bare
-    // `panel reserve` write no file at all: a plate id or a length is a word of the command,
+    // `panel reserve` or `panel depth` write no file at all: a plate id or a length is a word of the command,
     // not an output path.
-    let panel_read = arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "fill" | "reserve"));
+    let panel_read = arg(0) == Some("panel") && matches!(arg(1), Some("lengths" | "fill" | "reserve" | "depth"));
     let words = match arg(0) {
         Some("vcs") => 2,
         _ if panel_read => args.len(),
@@ -11903,12 +11903,18 @@ mod tests {
             &["panel", "fill"],
             &["panel", "fill", "main", "--depth", "80"],
             &["panel", "reserve"],
+            &["panel", "depth"],
         ] {
             assert!(classify(words).is_none(), "{words:?}");
             assert!(inside(words).is_none(), "{words:?} inside the project");
         }
         assert!(inside(&["panel", "reserve", "100"]).is_some());
-        for words in [&["panel", "reserve", "100"][..], &["panel", "reserve", "--clear"]] {
+        for words in [
+            &["panel", "reserve", "100"][..],
+            &["panel", "reserve", "--clear"],
+            &["panel", "depth", "80"],
+            &["panel", "depth", "--clear"],
+        ] {
             assert!(classify(words).is_some(), "{words:?}");
         }
     }

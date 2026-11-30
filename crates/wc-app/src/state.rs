@@ -224,6 +224,16 @@ pub struct MacroEntry {
     pub error: Option<String>,
 }
 
+/// Project settings for panel layouts that Project properties changes: each `None` leaves the
+/// project's value as it is, `Some(None)` removes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct PanelSettings {
+    /// The cut list's reserve per wire in mm.
+    pub wire_reserve: Option<Option<f64>>,
+    /// How deep the wire ducts are, in mm.
+    pub duct_depth: Option<Option<f64>>,
+}
+
 /// One revision as the project properties dialog edits it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RevisionRow {
@@ -4664,7 +4674,7 @@ impl Open {
         locations: Option<&[(String, String)]>,
         revisions: Option<&[RevisionRow]>,
     ) -> Result<(), String> {
-        self.set_project_props_with(name, fields, locations, revisions, None, None)
+        self.set_project_props_with(name, fields, locations, revisions, None, PanelSettings::default())
     }
 
     /// [`Open::set_project_props`], also setting the reports Export PDF prints when
@@ -4676,7 +4686,7 @@ impl Open {
         locations: Option<&[(String, String)]>,
         revisions: Option<&[RevisionRow]>,
         pdf_reports: Option<Option<Vec<String>>>,
-        wire_reserve: Option<Option<f64>>,
+        panel: PanelSettings,
     ) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
@@ -4697,11 +4707,17 @@ impl Open {
         if let Some(pdf_reports) = pdf_reports {
             meta.pdf_reports = pdf_reports;
         }
-        if let Some(reserve) = wire_reserve {
+        if let Some(reserve) = panel.wire_reserve {
             if reserve.is_some_and(|r| !r.is_finite() || r < 0.0) {
                 return Err("The cut list reserve must be a length of 0 mm or more.".into());
             }
             meta.wire_reserve = reserve;
+        }
+        if let Some(depth) = panel.duct_depth {
+            if depth.is_some_and(|d| !d.is_finite() || d <= 0.0) {
+                return Err("The duct depth must be above 0 mm.".into());
+            }
+            meta.duct_depth = depth;
         }
         if meta == self.project.meta {
             return Ok(());
