@@ -546,7 +546,8 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         painter.rect_filled(Rect::from_center_size(xf.s(h), Vec2::splat(HANDLE)), 1.0, t.selection);
     }
     // The picked item's full tag or kind, size and place, at the bottom of the view.
-    let info = ed.panel_pick.and_then(|i| p.items.get(i)).map(|item| match item {
+    let pick = ed.panel_pick;
+    let info = pick.and_then(|i| p.items.get(i)).map(|item| match item {
         PanelItem::Device {
             tag,
             at,
@@ -566,11 +567,12 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         PanelItem::Duct { .. } => {
             let (a, b) = item.bounds();
             format!(
-                "Wire duct  ·  {:.0} x {:.0} mm at x {:.0}, y {:.0}  ·  drag to move, drag its bottom-right corner to resize, Delete to take it off the plate",
+                "Wire duct  ·  {:.0} x {:.0} mm at x {:.0}, y {:.0}{}  ·  drag to move, drag its bottom-right corner to resize, Delete to take it off the plate",
                 b.x - a.x,
                 b.y - a.y,
                 a.x,
-                a.y
+                a.y,
+                pick.map(|i| duct_fill_note(&open.project, &p, i)).unwrap_or_default()
             )
         }
     });
@@ -585,6 +587,31 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+}
+
+/// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts taken as
+/// 60 mm deep): "  ·  3 wire(s), 12% full", or nothing when no wire runs along it.
+fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, index: usize) -> String {
+    let number = panel
+        .items
+        .iter()
+        .take(index + 1)
+        .filter(|it| matches!(it, PanelItem::Duct { .. }))
+        .count();
+    let depth = wc_core::wire_length::DUCT_DEPTH;
+    wc_core::wire_length::duct_fill(project, Some(&panel.id), depth)
+        .into_iter()
+        .find(|f| f.duct == number && f.wires > 0)
+        .map(|f| {
+            let full = wc_core::wire_length::DUCT_FULL;
+            let over = if f.fill() > full {
+                format!(", more than {}% (taken as {depth} mm deep)", (full * 100.0).round())
+            } else {
+                String::new()
+            };
+            format!("  ·  {} wire(s), {}% full{over}", f.wires, (f.fill() * 100.0).round())
+        })
+        .unwrap_or_default()
 }
 
 /// The right-click menu's commands for a picked panel item: a device turns and comes off the
@@ -941,6 +968,80 @@ mod tests {
             (vec![PanelKey::Nudge(1.0, 0.0), PanelKey::Nudge(0.0, -1.0)], 4)
         );
         assert_eq!(take(vec![key(egui::Key::Z, cmd)], true), (Vec::new(), 1));
+    }
+
+    #[test]
+    fn a_picked_duct_says_how_full_it_is() {
+        use wc_core::project::{Endpoint, Page, PlacedSymbol, Wire};
+        let tag = |t: &str| wc_core::DeviceTag::parse(t).unwrap_or_default();
+        let mut project = wc_core::Project::new("t");
+        let mut page = Page::new("p1", "1", "");
+        for (id, t) in [("s1", "-K1"), ("s2", "-K2")] {
+            page.symbols.push(PlacedSymbol {
+                id: id.into(),
+                symbol: "wc.coil".into(),
+                at: Point::default(),
+                rotation: Default::default(),
+                mirror: false,
+                tag: Some(tag(t)),
+            });
+        }
+        let pin = |item: &str| Endpoint::Pin {
+            item: item.into(),
+            pin: "A1".into(),
+        };
+        page.wires.push(Wire {
+            id: "w1".into(),
+            from: pin("s1"),
+            to: pin("s2"),
+            via: vec![],
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: wc_core::WireSpec {
+                section: Some("2.5 mm²".into()),
+                ..Default::default()
+            },
+        });
+        project.pages.push(page);
+        let device = |t: &str, x: f64| PanelItem::Device {
+            tag: tag(t),
+            at: Point::new(x, 100.0),
+            width: 20.0,
+            height: 40.0,
+            rotation: wc_core::geom::Rotation::R0,
+        };
+        let mut panel = wc_core::panel::Panel::new("panel1", "Main", 600.0, 400.0);
+        panel.items = vec![
+            device("-K1", 100.0),
+            // An empty duct at the bottom, then the one the wire runs along, 4 mm across.
+            PanelItem::Duct {
+                min: Point::new(0.0, 360.0),
+                max: Point::new(600.0, 400.0),
+            },
+            PanelItem::Duct {
+                min: Point::new(0.0, 0.0),
+                max: Point::new(600.0, 4.0),
+            },
+            device("-K2", 300.0),
+        ];
+        project.panels.push(panel.clone());
+        assert_eq!(duct_fill_note(&project, &panel, 1), "");
+        // 3.5 mm across: 12.25 of 240 mm².
+        assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 5% full");
+        if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
+            spec.section = Some("16 mm²".into());
+        }
+        // 7.2 mm across: 51.84 of 240 mm².
+        assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 22% full");
+        if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
+            spec.section = Some("95 mm²".into());
+        }
+        assert_eq!(
+            duct_fill_note(&project, &panel, 2),
+            "  ·  1 wire(s), 112% full, more than 70% (taken as 60 mm deep)"
+        );
     }
 
     #[test]
