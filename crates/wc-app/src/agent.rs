@@ -4192,6 +4192,20 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
             args.join(" ")
         ));
     }
+    // A `box-edit` run that stopped half way leaves its journal behind, and the command line puts
+    // the files it names back (pages among them) before any command but `new` and `inspect` (#1984).
+    // Skipping that for a read would read a symbol and pages out of step, so the read waits.
+    let recovers = !matches!(arg(0), Some("inspect" | "--help" | "-h" | "help" | "--version"));
+    if recovers && std::fs::symlink_metadata(dir.join(wc_core::store::BOX_EDIT_JOURNAL)).is_ok() {
+        return Some(format!(
+            "`wiringcraft-cli {}` is not run while {who} has a page open in the shared session: a box-edit run \
+             stopped half way in this project ({} is in the project folder), and the next command line run puts \
+             back the files it changed, which can write pages that are read-only here. Run it once they have left \
+             their pages; that first run puts the files back.",
+            args.join(" "),
+            wc_core::store::BOX_EDIT_JOURNAL
+        ));
+    }
     let project = Guarded::new(dir);
     // Run from inside the project folder, even a bare file name could land on a held page: only
     // a command with nothing after its own words (`check`, `page list`) runs there.
@@ -12247,6 +12261,68 @@ mod tests {
             &["panel", "enclosure", "main", "--clear"],
         ] {
             assert!(classify(words).is_some(), "{words:?}");
+        }
+    }
+
+    /// A box-edit journal left behind names a held page: the command line would put that page
+    /// back before the read, so the read is refused with the reason, and the page is untouched
+    /// (#1984). Once the journal is gone the same read runs.
+    #[test]
+    fn a_read_waits_while_a_stopped_box_edit_would_restore_a_held_page() {
+        let (_tmp, mut a) = app(vec![]);
+        let dir = a.open.as_ref().unwrap().dir.clone();
+        a.open
+            .as_mut()
+            .unwrap()
+            .held_by_others
+            .insert("p0002".into(), "Ola".into());
+        let page = dir.join("pages").join("p0002.page.json");
+        let now = std::fs::read(&page).unwrap();
+        // As box-edit writes it: the page's bytes from before the stopped run.
+        let rel = "pages/p0002.page.json";
+        let older = b"{}";
+        let mut journal = b"wiringcraft box-edit journal 2\n".to_vec();
+        journal.extend_from_slice(format!("{} {}\n", rel.len(), older.len()).as_bytes());
+        journal.extend_from_slice(rel.as_bytes());
+        journal.extend_from_slice(older);
+        journal.extend_from_slice(b"end 1\n");
+        let journal_path = dir.join(wc_core::store::BOX_EDIT_JOURNAL);
+        std::fs::write(&journal_path, &journal).unwrap();
+        for args in [
+            vec!["check"],
+            vec!["report", "parts"],
+            vec!["panel", "fill"],
+            vec!["page", "list"],
+        ] {
+            let e = command_runs(&mut a, &args).unwrap_err();
+            assert!(
+                e.contains("box-edit run stopped half way") && e.contains(wc_core::store::BOX_EDIT_JOURNAL),
+                "{args:?}: {e}"
+            );
+            assert!(e.contains("Ola") && e.contains("once they have left"), "{args:?}: {e}");
+        }
+        assert_eq!(std::fs::read(&page).unwrap(), now, "the held page is untouched");
+        assert_eq!(
+            std::fs::read(&journal_path).unwrap(),
+            journal,
+            "the journal is left for later"
+        );
+        // `inspect` reads only an archive and does not put files back.
+        let inspect: Vec<String> = ["inspect", "plant.zip"].map(String::from).to_vec();
+        let out = tempfile::tempdir().unwrap();
+        assert!(writes_while_held(&inspect, &dir, &a.open.as_ref().unwrap().held_by_others, out.path()).is_none());
+        // Nobody holds a page: nothing to protect, the command line puts the files back.
+        let check = vec!["check".to_owned()];
+        assert!(writes_while_held(&check, &dir, &BTreeMap::new(), out.path()).is_none());
+        // No journal: the same reads run while the page is held.
+        std::fs::remove_file(&journal_path).unwrap();
+        for args in [
+            vec!["check"],
+            vec!["report", "parts"],
+            vec!["panel", "fill"],
+            vec!["page", "list"],
+        ] {
+            assert!(command_runs(&mut a, &args).is_ok(), "{args:?}");
         }
     }
 
