@@ -211,7 +211,7 @@ layout. To keep that for good, give the layout the location it is mounted in: `p
 --location +CAB1` or `panel edit plate1 --location +CAB1` (`--location ""` takes every location
 again), or the Location field in the app's panel layout properties. `panel arrange` without
 `--location`, the app's Arrange devices and its "Not on the plate yet" list then take only that
-location's devices, `panel show` names the location, and the project check warns about a
+location's devices, `panel show`, `panel list` and the layout's PDF sheet caption (after its name) name the location, and the project check warns about a
 device of another location (or of none) on the plate. Devices already on the plate stay where they are, so you can arrange again after
 adding devices to the schematic. A device that fits on no rail is listed as not fitting.
 

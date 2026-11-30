@@ -465,10 +465,15 @@ pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<
                 false,
             )
             .on_hover_text(format!(
-                "{} x {} mm, {} device(s)",
+                "{} x {} mm, {} device(s){}",
                 p.width,
                 p.height,
-                p.device_tags().len()
+                p.device_tags().len(),
+                p.location
+                    .as_deref()
+                    .and_then(wc_core::panel::location_text)
+                    .map(|l| format!(", in +{l}"))
+                    .unwrap_or_default()
             ));
             if r.clicked() && ed.panel != Some(i) {
                 ed.panel = Some(i);

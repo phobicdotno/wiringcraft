@@ -1865,10 +1865,20 @@ pub fn draw_panel_page(
     }
     let devices = panel.device_tags().len();
     // A long panel name is cut short so the plate size and scale stay on the sheet.
-    let facts = format!(
+    let size_facts = format!(
         "  ·  plate {} x {} mm  ·  scale 1:{}  ·  {} device(s)",
         panel.width, panel.height, scale, devices
     );
+    // The location the plate is mounted in, when it has one, before its size: a long one is
+    // cut short to at most half the room the size leaves, so it stays on the sheet too.
+    let room = (ax1 - ax0 - text_width_mm(&size_facts, 2.5)).max(0.0);
+    let location = panel
+        .location
+        .as_deref()
+        .and_then(wc_core::panel::location_text)
+        .map(|l| fit_at(&format!("  ·  +{l}"), room / 2.0, 2.5))
+        .unwrap_or_default();
+    let facts = format!("{location}{size_facts}");
     let name = fit_at(&panel.name, ax1 - ax0 - text_width_mm(&facts, 2.5), 2.5);
     pen.text((ax0, h - MARGIN - band - 5.0), 2.5, 0, &format!("{name}{facts}"));
     // The heat its devices give off, on a line of its own above the caption: whole, smaller

@@ -1604,7 +1604,49 @@ fn panel_layouts_print_after_the_schematic_pages() {
     assert!(text.contains(&writer::pdf_text("-K1")));
     assert!(text.contains(&writer::pdf_text(
         "Cabinet CAB1  ·  plate 600 x 800 mm  ·  scale 1:5  ·  1 device(s)"
+    ))); // A plate with a location names it before its size.
+    let mut located = Panel::with_rails("main", "Cabinet", 600.0, 800.0);
+    located.location = Some("CAB1".into());
+    let opts = Options {
+        panels: vec![located],
+        ..Default::default()
+    };
+    let (pdf, _) = export(&project, &BTreeMap::new(), &opts);
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains(&writer::pdf_text(
+        "Cabinet  ·  +CAB1  ·  plate 600 x 800 mm  ·  scale 1:5  ·  0 device(s)"
     )));
+    // A long location is cut short, so the plate size still fits on the sheet.
+    let long = "CAB".repeat(200);
+    let mut located = Panel::with_rails("main", "Cabinet", 600.0, 800.0);
+    located.location = Some(long);
+    let page = Page::new("panel-main", "P1", "Cabinet");
+    let drawn = layout::draw_panel_page(
+        &project,
+        &page,
+        0,
+        1,
+        &located,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        "",
+        "",
+    );
+    let Some(caption) = drawn.prims.iter().find_map(|p| match p {
+        writer::Prim::Text { text, .. } if text.contains("plate 600 x 800 mm") => Some(text.clone()),
+        _ => None,
+    }) else {
+        unreachable!("the caption is drawn")
+    };
+    assert!(caption.starts_with("Cabinet  ·  +CAB"), "{caption}");
+    assert!(
+        caption.ends_with("...  ·  plate 600 x 800 mm  ·  scale 1:5  ·  0 device(s)"),
+        "{caption}"
+    );
+    assert!(
+        wc_core::font::text_width_mm(&caption, 2.5) < page.size.mm().0,
+        "{caption}"
+    );
 }
 
 #[test]

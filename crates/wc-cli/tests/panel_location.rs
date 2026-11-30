@@ -42,6 +42,7 @@ fn a_layout_with_a_location_arranges_only_that_location_s_devices() -> TestResul
     let out = run(&dir, &["panel", "new", "one", "--location", "+CAB1"])?;
     assert!(out.starts_with("panel one: "), "{out}");
     assert!(run(&dir, &["panel", "show", "one"])?.starts_with("one one (600 x 800 mm, in +CAB1)\n"));
+    assert!(run(&dir, &["panel", "list"])?.contains("one (600 x 800 mm, 0 device(s), in +CAB1)"));
     let out = run(&dir, &["panel", "arrange", "one"])?;
     assert!(out.starts_with("placed 2 device(s): +CAB1-K1, +CAB1-K2"), "{out}");
 
