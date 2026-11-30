@@ -74,17 +74,18 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
         warned.contains("symbol wc.coil has no vendored copy") && warned.contains("power loss may be too low"),
         "{warned}"
     );
-    // With stderr closed the warning is dropped and the result still printed.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+    // With stderr closed (its reader gone before the command starts) the warning is dropped
+    // and the result still printed.
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["panel", "heat"])
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()?;
-    drop(child.stderr.take());
-    let out = child.wait_with_output()?;
-    assert!(out.status.success());
+        .stderr(writer)
+        .output()?;
+    assert!(out.status.success(), "{:?}", out.status);
     assert!(String::from_utf8(out.stdout)?.contains("\ttotal\t18.5 W"));
     let err = run(&dir, &["panel", "heat", "other"])
         .err()
