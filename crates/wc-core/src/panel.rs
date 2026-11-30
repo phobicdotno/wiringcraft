@@ -94,6 +94,10 @@ fn rail_span(at: Point, length: f64) -> (f64, f64) {
     (at.x.min(at.x + length), at.x.max(at.x + length))
 }
 
+/// How full a rail may get before the project check notes it: cabinets usually keep about a
+/// tenth to a fifth of each rail free for later changes.
+pub const RAIL_FULL: f64 = 0.9;
+
 /// How full one rail is ([`Panel::rail_fill`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RailFill {
