@@ -343,35 +343,42 @@ impl Col {
         }
     }
 
-    /// The column for SQL: a number as is, a uid as trimmed lower-case text (a blob as hex), so
-    /// two tables spelling one GUID differently still meet.
+    /// The column for SQL: a number as is, a uid as trimmed lower-case text (a blob as hex, a
+    /// NULL as empty), so two tables spelling one GUID differently still meet.
     fn sql(&self) -> String {
         let c = quoted(&self.column);
         if self.numeric {
             c
         } else {
-            format!("LOWER(TRIM(CASE WHEN typeof({c}) = 'blob' THEN hex({c}) ELSE CAST({c} AS TEXT) END))")
+            format!(
+                "COALESCE(LOWER(TRIM(CASE WHEN typeof({c}) = 'blob' THEN hex({c}) ELSE CAST({c} AS TEXT) END)), '')"
+            )
         }
     }
 
-    /// The value at `i` as a map key. A number column with something else in it, or a NULL,
+    /// The value at `i` as a map key, `None` for an empty uid: an empty uid names no row, so it
+    /// never joins one row to another. A number column with something else in it, or a NULL,
     /// makes the row unreadable, as before uids were read.
-    fn get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
+    fn get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Option<String>> {
         if self.numeric {
-            r.get::<_, i64>(i).map(|v| v.to_string())
+            r.get::<_, i64>(i).map(|v| Some(v.to_string()))
         } else {
-            r.get::<_, String>(i)
+            r.get::<_, String>(i).map(|v| (!v.is_empty()).then_some(v))
         }
     }
 }
 
-/// The map key for a row named by several columns (a part's uid and a circuit number).
-fn joined_key(r: &rusqlite::Row<'_>, cols: &[Col], first: usize) -> rusqlite::Result<String> {
+/// The map key for a row named by several columns (a part's uid and a circuit number), `None`
+/// when one of them is an empty uid.
+fn joined_key(r: &rusqlite::Row<'_>, cols: &[Col], first: usize) -> rusqlite::Result<Option<String>> {
     let mut parts = Vec::with_capacity(cols.len());
     for (i, c) in cols.iter().enumerate() {
-        parts.push(c.get(r, first + i)?);
+        let Some(v) = c.get(r, first + i)? else {
+            return Ok(None);
+        };
+        parts.push(v);
     }
-    Ok(parts.join("\u{1f}"))
+    Ok(Some(parts.join("\u{1f}")))
 }
 
 /// `"col"` quoted for SQL; column names come from the database itself.
@@ -466,7 +473,8 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
                 properties.entry((*prop).to_owned()).or_insert(value);
             }
         }
-        if let Some(t) = terminals.get(&row).filter(|t| !t.is_empty()) {
+        // A part with an empty uid is read, without terminals: nothing links to it.
+        if let Some(t) = row.and_then(|row| terminals.get(&row)).filter(|t| !t.is_empty()) {
             properties.insert(PROP_TERMINALS.to_owned(), t.clone());
         }
         by_id.insert(
@@ -551,8 +559,9 @@ fn catalog_terminals(
             return Ok(BTreeMap::new());
         }
     };
+    // Rows are sorted by their keys as read (a uid trimmed and lower-case), not as stored, so
+    // terminals of one part spelled in two cases still come in number order.
     let sqls = |cols: &[Col]| cols.iter().map(Col::sql).collect::<Vec<_>>().join(", ");
-    let raw = |cols: &[Col]| cols.iter().map(|c| quoted(&c.column)).collect::<Vec<_>>().join(", ");
     let el_name = elements
         .field(&["name", "label", "tag", "type", "description"])
         .map(text)
@@ -560,7 +569,7 @@ fn catalog_terminals(
     let el_order = elements
         .field(&["orderno", "no"])
         .map(quoted)
-        .unwrap_or_else(|| raw(&el_key));
+        .unwrap_or_else(|| sqls(&el_key));
     let t_order = terms
         .field(&["no", "orderno"])
         .map(quoted)
@@ -571,8 +580,8 @@ fn catalog_terminals(
         "SELECT {}, {}, {el_name} FROM tew_catelement ORDER BY {}, {el_order}, {}",
         sqls(&el_key),
         el_ref.sql(),
-        quoted(&el_ref.column),
-        raw(&el_key)
+        el_ref.sql(),
+        sqls(&el_key)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let rows = st
@@ -591,21 +600,30 @@ fn catalog_terminals(
         "SELECT {}, {} FROM tew_catterminal ORDER BY {}, {t_order}",
         sqls(&t_key),
         text(&t_mark),
-        raw(&t_key)
+        sqls(&t_key)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let rows = st
         .query_map([], |r| Ok((joined_key(r, &t_key, 0)?, r.get::<_, String>(n)?)))
         .map_err(sql)?;
     let mut marks: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Terminals whose part uid is empty name no circuit (an empty uid never joins).
+    let mut unlinked_terminals = 0usize;
     for (el, mark) in readable(rows, "catalog terminal", warnings) {
-        if !mark.is_empty() {
-            marks.entry(el).or_default().push(mark);
+        match el {
+            Some(el) if !mark.is_empty() => marks.entry(el).or_default().push(mark),
+            Some(_) => {}
+            None => unlinked_terminals += 1,
         }
     }
 
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut unlinked_circuits = 0usize;
     for (el, part, name) in elements_read {
+        let (Some(el), Some(part)) = (el, part) else {
+            unlinked_circuits += 1;
+            continue;
+        };
         let Some(m) = marks.remove(&el) else { continue };
         report.terminals += m.len();
         let list = m.join(" ");
@@ -619,6 +637,16 @@ fn catalog_terminals(
     if orphans > 0 {
         warnings.push(format!(
             "{orphans} catalog terminal(s) belong to no circuit of the catalog and were left out"
+        ));
+    }
+    if unlinked_circuits > 0 {
+        warnings.push(format!(
+            "{unlinked_circuits} catalog circuit(s) with an empty part uid belong to no part and were left out"
+        ));
+    }
+    if unlinked_terminals > 0 {
+        warnings.push(format!(
+            "{unlinked_terminals} catalog terminal(s) with an empty part uid belong to no circuit and were left out"
         ));
     }
     Ok(out.into_iter().map(|(k, v)| (k, v.join("; "))).collect())
@@ -703,7 +731,7 @@ pub fn read_cable_types(
                     "SELECT {}, {}, {colour}, {section} FROM tew_cablereferencewire ORDER BY {}, {order}",
                     link_col.sql(),
                     no.map(text).unwrap_or_else(|| "''".into()),
-                    quoted(link)
+                    link_col.sql()
                 );
                 let mut st = conn.prepare(&q).map_err(sql)?;
                 let rows = st
@@ -716,8 +744,18 @@ pub fn read_cable_types(
                         ))
                     })
                     .map_err(sql)?;
+                // A core whose cable uid is empty names no cable type (an empty uid never joins).
+                let mut unlinked = 0usize;
                 for (cable, n, c, s) in readable(rows, "cable core", warnings) {
-                    cores.entry(cable).or_default().push((n, c, s));
+                    match cable {
+                        Some(cable) => cores.entry(cable).or_default().push((n, c, s)),
+                        None => unlinked += 1,
+                    }
+                }
+                if unlinked > 0 {
+                    warnings.push(format!(
+                        "{unlinked} cable core(s) with an empty cable uid belong to no cable type and were left out"
+                    ));
                 }
             }
         },
@@ -732,7 +770,8 @@ pub fn read_cable_types(
             continue;
         }
         let mut properties = BTreeMap::from([(PROP_KIND.to_owned(), "Cable".to_owned())]);
-        let list = cores.remove(&row).unwrap_or_default();
+        // A cable type with an empty uid is read, without cores: nothing links to it.
+        let list = row.and_then(|row| cores.remove(&row)).unwrap_or_default();
         properties.insert(PROP_CORES.to_owned(), list.len().to_string());
         let colours: Vec<String> = list
             .iter()
@@ -814,6 +853,19 @@ fn block_identity(name: &str, guid: &str, path: &str) -> String {
     format!("solidworks-electrical:block:{kind}:{value}")
 }
 
+/// A block's name from its file (`blo_filename`): the file stem, as the drawing reader names the
+/// drawing `Block/<name>.dwg`, so `Block\Coil A.DWG` and `Coil A` are both `Coil A`. A folder
+/// part (either slash) and a trailing `.dwg` in any case are dropped.
+fn block_file_stem(file: &str) -> String {
+    let file = file.trim();
+    let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let stem = match file.len().checked_sub(4) {
+        Some(at) if file.is_char_boundary(at) && file[at..].eq_ignore_ascii_case(".dwg") => &file[..at],
+        _ => file,
+    };
+    stem.trim().to_owned()
+}
+
 /// [`read_blocks`], each symbol with its block's name as the source has it (an empty name gets
 /// another symbol name), which is the name its drawing is found under.
 fn read_named_blocks(
@@ -835,18 +887,19 @@ fn read_named_blocks(
     let found = (|| -> std::result::Result<_, String> {
         let id = blocks.need(&["id"])?.to_owned();
         // Older catalogs name a block `blk_name`; others only by its file (`blo_filename`,
-        // #1952), which is also the name its drawing `Block/<name>.dwg` and the project's
-        // symbols (`sym_blockname`) carry.
+        // #1952), whose stem is also the name its drawing `Block/<name>.dwg` and the project's
+        // symbols (`sym_blockname`) carry (see `block_file_stem`).
         let name = blocks.need(&["name", "blockname", "filename"])?.to_owned();
+        let by_file = blocks.field(&["name", "blockname"]).is_none();
         let link = points
             .link(&blocks)
             .ok_or_else(|| points.missing_link(&blocks))?
             .to_owned();
         let x = points.need(&["dx", "x", "posx"])?.to_owned();
         let y = points.need(&["dy", "y", "posy"])?.to_owned();
-        Ok((id, name, link, x, y))
+        Ok((id, name, by_file, link, x, y))
     })();
-    let (id, name, link, x, y) = match found {
+    let (id, name, by_file, link, x, y) = match found {
         Ok(f) => f,
         Err(why) => {
             warnings.push(format!("no symbol blocks were read: {why}"));
@@ -885,6 +938,7 @@ fn read_named_blocks(
     let mut rows: Vec<(i64, String, String, String)> = readable(rows.into_iter(), "symbol block", warnings)
         .into_iter()
         .map(|(row, name, description, guid, path)| {
+            let name = if by_file { block_file_stem(&name) } else { name };
             let identity = block_identity(&name, &guid, &path);
             (row, name, description, identity)
         })
