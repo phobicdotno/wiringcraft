@@ -504,12 +504,15 @@ pub enum Kind {
     DuctFill,
     /// How full each DIN rail on the panel layouts is ([`rail_fill_list`]).
     RailFill,
+    /// The devices on each panel layout with their part, size and rail
+    /// ([`panel_device_list`]).
+    PanelDevices,
     /// How much heat the devices on each panel layout give off ([`power_loss_list`]).
     PowerLoss,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 16] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -524,14 +527,18 @@ impl Kind {
         Kind::CutList,
         Kind::DuctFill,
         Kind::RailFill,
+        Kind::PanelDevices,
         Kind::PowerLoss,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
-    /// which is for the workshop rather than the drawings, and the duct fill, rail fill and
-    /// power loss, which are for planning the panel.
+    /// which is for the workshop rather than the drawings, and the duct fill, rail fill, panel
+    /// devices and power loss, which are for planning the panel.
     pub fn printed_unnamed(self) -> bool {
-        !matches!(self, Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PowerLoss)
+        !matches!(
+            self,
+            Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PanelDevices | Kind::PowerLoss
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -550,6 +557,7 @@ impl Kind {
             Kind::CutList => "cut-list",
             Kind::DuctFill => "duct-fill",
             Kind::RailFill => "rail-fill",
+            Kind::PanelDevices => "panel-devices",
             Kind::PowerLoss => "power-loss",
         }
     }
@@ -571,6 +579,7 @@ impl Kind {
             Kind::CutList => "Cut list",
             Kind::DuctFill => "Duct fill",
             Kind::RailFill => "Rail fill",
+            Kind::PanelDevices => "Panel devices",
             Kind::PowerLoss => "Power loss",
         }
     }
@@ -779,6 +788,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
         Kind::DuctFill => duct_fill_list(i, i.project.meta.duct_depth()),
         Kind::RailFill => rail_fill_list(i),
+        Kind::PanelDevices => panel_device_list(i),
         Kind::PowerLoss => power_loss_list(i),
     }
 }
@@ -1276,6 +1286,60 @@ pub fn rail_fill_list(i: &Inputs<'_>) -> Table {
                 format!("{:.0}", r.free()),
                 format!("{:.0}", r.fill() * 100.0),
                 devices.join(" "),
+            ]);
+        }
+    }
+    t
+}
+
+/// Panel devices: each device on each panel layout, in the layout's order, with its main part's
+/// maker and order number, its size on the plate as turned there, and the rail it is clipped onto
+/// (numbered as `panel show` numbers rails; empty when on none), for building the cabinet.
+pub fn panel_device_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new(
+        "Panel devices",
+        &[
+            "Panel",
+            "Device",
+            "Manufacturer",
+            "Order number",
+            "Width",
+            "Height",
+            "Rail",
+        ],
+    );
+    for panel in &i.project.panels {
+        let mut rail_of: BTreeMap<&DeviceTag, usize> = BTreeMap::new();
+        let fills = panel.rail_fill();
+        for r in &fills {
+            for tag in &r.devices {
+                rail_of.entry(tag).or_insert(r.rail);
+            }
+        }
+        // Sizes to 0.1 mm, so a 22.5 mm terminal block reads as it is.
+        let mm = |v: f64| format!("{}", (v * 10.0).round() / 10.0);
+        let mut seen = BTreeSet::new();
+        for item in &panel.items {
+            let (wc_core::panel::PanelItem::Device { tag, .. }, Some((a, b))) = (item, item.device_bounds()) else {
+                continue;
+            };
+            if !seen.insert(tag) {
+                continue;
+            }
+            let part = i
+                .project
+                .devices
+                .get(tag)
+                .and_then(|d| d.part.as_deref())
+                .and_then(|id| i.parts.get(id));
+            t.rows.push(vec![
+                panel.name.clone(),
+                tag.to_string(),
+                part.map(|p| p.manufacturer.clone()).unwrap_or_default(),
+                part.map(|p| p.order_number.clone()).unwrap_or_default(),
+                mm(b.x - a.x),
+                mm(b.y - a.y),
+                rail_of.get(tag).map(ToString::to_string).unwrap_or_default(),
             ]);
         }
     }

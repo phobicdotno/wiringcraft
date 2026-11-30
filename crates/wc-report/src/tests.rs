@@ -5913,3 +5913,74 @@ fn rail_fill_lists_each_rail_with_what_its_devices_take() {
     assert_eq!(Kind::parse("rail-fill"), Some(Kind::RailFill));
     assert!(!Kind::RailFill.printed_unnamed());
 }
+
+#[test]
+fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, _) = fixture();
+    let tag = |t: &str| {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        tag
+    };
+    let relay = Part {
+        id: "acme.relay".into(),
+        manufacturer: "Acme".into(),
+        order_number: "R-24".into(),
+        ..Default::default()
+    };
+    let parts = BTreeMap::from([(relay.id.clone(), relay)]);
+    p.devices.entry(tag("-K9")).or_default().part = Some("acme.relay".into());
+    let mut plate = Panel::new("p1", "Main", 600.0, 400.0);
+    plate.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 400.0,
+    });
+    plate.items.push(PanelItem::Device {
+        tag: tag("-K9"),
+        at: Point::new(100.0, 55.0),
+        width: 22.5,
+        height: 90.0,
+        rotation: Rotation::R0,
+    });
+    // Turned a quarter, off the rail, without a part.
+    plate.items.push(PanelItem::Device {
+        tag: tag("-T9"),
+        at: Point::new(100.0, 250.0),
+        width: 40.0,
+        height: 80.0,
+        rotation: Rotation::R90,
+    });
+    p.panels.push(plate);
+    let t = build_builtin(
+        Kind::PanelDevices,
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+    );
+    assert_eq!(t.title, "Panel devices");
+    assert_eq!(
+        t.columns,
+        [
+            "Panel",
+            "Device",
+            "Manufacturer",
+            "Order number",
+            "Width",
+            "Height",
+            "Rail"
+        ]
+    );
+    assert_eq!(
+        t.rows,
+        [
+            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "1"],
+            ["Main", "-T9", "", "", "80", "40", ""],
+        ]
+    );
+    assert_eq!(Kind::parse("panel-devices"), Some(Kind::PanelDevices));
+    assert!(!Kind::PanelDevices.printed_unnamed());
+}
