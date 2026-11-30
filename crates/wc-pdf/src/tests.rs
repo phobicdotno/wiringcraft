@@ -1742,6 +1742,24 @@ fn a_panel_page_marks_how_full_each_duct_is() {
     let at = drawn.ops.find(&writer::pdf_text("134%")).unwrap_or(0);
     let colour = drawn.ops[..at].lines().rev().find(|l| l.ends_with(" rg"));
     assert_eq!(colour, Some("0.800 0.100 0.100 RG 0.800 0.100 0.100 rg"));
+    // A narrow upright duct between the two devices, 15 mm (3 mm on the sheet) wide: its mark
+    // is turned along it, as it is too wide to lie across.
+    panel.items.retain(|it| !matches!(it, PanelItem::Duct { .. }));
+    panel.items.push(PanelItem::Duct {
+        min: Point::new(290.0, 0.0),
+        max: Point::new(305.0, 800.0),
+    });
+    project.panels = vec![panel.clone()];
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let turned: Vec<(&str, f64)> = drawn
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            writer::Prim::Text { text, angle, .. } if text.ends_with('%') => Some((text.as_str(), *angle)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turned, [("359%", 90.0)]);
 }
 
 #[test]

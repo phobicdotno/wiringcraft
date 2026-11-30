@@ -1730,26 +1730,29 @@ pub fn draw_panel_page(
         let Some(f) = fills.iter().find(|f| f.duct == n + 1 && f.wires > 0) else {
             continue;
         };
-        let (across, along) = {
-            let (dw, dh) = ((max.x - min.x) * k, (max.y - min.y) * k);
-            (dw.min(dh), dw.max(dh))
-        };
+        let (dw, dh) = ((max.x - min.x) * k, (max.y - min.y) * k);
         let size = 2.0;
-        if across < size * 1.2 || along < size * 4.0 {
+        let label = format!("{}%", (f.fill() * 100.0).round());
+        let room = text_width_mm(&label, size) + 1.0;
+        // Across when it fits so, else turned along a narrow upright duct, else not at all.
+        let turned = if dw >= room && dh >= size * 1.2 {
+            false
+        } else if dh >= room && dw >= size * 1.2 {
+            true
+        } else {
             continue;
-        }
+        };
         if f.fill() > wc_core::wire_length::DUCT_FULL {
             pen.colour(0.8, 0.1, 0.1);
         } else {
             pen.colour(0.3, 0.3, 0.3);
         }
         let (cx, cy) = p((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
-        pen.text(
-            (cx, cy + size / 2.0),
-            size,
-            1,
-            &format!("{}%", (f.fill() * 100.0).round()),
-        );
+        if turned {
+            pen.text_at_angle((cx + size / 2.0, cy), size, 1, 90.0, &label);
+        } else {
+            pen.text((cx, cy + size / 2.0), size, 1, &label);
+        }
     }
     pen.colour(0.0, 0.0, 0.0);
     pen.width(0.35);
