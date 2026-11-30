@@ -647,6 +647,30 @@ pub fn check_with_unreadable(
             }
         }
     }
+    // Ducts the wires routed along them fill beyond the usual limit (`panel fill`).
+    for f in wc_core::wire_length::duct_fill(p, None, wc_core::wire_length::DUCT_DEPTH) {
+        if f.fill() > wc_core::wire_length::DUCT_FULL {
+            let name = p
+                .panels
+                .iter()
+                .find(|x| x.id == f.panel)
+                .map_or(f.panel.as_str(), |x| x.name.as_str());
+            out.push(Finding {
+                severity: Severity::Warning,
+                page_id: None,
+                item: None,
+                message: format!(
+                    "panel {name}: duct {} is {}% full with {} wire(s), more than {}% ({} x {} mm; see panel fill)",
+                    f.duct,
+                    (f.fill() * 100.0).round(),
+                    f.wires,
+                    (wc_core::wire_length::DUCT_FULL * 100.0).round(),
+                    f.width,
+                    f.depth
+                ),
+            });
+        }
+    }
 
     // Devices without a part, and parts (main, accessory or a jumper's) that the project's
     // library copy does not have: the parts list shows those without a maker, and their

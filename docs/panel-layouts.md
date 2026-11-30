@@ -75,7 +75,8 @@ main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
 Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
-above that is worth a wider one.
+above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (taken
+as 60 mm deep).
 
 ## Devices come from the schematic
 

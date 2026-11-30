@@ -369,6 +369,8 @@ pub fn wire_lengths(project: &Project, reserve: f64, only: Option<&str>) -> (Vec
 
 /// The depth (mm) taken for a wire duct when none is given: the common 60 mm.
 pub const DUCT_DEPTH: f64 = 60.0;
+/// How full a duct may be before the project check warns: 70 %, leaving room to add wires.
+pub const DUCT_FULL: f64 = 0.7;
 /// The cross-section (mm²) taken for a wire that has none, or one that cannot be read.
 pub const GUESSED_SECTION: f64 = 1.5;
 
