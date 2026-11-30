@@ -703,6 +703,27 @@ pub fn check_with_unreadable(
         }
     }
 
+    // Rails with almost no room left for later changes (`panel rails`).
+    for panel in &p.panels {
+        for r in panel.rail_fill() {
+            if !r.devices.is_empty() && r.fill() > wc_core::panel::RAIL_FULL {
+                out.push(Finding {
+                    severity: Severity::Note,
+                    page_id: None,
+                    item: None,
+                    message: format!(
+                        "panel {}: rail {} is {}% full, {} mm free, more than {}%; leave room on it for later changes (see panel rails)",
+                        panel.name,
+                        r.rail,
+                        (r.fill() * 100.0).round(),
+                        r.free().round(),
+                        (wc_core::panel::RAIL_FULL * 100.0).round()
+                    ),
+                });
+            }
+        }
+    }
+
     // Enclosures the power loss of their plate's devices warms beyond the usual limit (`panel
     // heat`), without fans.
     if p.panels.iter().any(|x| x.enclosure.is_some()) {

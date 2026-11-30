@@ -5808,3 +5808,51 @@ fn heat_notes_name_each_layout_whose_devices_give_off_heat() {
         )])
     );
 }
+
+#[test]
+fn check_notes_a_rail_with_almost_no_room_left() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, parts) = fixture();
+    let mut plate = Panel::new("p1", "Main", 600.0, 400.0);
+    plate.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 200.0,
+    });
+    let device = |t: &str, x: f64, width: f64| -> PanelItem {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        PanelItem::Device {
+            tag,
+            at: Point::new(x, 55.0),
+            width,
+            height: 90.0,
+            rotation: Rotation::R0,
+        }
+    };
+    plate.items.push(device("-K1", 100.0, 90.0));
+    plate.items.push(device("-K2", 190.0, 90.0));
+    p.panels.push(plate);
+    let found = |p: &Project| -> Vec<(Severity, String)> {
+        check(&Inputs {
+            project: p,
+            symbols: &s,
+            parts: &parts,
+        })
+        .into_iter()
+        .filter(|f| f.message.contains(": rail "))
+        .map(|f| (f.severity, f.message))
+        .collect()
+    };
+    // 180 of 200 mm: 90 %, not more.
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+    // 190 of 200 mm: 95 %.
+    p.panels[0].items.push(device("-K3", 280.0, 10.0));
+    assert_eq!(
+        found(&p),
+        [(
+            Severity::Note,
+            "panel Main: rail 1 is 95% full, 10 mm free, more than 90%; leave room on it for later changes (see panel rails)".to_owned()
+        )]
+    );
+}
