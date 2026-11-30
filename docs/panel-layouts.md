@@ -150,7 +150,8 @@ main	enclosure	600 x 800 x 250 mm, 1.43 m², 2.3 K warmer inside
 
 In the app, a line at the bottom of the panel view says the plate's power loss when nothing is
 picked (and how many devices have none), and how many kelvin warmer its enclosure gets when the
-layout has one (painted steel, 5.5 W/(m²·K)).
+layout has one (painted steel, 5.5 W/(m²·K)). The layout's PDF sheet and its SVG and DXF drawing
+print the same line above the caption.
 
 The project check warns about a layout whose enclosure gets more than 20 K warmer inside, with
 the fan it needs, and the panel view's line adds `over 20 K: fan 39 m³/h` then.
@@ -242,7 +243,9 @@ a plate by itself; place it again as described above.
 P1, P2 and so on in order of layout id. The contents report lists them by that number and the
 layout's name. Each sheet has the frame and title block of the first schematic page and the
 same paper size, with the plate drawn at a standard scale that fits (1:2, 1:2.5, 1:5, 1:10 and
-so on). The caption gives the name, plate size, scale and device count. Devices are labelled by
+so on). The caption gives the name, plate size, scale and device count; the line above it says
+the plate's power loss, and its enclosure's rise and fan when it has one, as the panel view's
+line does ([Power loss](#power-loss); none when no device's part gives a power loss). Devices are labelled by
 their product part (`-K1`), or by the full tag when two devices on the plate share it
 (`+CAB1-K1` and `+CAB2-K1`). PLC card sheets, when printed, come after the P sheets.
 

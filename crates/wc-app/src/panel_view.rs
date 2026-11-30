@@ -647,53 +647,22 @@ fn cached_heat_note(open: &Open, ed: &mut Editor, panel: &wc_core::panel::Panel)
     note
 }
 
-/// The heat the devices on `panel` give off, as `panel heat` adds it up: "21.5 W power loss (2
-/// without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the layout
-/// has a usable enclosure (and ", over 20 K: fan 2.1 m³/h" when it gets too warm without one,
-/// [`wc_core::heat::fan_airflow`]); nothing when no device's parts give a power loss.
+/// The heat the devices on `panel` give off ([`wc_report::plate_heat_note`]), as the PDF's panel
+/// sheet says it too.
 fn heat_note(
     project: &wc_core::Project,
     symbols: &std::collections::BTreeMap<String, wc_core::Symbol>,
     parts: &std::collections::BTreeMap<String, wc_core::Part>,
     panel: &wc_core::panel::Panel,
 ) -> String {
-    let terminals = wc_report::strip_terminal_counts(&wc_report::Inputs {
-        project,
-        symbols,
-        parts,
-    });
-    let h = wc_core::heat::plate_heat(project, parts, panel, &terminals);
-    if h.devices.iter().all(|d| d.unknown) {
-        return String::new();
-    }
-    let total = h.total();
-    let mut note = format!("{} W power loss", (total * 10.0).round() / 10.0);
-    if h.unknown() > 0 {
-        note.push_str(&format!(" ({} without one)", h.unknown()));
-    }
-    let (k, max) = (wc_core::heat::STEEL_K, wc_core::heat::MAX_RISE);
-    if let Some(e) = panel.enclosure
-        && let Some(a) = e.surface()
-        && let Some(rise) = wc_core::heat::temperature_rise(total, a, k)
-    {
-        note.push_str(&format!(
-            "  ·  +{} K inside its {} x {} x {} mm enclosure",
-            (rise * 10.0).round() / 10.0,
-            e.width,
-            e.height,
-            e.depth
-        ));
-        // Too warm: the filter fan that keeps it at the limit, as the project check says.
-        if rise > max
-            && let Some(fan) = wc_core::heat::fan_airflow(total, a, k, max)
-        {
-            note.push_str(&format!(
-                ", over {max} K: fan {} m³/h",
-                wc_core::heat::airflow_shown(fan)
-            ));
-        }
-    }
-    note
+    wc_report::plate_heat_note(
+        &wc_report::Inputs {
+            project,
+            symbols,
+            parts,
+        },
+        panel,
+    )
 }
 
 /// How full the ducts of `panel` are ([`wc_core::wire_length::duct_fill`] with the project's

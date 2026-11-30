@@ -5772,3 +5772,39 @@ fn check_warns_about_an_enclosure_its_plate_s_power_loss_warms_beyond_the_limit(
     p.panels[0].enclosure = Enclosure::new(2000.0, 2000.0, 600.0).ok();
     assert!(found(&p).is_empty(), "{:?}", found(&p));
 }
+
+#[test]
+fn heat_notes_name_each_layout_whose_devices_give_off_heat() {
+    use wc_core::panel::{Enclosure, Panel};
+    let (mut p, s, _) = fixture();
+    let Ok(t9) = DeviceTag::parse("-T9") else {
+        unreachable!("a valid tag")
+    };
+    let mut psu = Part {
+        id: "acme.psu".into(),
+        ..Default::default()
+    };
+    psu.properties.insert("Power loss".into(), "18.5 W".into());
+    let parts = BTreeMap::from([(psu.id.clone(), psu)]);
+    p.devices.entry(t9.clone()).or_default().part = Some("acme.psu".into());
+    let mut hot = Panel::new("p1", "Main", 300.0, 400.0);
+    let Ok(()) = hot.place_device(t9, Point::new(100.0, 100.0), (40.0, 80.0), Rotation::R0) else {
+        unreachable!()
+    };
+    hot.enclosure = Enclosure::new(100.0, 100.0, 100.0).ok();
+    p.panels.push(hot);
+    // A layout with no device that gives off heat has no note.
+    p.panels.push(Panel::new("p2", "Empty", 300.0, 400.0));
+    let i = Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    };
+    assert_eq!(
+        heat_notes(&i),
+        BTreeMap::from([(
+            "p1".to_owned(),
+            "18.5 W power loss  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2.1 m³/h".to_owned()
+        )])
+    );
+}

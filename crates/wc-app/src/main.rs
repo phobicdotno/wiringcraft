@@ -6575,6 +6575,7 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
         networks,
         footprints: wc_pdf::footprints(open.parts.values()),
         cables: wc_core::wire_length::cable_diameters(project, &open.parts),
+        heat: wc_report::heat_notes(&inputs),
         ..Default::default()
     };
     let (bytes, report) = wc_pdf::export(project, &open.symbols, &options);
@@ -6923,6 +6924,11 @@ fn export_drawings_logged(open: &Open, dir: &Path) -> (String, String) {
         panels: open.project.panels.clone(),
         footprints: wc_pdf::footprints(open.parts.values()),
         cables: wc_core::wire_length::cable_diameters(&open.project, &open.parts),
+        heat: wc_report::heat_notes(&wc_report::Inputs {
+            project: &open.project,
+            symbols: &open.symbols,
+            parts: &open.parts,
+        }),
         ..Default::default()
     };
     let (pages, report) = wc_pdf::page_drawings(&open.project, &open.symbols, &options);
@@ -8846,6 +8852,56 @@ mod marking_tests {
         assert_eq!(level_separator, "/");
         assert_eq!(strip.as_deref(), Some("-X1"));
         assert!(!o.dir.join("export").exists(), "nothing written");
+    }
+
+    /// Export PDF and Export drawings print the plate's heat line on the layout's sheet.
+    #[test]
+    fn exports_say_a_layout_s_heat_on_its_sheet() {
+        let (_tmp, mut o) = state::tests::project();
+        let mut psu = wc_core::Part {
+            id: "acme.psu".into(),
+            ..Default::default()
+        };
+        psu.properties.insert("Power loss".into(), "18.5 W".into());
+        o.parts.insert(psu.id.clone(), psu);
+        let Ok(tag) = wc_core::DeviceTag::parse("-T1") else {
+            unreachable!("a valid tag")
+        };
+        o.project.devices.entry(tag.clone()).or_default().part = Some("acme.psu".into());
+        let mut panel = wc_core::panel::Panel::new("main", "Main", 600.0, 400.0);
+        let placed = panel.place_device(
+            tag,
+            wc_core::geom::Point::new(100.0, 100.0),
+            (40.0, 80.0),
+            wc_core::geom::Rotation::R0,
+        );
+        assert_eq!(placed, Ok(()));
+        panel.enclosure = wc_core::panel::Enclosure::new(100.0, 100.0, 100.0).ok();
+        o.project.panels.push(panel);
+        let note = "18.5 W power loss  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2.1 m³/h";
+
+        let pdf = o.dir.join("out.pdf");
+        let msg = export_pdf_to(&o, &[], &pdf);
+        assert!(msg.starts_with("Exported "), "{msg}");
+        let hex: String = note
+            .chars()
+            .map(|c| match c {
+                '·' => "B7".to_owned(),
+                '³' => "B3".to_owned(),
+                c => format!("{:02X}", c as u32),
+            })
+            .collect();
+        let bytes = std::fs::read(&pdf).unwrap_or_default();
+        assert!(
+            String::from_utf8_lossy(&bytes).contains(&format!("<{hex}> Tj")),
+            "the PDF sheet lacks the heat line"
+        );
+
+        let own = o.dir.join("export").join("drawings");
+        let msg = export_drawings_to(&o, &own);
+        assert!(msg.starts_with("Exported "), "{msg}");
+        let svg = std::fs::read_to_string(own.join("panel-Main.svg")).unwrap_or_default();
+        assert!(svg.contains(note), "the SVG drawing lacks the heat line");
     }
 
     #[test]

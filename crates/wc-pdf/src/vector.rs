@@ -193,6 +193,7 @@ fn drawings(
             panel,
             &options.footprints,
             &options.cables,
+            options.heat.get(&panel.id).map_or("", String::as_str),
             &options.date,
         );
         out.push(PageDrawing {

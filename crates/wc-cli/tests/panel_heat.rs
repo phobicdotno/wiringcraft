@@ -168,3 +168,51 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
     assert!(err.to_string().contains("no panel \"other\""), "{err}");
     Ok(())
 }
+
+/// The plate's heat line is printed on its PDF sheet and drawn on its SVG drawing.
+#[test]
+fn a_layout_s_sheet_and_drawing_say_its_heat() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("p");
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("new")
+        .arg(&dir)
+        .arg("--no-git")
+        .status()?;
+    assert!(status.success());
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("parts"))?;
+    std::fs::write(
+        lib.join("parts/acme.psu.json"),
+        r#"{"id": "acme.psu", "manufacturer": "Acme", "order_number": "PSU", "properties": {"Power loss": "18.5 W"}}"#,
+    )?;
+    run(&dir, &["lib", "add", "mine", "folder", lib.to_str().ok_or("path")?])?;
+    run(&dir, &["device", "--part", "acme.psu", "--", "-T1"])?;
+    run(&dir, &["panel", "new", "main", "--width", "600", "--height", "400"])?;
+    run(&dir, &["panel", "device", "main", "-T1", "--at", "100,100"])?;
+    run(&dir, &["panel", "enclosure", "main", "100x100x100"])?;
+    let note = "18.5 W power loss  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2.1 m³/h";
+
+    // The PDF writes it with the font's WinAnsi codes, as hex.
+    let pdf = tmp.path().join("out.pdf");
+    run(&dir, &["pdf", pdf.to_str().ok_or("path")?])?;
+    let hex: String = note
+        .chars()
+        .map(|c| match c {
+            '·' => "B7".to_owned(),
+            '³' => "B3".to_owned(),
+            c => format!("{:02X}", c as u32),
+        })
+        .collect();
+    let bytes = std::fs::read(&pdf)?;
+    assert!(
+        String::from_utf8_lossy(&bytes).contains(&format!("<{hex}> Tj")),
+        "the PDF sheet lacks the heat line"
+    );
+
+    let out = tmp.path().join("drawings");
+    run(&dir, &["drawing", out.to_str().ok_or("path")?, "--format", "svg"])?;
+    let svg = std::fs::read_to_string(out.join("panel-main.svg"))?;
+    assert!(svg.contains(note), "the SVG drawing lacks the heat line");
+    Ok(())
+}
