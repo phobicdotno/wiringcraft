@@ -7,8 +7,8 @@ Read and follow `AGENTS.md` and `CONTRIBUTING.md`. The points below come first a
 Commit as the account you push with, never under another name:
 
 ```sh
-git config user.name phobicdotno
-git config user.email 16991101+phobicdotno@users.noreply.github.com
+git config user.name "$(gh api user --jq .login)"
+git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
 ```
 
 Check it after the first commit with `git log -1 --format='%an <%ae>'`. A commit with another author

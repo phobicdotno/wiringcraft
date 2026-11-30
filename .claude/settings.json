@@ -10,7 +10,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = \"true\" ]; then git config user.name phobicdotno && git config user.email 16991101+phobicdotno@users.noreply.github.com; fi; exit 0"
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = \"true\" ]; then who=$(gh api user --jq '\"\\(.login) \\(.id)\"' 2>/dev/null) && [ -n \"$who\" ] && git config user.name \"${who% *}\" && git config user.email \"${who#* }+${who% *}@users.noreply.github.com\"; fi; exit 0"
           }
         ]
       }
