@@ -2298,16 +2298,9 @@ impl App {
                 }
             }
             Action::NewPanel => {
-                open.checkpoint();
-                let n = (1..)
-                    .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
-                    .unwrap_or(1);
-                let panel = wc_core::panel::Panel::with_rails(format!("panel{n}"), format!("Panel {n}"), 600.0, 800.0);
-                open.project.panels.push(panel);
-                open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
-                self.ed.panel = open.project.panels.iter().position(|p| p.id == format!("panel{n}"));
-                self.ed.panel_pick = None;
-                self.ed.view.fit = true;
+                add_panel(open, &mut self.ed, |id, n| {
+                    wc_core::panel::Panel::with_rails(id, format!("Panel {n}"), 600.0, 800.0)
+                });
                 self.ed.message = "New panel layout. Page menu → Arrange devices puts the devices on its rails.".into();
             }
             Action::ArrangePanel => {
@@ -2350,18 +2343,9 @@ impl App {
             }
             Action::CopyPanel => {
                 if let Some(from) = self.ed.panel.and_then(|pi| open.project.panels.get(pi)).cloned() {
-                    open.checkpoint();
-                    let n = (1..)
-                        .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
-                        .unwrap_or(1);
-                    let id = format!("panel{n}");
-                    open.project
-                        .panels
-                        .push(from.copy_as(id.clone(), format!("{} (copy)", from.name)));
-                    open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
-                    self.ed.panel = open.project.panels.iter().position(|p| p.id == id);
-                    self.ed.panel_pick = None;
-                    self.ed.view.fit = true;
+                    add_panel(open, &mut self.ed, |id, _| {
+                        from.copy_as(id, format!("{} (copy)", from.name))
+                    });
                     self.ed.message = format!(
                         "Copied {} without its devices. Page menu → Arrange devices puts devices on its rails.",
                         from.name
@@ -6531,6 +6515,21 @@ fn focus_on_open(ui: &egui::Ui, field: &egui::Response) {
 /// entered first.
 fn saves_project(a: Action) -> bool {
     matches!(a, Action::Save | Action::SaveAs | Action::NewProject)
+}
+
+/// Add the panel layout `make` builds from a free id (`panel<n>`) and its `n`, as one undo
+/// step, and show it: New panel layout and Copy panel layout.
+fn add_panel(open: &mut Open, ed: &mut Editor, make: impl FnOnce(String, usize) -> wc_core::panel::Panel) {
+    open.checkpoint();
+    let n = (1..)
+        .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
+        .unwrap_or(1);
+    let id = format!("panel{n}");
+    open.project.panels.push(make(id.clone(), n));
+    open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
+    ed.panel = open.project.panels.iter().position(|p| p.id == id);
+    ed.panel_pick = None;
+    ed.view.fit = true;
 }
 
 /// A value typed in a field (a Properties field, say) is entered when the field is left or on
