@@ -6383,6 +6383,7 @@ fn report_title(k: wc_report::Kind) -> &'static str {
         wc_report::Kind::Networks => "Networks",
         wc_report::Kind::CutList => "Cut list",
         wc_report::Kind::DuctFill => "Duct fill",
+        wc_report::Kind::RailFill => "Rail fill",
         wc_report::Kind::PowerLoss => "Power loss",
     }
 }
@@ -11235,11 +11236,11 @@ mod nudge_tests {
         use wc_report::Kind;
         let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
         let o = app.open.as_mut().unwrap();
-        // Every report but the cut list, the duct fill and the power loss, which print only when
+        // Every report but the cut list, the duct and rail fill and the power loss, which print only when
         // named.
         let unnamed: Vec<Kind> = Kind::ALL
             .into_iter()
-            .filter(|k| !matches!(k, Kind::CutList | Kind::DuctFill | Kind::PowerLoss))
+            .filter(|k| !matches!(k, Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PowerLoss))
             .collect();
         assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
         let before = o.project.clone();
@@ -11270,6 +11271,7 @@ mod nudge_tests {
             "all".into(),
             "cut-list".into(),
             "duct-fill".into(),
+            "rail-fill".into(),
             "power-loss".into(),
         ]);
         assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
