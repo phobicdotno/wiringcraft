@@ -1665,6 +1665,86 @@ fn a_panel_layout_is_drawn_for_svg_and_dxf_with_its_plate_outline() {
 }
 
 #[test]
+fn a_panel_page_marks_how_full_each_duct_is() {
+    use wc_core::panel::{Panel, PanelItem};
+    use wc_core::project::{Endpoint, PlacedSymbol, Wire};
+    let tag = |t: &str| {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        tag
+    };
+    let mut project = Project::new("x");
+    let mut sheet = Page::new("p1", "1", "Control");
+    for (id, t) in [("s1", "-K1"), ("s2", "-K2")] {
+        sheet.symbols.push(PlacedSymbol {
+            id: id.into(),
+            symbol: "wc.coil".into(),
+            at: Point::default(),
+            rotation: Default::default(),
+            mirror: false,
+            tag: Some(tag(t)),
+        });
+    }
+    sheet.wires.push(Wire {
+        id: "w1".into(),
+        from: Endpoint::Pin {
+            item: "s1".into(),
+            pin: "A1".into(),
+        },
+        to: Endpoint::Pin {
+            item: "s2".into(),
+            pin: "A1".into(),
+        },
+        via: vec![],
+        number: None,
+        potential: None,
+        cable: None,
+        route: Default::default(),
+        spec: wc_core::WireSpec {
+            section: Some("95 mm²".into()),
+            ..Default::default()
+        },
+    });
+    project.pages.push(sheet);
+    // 5 mm deep: the top duct, 40 mm across, holds 200 mm² and the wire takes 269 (134 %); the
+    // bottom one has no wires and says nothing.
+    project.meta.duct_depth = Some(5.0);
+    let mut panel = Panel::new("main", "Cabinet", 600.0, 800.0);
+    for (t, x) in [("-K1", 100.0), ("-K2", 400.0)] {
+        panel.items.push(PanelItem::Device {
+            tag: tag(t),
+            at: Point::new(x, 100.0),
+            width: 45.0,
+            height: 85.0,
+            rotation: wc_core::geom::Rotation::R0,
+        });
+    }
+    for y in [0.0, 760.0] {
+        panel.items.push(PanelItem::Duct {
+            min: Point::new(0.0, y),
+            max: Point::new(600.0, y + 40.0),
+        });
+    }
+    project.panels.push(panel.clone());
+    let page = Page::new("panel-main", "P1", "Cabinet");
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let marks: Vec<&str> = drawn
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            writer::Prim::Text { text, .. } if text.ends_with('%') => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks, ["134%"]);
+    // Over the limit, in red.
+    let at = drawn.ops.find(&writer::pdf_text("134%")).unwrap_or(0);
+    let colour = drawn.ops[..at].lines().rev().find(|l| l.ends_with(" rg"));
+    assert_eq!(colour, Some("0.800 0.100 0.100 RG 0.800 0.100 0.100 rg"));
+}
+
+#[test]
 fn devices_with_the_same_product_part_are_labelled_with_their_full_tags() {
     use wc_core::panel::{Panel, PanelItem};
     let mut panel = Panel::new("main", "Cabinet", 600.0, 800.0);

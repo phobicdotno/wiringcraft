@@ -1666,8 +1666,8 @@ pub fn draw_card_page(
 }
 
 /// One panel layout page: frame and title block, the mounting plate scaled to fit the drawing
-/// area with its ducts (hatched grey), DIN rails and device footprints labelled with their
-/// tags, and the scale and plate size under it.
+/// area with its ducts (hatched grey, each with wires along it marked with how full it is), DIN
+/// rails and device footprints labelled with their tags, and the scale and plate size under it.
 pub fn draw_panel_page(
     project: &Project,
     page: &Page,
@@ -1718,6 +1718,38 @@ pub fn draw_panel_page(
             }
             PanelItem::Device { .. } => {}
         }
+    }
+    // How full each duct with wires along it is, at its middle where there is room; red beyond
+    // the limit, as the app shows it.
+    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth());
+    let ducts = panel.items.iter().filter_map(|item| match item {
+        PanelItem::Duct { .. } => Some(item.bounds()),
+        _ => None,
+    });
+    for (n, (min, max)) in ducts.enumerate() {
+        let Some(f) = fills.iter().find(|f| f.duct == n + 1 && f.wires > 0) else {
+            continue;
+        };
+        let (across, along) = {
+            let (dw, dh) = ((max.x - min.x) * k, (max.y - min.y) * k);
+            (dw.min(dh), dw.max(dh))
+        };
+        let size = 2.0;
+        if across < size * 1.2 || along < size * 4.0 {
+            continue;
+        }
+        if f.fill() > wc_core::wire_length::DUCT_FULL {
+            pen.colour(0.8, 0.1, 0.1);
+        } else {
+            pen.colour(0.3, 0.3, 0.3);
+        }
+        let (cx, cy) = p((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
+        pen.text(
+            (cx, cy + size / 2.0),
+            size,
+            1,
+            &format!("{}%", (f.fill() * 100.0).round()),
+        );
     }
     pen.colour(0.0, 0.0, 0.0);
     pen.width(0.35);

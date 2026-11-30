@@ -84,7 +84,8 @@ a PDF report page). Cable cores count as wires of their own. Ducts are usually f
 above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (as deep
 as the project's depth, else 60 mm). In the app, each duct with wires along it shows how full it is (red, and tinted, beyond
 70 %), and a picked duct shows its wires and how full it is in the line at the bottom of the
-panel view.
+panel view. The panel layout pages in the PDF (and their SVG and DXF drawings) mark each duct
+the same way, in red beyond 70 %.
 
 ## Devices come from the schematic
 
