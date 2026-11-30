@@ -57,6 +57,15 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
     );
     let out = run(&dir, &["panel", "heat", "--enclosure", "600 X 800 X 250", "--k", "3.7"])?;
     assert!(out.ends_with(", 3.5 K warmer inside\n"), "{out}");
+    // In 100 x 100 x 100 mm (0.05 m²): 67.3 K, more than 20 K; the walls give off 5.5 W of it at
+    // 20 K, a fan the other 13 W: 3.1 x 13 / 20 = 2.0 m³/h.
+    let out = run(&dir, &["panel", "heat", "--enclosure", "100x100x100"])?;
+    assert!(
+        out.ends_with(
+            "main\tenclosure\t100 x 100 x 100 mm, 0.05 m², 67.3 K warmer inside, more than 20 K: a fan of 2 m³/h keeps it at 20 K\n"
+        ),
+        "{out}"
+    );
     // Kept with the layout, it is the default; --enclosure still wins.
     assert_eq!(run(&dir, &["panel", "enclosure", "main"])?, "no enclosure set\n");
     assert_eq!(

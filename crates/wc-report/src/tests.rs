@@ -5743,7 +5743,7 @@ fn check_warns_about_an_enclosure_its_plate_s_power_loss_warms_beyond_the_limit(
     assert_eq!(
         found(&p),
         [
-            "panel Main: its 300 x 400 x 200 mm enclosure gets 122.9 K warmer inside from 300.0 W power loss, more than 20 K; use a larger enclosure or a fan (see panel heat)"
+            "panel Main: its 300 x 400 x 200 mm enclosure gets 122.9 K warmer inside from 300.0 W power loss, more than 20 K; use a larger enclosure or a fan of at least 38.9 m³/h (see panel heat)"
         ]
     );
     // 300 W in 2000 x 2000 x 600 mm: 11.04 m², 4.9 K.

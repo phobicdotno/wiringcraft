@@ -161,6 +161,16 @@ pub fn temperature_rise(watts: f64, surface: f64, k: f64) -> Option<f64> {
     (surface > 0.0 && k > 0.0 && surface.is_finite() && k.is_finite()).then(|| watts / (k * surface))
 }
 
+/// How much air (m³/h) a filter fan must blow through an enclosure with `surface` m² of
+/// effective cooling surface and `k` W/(m²·K) to keep it no more than `rise` K warmer inside
+/// than outside when `watts` are given off inside: `3.1 · (watts − k · surface · rise) / rise`,
+/// 3.1 m³·K/(W·h) being what air carries off at sea level; 0 when the walls give off enough on
+/// their own. `None` for a surface, `k` or rise not above 0.
+pub fn fan_airflow(watts: f64, surface: f64, k: f64, rise: f64) -> Option<f64> {
+    let walls = temperature_rise(1.0, surface, k).map(|per_watt| rise / per_watt)?;
+    (rise > 0.0 && rise.is_finite()).then(|| (3.1 * (watts - walls) / rise).max(0.0))
+}
+
 fn device_heat(
     project: &Project,
     parts: &BTreeMap<String, Part>,
@@ -228,6 +238,18 @@ mod tests {
         for key in LOSS_KEYS {
             assert_eq!(power_loss(&part("a", &format!("{key} W"), "4").1), Some(4.0), "{key}");
         }
+    }
+
+    #[test]
+    fn a_fan_carries_off_what_the_walls_do_not() {
+        // 300 W in 0.444 m² of steel kept at 20 K: the walls give off 48.84 W, the fan the
+        // other 251.16 W, 3.1 x 251.16 / 20 = 38.93 m³/h.
+        let v = fan_airflow(300.0, 0.444, STEEL_K, 20.0).unwrap_or_default();
+        assert!((v - 38.93).abs() < 0.01, "{v}");
+        assert_eq!(fan_airflow(40.0, 0.444, STEEL_K, 20.0), Some(0.0));
+        assert_eq!(fan_airflow(300.0, 0.0, STEEL_K, 20.0), None);
+        assert_eq!(fan_airflow(300.0, 0.444, STEEL_K, 0.0), None);
+        assert_eq!(fan_airflow(300.0, 0.444, 0.0, 20.0), None);
     }
 
     #[test]
