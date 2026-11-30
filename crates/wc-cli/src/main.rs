@@ -3252,7 +3252,8 @@ fn run(mut cli: Cli) -> Res<()> {
     // Under the project lock, so a run still writing is never undone. `new` makes a project
     // elsewhere and `inspect` reads only an archive: the folder `-C` names is not their project.
     if !matches!(cli.cmd, Cmd::New { .. } | Cmd::Inspect { .. })
-        && let Some(note) = undo_stopped_box_edit(dir)?
+        && let Some(note) =
+            undo_stopped_box_edit_unless_held(dir, output_guard().is_some_and(|g| g.holds(dir).unwrap_or(true)))?
     {
         // A warning that cannot be shown does not stop the command.
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("warning: {note}\n").as_bytes());
@@ -6995,6 +6996,27 @@ fn parse_journal(dir: &Path, bytes: &[u8]) -> Option<run::Written> {
             None => None,
         };
         files.push((parts.iter().fold(dir.to_path_buf(), |p, part| p.join(part)), before));
+    }
+}
+
+/// [`undo_stopped_box_edit`], unless someone else holds a page of the project in a shared
+/// session (`held`, the app names the project in [`wc_core::guard::GUARD_ENV`]): putting the
+/// files back would write pages that are read-only there (#1984). Then a journal left behind
+/// stops the command instead, so it neither writes nor reads the half-written project.
+fn undo_stopped_box_edit_unless_held(dir: &Path, held: bool) -> Res<Option<String>> {
+    if !held {
+        return undo_stopped_box_edit(dir);
+    }
+    let path = dir.join(BOX_EDIT_JOURNAL);
+    match std::fs::symlink_metadata(&path) {
+        Err(x) if x.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(x) => Err(format!("{}: {x}", escape_field(&path.display().to_string()))),
+        Ok(_) => Err(format!(
+            "{} is there: a box-edit run on this project stopped half way or is still writing, and someone \
+             has a page open in the shared session, so its files are not put back now; run the command again \
+             once nobody else has a page open",
+            escape_field(&path.display().to_string())
+        )),
     }
 }
 

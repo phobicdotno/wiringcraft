@@ -112,3 +112,72 @@ fn a_drawing_folder_in_the_project_is_refused_before_it_is_made() -> TestResult 
     assert!(!project.join("exports").exists());
     Ok(())
 }
+
+/// A box-edit journal naming `project.toml` with `before` as its bytes, as a run that stopped
+/// half way leaves it.
+fn stopped_box_edit(project: &Path, before: &[u8]) -> std::io::Result<()> {
+    let name = "project.toml";
+    let mut journal = b"wiringcraft box-edit journal 2\n".to_vec();
+    journal.extend_from_slice(format!("{} {}\n", name.len(), before.len()).as_bytes());
+    journal.extend_from_slice(name.as_bytes());
+    journal.extend_from_slice(before);
+    journal.extend_from_slice(b"end 1\n");
+    std::fs::write(project.join(".box-edit.journal"), journal)
+}
+
+/// A command that only reads, run while someone holds a page (#1984): a stopped box-edit is not
+/// put back under the session, and the command stops instead of reading the half-written files.
+#[test]
+fn a_stopped_box_edit_is_not_put_back_while_a_page_is_held() -> TestResult {
+    let tmp = new_project()?;
+    let project = tmp.path().join("p");
+    let target = project.join("project.toml");
+    let now = std::fs::read(&target)?;
+    let mut before = now.clone();
+    before.extend_from_slice(b"\n# before the box-edit\n");
+    stopped_box_edit(&project, &before)?;
+    let check = |guard: Option<&Path>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"));
+        cmd.arg("-C").arg(&project).arg("check");
+        match guard {
+            Some(g) => cmd.env(wc_core::guard::GUARD_ENV, g),
+            None => cmd.env_remove(wc_core::guard::GUARD_ENV),
+        };
+        cmd.output()
+    };
+    let out = check(Some(&project))?;
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("shared session") && err.contains("box-edit"), "{err}");
+    assert_eq!(std::fs::read(&target)?, now);
+    assert!(project.join(".box-edit.journal").exists());
+    // Once nobody holds a page, the next run puts the file back.
+    let out = check(None)?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("box-edit"), "{err}");
+    assert_eq!(std::fs::read(&target)?, before);
+    assert!(!project.join(".box-edit.journal").exists());
+    Ok(())
+}
+
+/// A guard naming another project leaves this project's recovery as it was.
+#[test]
+fn a_guard_on_another_project_does_not_stop_the_recovery() -> TestResult {
+    let tmp = new_project()?;
+    let project = tmp.path().join("p");
+    let other = tempfile::tempdir()?;
+    let target = project.join("project.toml");
+    let mut before = std::fs::read(&target)?;
+    before.extend_from_slice(b"\n# before the box-edit\n");
+    stopped_box_edit(&project, &before)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&project)
+        .arg("check")
+        .env(wc_core::guard::GUARD_ENV, other.path())
+        .output()?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("shared session"), "{err}");
+    assert_eq!(std::fs::read(&target)?, before);
+    Ok(())
+}
