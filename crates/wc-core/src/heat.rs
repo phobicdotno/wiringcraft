@@ -171,6 +171,12 @@ pub fn fan_airflow(watts: f64, surface: f64, k: f64, rise: f64) -> Option<f64> {
     (rise > 0.0 && rise.is_finite()).then(|| (3.1 * (watts - walls) / rise).max(0.0))
 }
 
+/// `m3h` rounded up to 0.1, as a fan's airflow is shown, so a fan that is needed is never shown
+/// as 0 m³/h.
+pub fn airflow_shown(m3h: f64) -> f64 {
+    (m3h * 10.0).ceil() / 10.0
+}
+
 fn device_heat(
     project: &Project,
     parts: &BTreeMap<String, Part>,
@@ -247,6 +253,10 @@ mod tests {
         let v = fan_airflow(300.0, 0.444, STEEL_K, 20.0).unwrap_or_default();
         assert!((v - 38.93).abs() < 0.01, "{v}");
         assert_eq!(fan_airflow(40.0, 0.444, STEEL_K, 20.0), Some(0.0));
+        // Shown rounded up to 0.1, so a fan that is needed is never shown as 0.
+        assert_eq!(airflow_shown(0.0248), 0.1);
+        assert_eq!(airflow_shown(2.015), 2.1);
+        assert_eq!(airflow_shown(0.0), 0.0);
         assert_eq!(fan_airflow(300.0, 0.0, STEEL_K, 20.0), None);
         assert_eq!(fan_airflow(300.0, 0.444, STEEL_K, 0.0), None);
         assert_eq!(fan_airflow(300.0, 0.444, 0.0, 20.0), None);

@@ -649,7 +649,7 @@ fn cached_heat_note(open: &Open, ed: &mut Editor, panel: &wc_core::panel::Panel)
 
 /// The heat the devices on `panel` give off, as `panel heat` adds it up: "21.5 W power loss (2
 /// without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the layout
-/// has a usable enclosure (and ", over 20 K: fan 2 m³/h" when it gets too warm without one,
+/// has a usable enclosure (and ", over 20 K: fan 2.1 m³/h" when it gets too warm without one,
 /// [`wc_core::heat::fan_airflow`]); nothing when no device's parts give a power loss.
 fn heat_note(
     project: &wc_core::Project,
@@ -687,7 +687,10 @@ fn heat_note(
         if rise > max
             && let Some(fan) = wc_core::heat::fan_airflow(total, a, k, max)
         {
-            note.push_str(&format!(", over {max} K: fan {} m³/h", (fan * 10.0).round() / 10.0));
+            note.push_str(&format!(
+                ", over {max} K: fan {} m³/h",
+                wc_core::heat::airflow_shown(fan)
+            ));
         }
     }
     note
@@ -1267,12 +1270,12 @@ mod tests {
             heat_note(&project, &symbols, &parts, &panel),
             "18.5 W power loss (2 without one)  ·  +2.3 K inside its 600 x 800 x 250 mm enclosure"
         );
-        // 100 x 100 x 100 mm: 0.05 m², 67.3 K; a fan carries off 18.5 - 5.5 W: 2 m³/h.
+        // 100 x 100 x 100 mm: 0.05 m², 67.3 K; a fan carries off 18.5 - 5.5 W: 2.015 m³/h, shown 2.1.
         let mut small = panel.clone();
         small.enclosure = wc_core::panel::Enclosure::new(100.0, 100.0, 100.0).ok();
         assert_eq!(
             heat_note(&project, &symbols, &parts, &small),
-            "18.5 W power loss (2 without one)  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2 m³/h"
+            "18.5 W power loss (2 without one)  ·  +67.3 K inside its 100 x 100 x 100 mm enclosure, over 20 K: fan 2.1 m³/h"
         );
         // The panel view paints it on its own line when nothing is picked.
         let (_tmp, mut open) = crate::state::tests::project();

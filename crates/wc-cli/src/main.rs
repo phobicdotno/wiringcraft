@@ -3597,7 +3597,7 @@ fn run(mut cli: Cli) -> Res<()> {
                                 Some(v) if rise > max => {
                                     format!(
                                         ", more than {max} K: a fan of {} m³/h keeps it at {max} K",
-                                        (v * 10.0).round() / 10.0
+                                        wc_core::heat::airflow_shown(v)
                                     )
                                 }
                                 _ => String::new(),

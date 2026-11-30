@@ -128,9 +128,9 @@ the air). An enclosure against a wall or in a row cools less, so the figure
 is a lower bound there.
 
 When it gets more than 20 K warmer (55 °C inside a 35 °C room, what most devices are rated for),
-the line goes on with the filter fan that keeps it at 20 K: `, more than 20 K: a fan of 38.9 m³/h
+the line goes on with the filter fan that keeps it at 20 K: `, more than 20 K: a fan of 39 m³/h
 keeps it at 20 K`. The fan carries off what the walls do not give off at 20 K: `3.1 · (P − k · A ·
-20) / 20` m³/h, 3.1 being what air carries off at sea level. Take a fan rated above that, as its
+20) / 20` m³/h, 3.1 being what air carries off at sea level, rounded up to 0.1 so a fan that is needed never shows as 0. Take a fan rated above that, as its
 filter and the air in front of it slow it down.
 
 `wiringcraft-cli panel enclosure main 600x800x250` keeps the enclosure with the layout (in its
@@ -153,7 +153,7 @@ picked (and how many devices have none), and how many kelvin warmer its enclosur
 layout has one (painted steel, 5.5 W/(m²·K)).
 
 The project check warns about a layout whose enclosure gets more than 20 K warmer inside, with
-the fan it needs, and the panel view's line adds `over 20 K: fan 38.9 m³/h` then.
+the fan it needs, and the panel view's line adds `over 20 K: fan 39 m³/h` then.
 
 The same list is the `power-loss` report (`wiringcraft-cli report power-loss`, the Reports window,
 or a PDF report page when named), with a `Total` row per panel.

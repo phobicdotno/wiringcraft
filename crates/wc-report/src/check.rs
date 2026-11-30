@@ -733,7 +733,7 @@ pub fn check_with_unreadable(
                         rise,
                         heat.total(),
                         wc_core::heat::MAX_RISE,
-                        fan
+                        wc_core::heat::airflow_shown(fan)
                     ),
                 });
             }
