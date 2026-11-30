@@ -1744,13 +1744,15 @@ impl WireSpec {
     }
 
     /// The cross-section in mm², when it can be read: a size in mm² (or a plain number, mm² as
-    /// in EPLAN) above 0, or an AWG gauge (`18 AWG`, `AWG 4`, `1/0 AWG`).
+    /// in EPLAN) above 0, or an AWG gauge (`18 AWG`, `AWG 4`, `1/0 AWG`, `00 AWG`).
     pub fn section_mm2(&self) -> Option<f64> {
         let lower = self.section.as_deref()?.trim().to_lowercase();
         let mm2 = if let Some(n) = lower.strip_suffix("awg").or_else(|| lower.strip_prefix("awg")) {
             let n = n.trim();
             let gauge = match n.strip_suffix("/0") {
                 Some(k) => 1.0 - k.trim().parse::<u8>().ok().filter(|k| *k >= 1)? as f64,
+                // `00`, `000` and `0000` are `2/0`, `3/0` and `4/0`.
+                None if n.len() > 1 && n.chars().all(|c| c == '0') => 1.0 - n.len() as f64,
                 None => n.parse::<u8>().ok()? as f64,
             };
             // The diameter is 0.127 mm * 92^((36 - n) / 39).
@@ -3547,6 +3549,10 @@ mod tests {
         assert!(near(mm2("AWG 10"), 5.26), "{:?}", mm2("AWG 10"));
         assert!(near(mm2("1/0 AWG"), 53.48), "{:?}", mm2("1/0 AWG"));
         assert!(near(mm2("2/0 AWG"), 67.43), "{:?}", mm2("2/0 AWG"));
+        assert_eq!(mm2("00 AWG"), mm2("2/0 AWG"));
+        assert_eq!(mm2("AWG 000"), mm2("3/0 AWG"));
+        assert_eq!(mm2("0000 AWG"), mm2("4/0 AWG"));
+        assert_eq!(mm2("0 AWG"), mm2("1/0 AWG"));
         for bad in ["", "0", "-1 mm²", "thick", "0/0 AWG", "x AWG"] {
             assert_eq!(mm2(bad), None, "{bad}");
         }
