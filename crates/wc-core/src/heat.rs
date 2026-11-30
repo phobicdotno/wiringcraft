@@ -102,25 +102,34 @@ pub fn panel_heat(
         .panels
         .iter()
         .filter(|p| only.is_none_or(|id| p.id == id))
-        .map(|panel| {
-            let mut seen = Vec::new();
-            let devices = panel
-                .items
-                .iter()
-                .filter_map(|item| match item {
-                    PanelItem::Device { tag, .. } if !seen.contains(&tag) => {
-                        seen.push(tag);
-                        Some(device_heat(project, parts, tag, terminals.get(tag).copied()))
-                    }
-                    _ => None,
-                })
-                .collect();
-            PanelHeat {
-                panel: panel.id.clone(),
-                devices,
-            }
-        })
+        .map(|panel| plate_heat(project, parts, panel, terminals))
         .collect()
+}
+
+/// The power the devices on `panel` give off, as [`panel_heat`] counts it, for a layout that
+/// need not be among the project's (one being edited, say).
+pub fn plate_heat(
+    project: &Project,
+    parts: &BTreeMap<String, Part>,
+    panel: &crate::panel::Panel,
+    terminals: &BTreeMap<DeviceTag, u32>,
+) -> PanelHeat {
+    let mut seen = Vec::new();
+    let devices = panel
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            PanelItem::Device { tag, .. } if !seen.contains(&tag) => {
+                seen.push(tag);
+                Some(device_heat(project, parts, tag, terminals.get(tag).copied()))
+            }
+            _ => None,
+        })
+        .collect();
+    PanelHeat {
+        panel: panel.id.clone(),
+        devices,
+    }
 }
 
 /// The heat transfer coefficient of painted sheet steel, W/(m²·K): how many watts each square
