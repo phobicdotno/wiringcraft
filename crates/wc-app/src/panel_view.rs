@@ -607,9 +607,20 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     let hint = match info {
         Some(info) => info,
         None => {
-            let n = p.device_tags().len();
+            // The plate's heat on a line of its own above the hint, so a narrow view does not
+            // cut it off with the hint's instruction.
             let heat = cached_heat_note(open, ed, &p);
-            format!("{n} device(s) on the plate{heat}  ·  Page menu → Arrange devices puts the rest on the rails")
+            if !heat.is_empty() {
+                painter.text(
+                    rect.center_bottom() + Vec2::new(0.0, -28.0),
+                    Align2::CENTER_BOTTOM,
+                    heat,
+                    FontId::proportional(12.0),
+                    t.muted,
+                );
+            }
+            let n = p.device_tags().len();
+            format!("{n} device(s) on the plate  ·  Page menu → Arrange devices puts the rest on the rails")
         }
     };
     painter.text(
@@ -636,9 +647,9 @@ fn cached_heat_note(open: &Open, ed: &mut Editor, panel: &wc_core::panel::Panel)
     note
 }
 
-/// The heat the devices on `panel` give off, as `panel heat` adds it up: "  ·  21.5 W power
-/// loss (2 without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the
-/// layout has a usable enclosure; nothing when no device's parts give a power loss.
+/// The heat the devices on `panel` give off, as `panel heat` adds it up: "21.5 W power loss (2
+/// without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the layout
+/// has a usable enclosure; nothing when no device's parts give a power loss.
 fn heat_note(
     project: &wc_core::Project,
     symbols: &std::collections::BTreeMap<String, wc_core::Symbol>,
@@ -655,7 +666,7 @@ fn heat_note(
         return String::new();
     }
     let total = h.total();
-    let mut note = format!("  ·  {} W power loss", (total * 10.0).round() / 10.0);
+    let mut note = format!("{} W power loss", (total * 10.0).round() / 10.0);
     if h.unknown() > 0 {
         note.push_str(&format!(" ({} without one)", h.unknown()));
     }
@@ -1237,7 +1248,7 @@ mod tests {
         project.devices.entry(tag("-T1")).or_default().part = Some("acme.psu".into());
         assert_eq!(
             heat_note(&project, &symbols, &parts, &panel),
-            "  ·  18.5 W power loss (2 without one)"
+            "18.5 W power loss (2 without one)"
         );
         // 600 x 800 x 250 mm: 1.434 m², 18.5 / (5.5 x 1.434) = 2.3 K.
         panel.enclosure = Some(wc_core::panel::Enclosure {
@@ -1247,8 +1258,42 @@ mod tests {
         });
         assert_eq!(
             heat_note(&project, &symbols, &parts, &panel),
-            "  ·  18.5 W power loss (2 without one)  ·  +2.3 K inside its 600 x 800 x 250 mm enclosure"
+            "18.5 W power loss (2 without one)  ·  +2.3 K inside its 600 x 800 x 250 mm enclosure"
         );
+        // The panel view paints it on its own line when nothing is picked.
+        let (_tmp, mut open) = crate::state::tests::project();
+        open.parts = parts;
+        open.project.devices = project.devices.clone();
+        open.project.panels.push(panel);
+        let mut ed = Editor::default();
+        ed.panel = Some(0);
+        let h = Harness::new();
+        let painted = |ran: &harness::Ran| -> Vec<String> {
+            ran.out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        h.frame(&mut open, &mut ed, Vec::new());
+        let texts = painted(&h.frame(&mut open, &mut ed, Vec::new()));
+        assert!(
+            texts
+                .iter()
+                .any(|t| t == "18.5 W power loss (2 without one)  ·  +2.3 K inside its 600 x 800 x 250 mm enclosure"),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.starts_with("3 device(s) on the plate  ·  ")),
+            "{texts:?}"
+        );
+        // A picked device shows its own line instead.
+        ed.panel_pick = Some(0);
+        let texts = painted(&h.frame(&mut open, &mut ed, Vec::new()));
+        assert!(!texts.iter().any(|t| t.contains("W power loss")), "{texts:?}");
     }
 
     /// Each duct with wires along it says how full it is; one fuller than the limit says so in

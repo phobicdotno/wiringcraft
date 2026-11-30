@@ -140,7 +140,7 @@ main	total	18.5 W (1 device(s) without a power loss)
 main	enclosure	600 x 800 x 250 mm, 1.43 m², 2.3 K warmer inside
 ```
 
-In the app, the line at the bottom of the panel view says the plate's power loss when nothing is
+In the app, a line at the bottom of the panel view says the plate's power loss when nothing is
 picked (and how many devices have none), and how many kelvin warmer its enclosure gets when the
 layout has one (painted steel, 5.5 W/(m²·K)).
 
