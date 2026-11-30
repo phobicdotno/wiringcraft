@@ -16,6 +16,14 @@
 //! column that has it under another prefix. A table without the fields
 //! this needs is skipped with a warning, so one odd table never stops the rest.
 //!
+//! Archives of other SolidWorks Electrical versions key parts and cable types by a GUID kept as
+//! text (`cre_uid`, `car_uid`) instead of a row id, and point at them by `<prefix>_cre_uid`,
+//! `<prefix>_car_uid`; their circuits have no id of their own but a number within their part
+//! (`cae_no`), which terminals name together with the part (`cat_cre_uid`, `cat_cae_no`); and
+//! their blocks are named by `blo_filename` (#1952). Both shapes are read, picked by the columns
+//! each table has. Devices are linked to parts by manufacturer and reference either way, never
+//! by these keys.
+//!
 //! Parts become WiringCraft parts (`<manufacturer>.<reference>` ids, as [`Part::make_id`]
 //! builds them), with their terminals as properties; cable types become parts with their cores;
 //! blocks become symbols (`swe.lib.<block>`) with their connection points as pins, drawn from the
@@ -192,6 +200,23 @@ impl Table {
         found.next().is_none().then_some(first)
     }
 
+    /// The table's own key: `<prefix>_id` (a row number), or `<prefix>_uid` (a GUID as text),
+    /// which archives of other SolidWorks Electrical versions key their catalog rows by
+    /// (`cre_uid`, `car_uid`, #1952). An own column of either kind comes before one found only
+    /// under another prefix. The error names both columns looked for.
+    fn key(&self) -> std::result::Result<Key, String> {
+        let found = |field: &'static str, c: &str| Key {
+            column: c.to_owned(),
+            field,
+        };
+        self.own_field("id")
+            .map(|c| found("id", c))
+            .or_else(|| self.own_field("uid").map(|c| found("uid", c)))
+            .or_else(|| self.field(&["id"]).map(|c| found("id", c)))
+            .or_else(|| self.field(&["uid"]).map(|c| found("uid", c)))
+            .ok_or_else(|| self.missing(&format!("{p}_id or {p}_uid", p = self.prefix)))
+    }
+
     /// The column pointing at a row of `other`: `<prefix>_<other prefix>_id`. The other prefix
     /// is the one the other table's id column carries, then the other table's own when that
     /// differs.
@@ -201,14 +226,16 @@ impl Table {
     /// An id found only under another prefix may as well be a bare foreign key (`ele_id` in a
     /// terminal table), so it is left out only while another candidate is there to take.
     fn link(&self, other: &Table) -> Option<&str> {
-        self.link_from(other, None)
+        self.link_by(other, "id", None)
     }
 
-    /// Like [`Table::link`] for a table whose own id column the caller knows (`id`): that
-    /// column is never the link, even as the only candidate.
-    fn link_from(&self, other: &Table, id: Option<&str>) -> Option<&str> {
+    /// Like [`Table::link`] for a link by `other`'s column `field` (`id`, or `uid` to a table
+    /// keyed by uid, or `no` to a circuit numbered within its part), for a table whose own key
+    /// column the caller may know (`id`): that column is never the link, even as the only
+    /// candidate.
+    fn link_by(&self, other: &Table, field: &str, id: Option<&str>) -> Option<&str> {
         let mut prefixes = Vec::new();
-        if let Some((p, _)) = other.field(&["id"]).and_then(|c| c.split_once('_')) {
+        if let Some((p, _)) = other.field(&[field]).and_then(|c| c.split_once('_')) {
             prefixes.push(p);
         }
         if !prefixes.iter().any(|q| q.eq_ignore_ascii_case(&other.prefix)) {
@@ -216,11 +243,11 @@ impl Table {
         }
         // A table's prefix taken from its `<p>_id` column alone (`ele_id, no, txt`) is not its
         // own: that column is a bare foreign key there, not the table's id.
-        let own_id = self.own_field("id").filter(|c| !self.prefix_only_from(c));
-        let maybe_own_id = self.field(&["id"]);
+        let own_id = self.own_field(field).filter(|c| !self.prefix_only_from(c));
+        let maybe_own_id = self.field(&[field]);
         let mut candidates: Vec<&str> = Vec::new();
         for p in &prefixes {
-            let f = format!("{p}_id");
+            let f = format!("{p}_{field}");
             for c in [self.own_field(&f), self.other_prefix_field_except(&f, own_id)]
                 .into_iter()
                 .flatten()
@@ -272,8 +299,79 @@ impl Table {
 
     /// That this table has no column linking it to `other`, as [`Table::missing`].
     fn missing_link(&self, other: &Table) -> String {
-        self.missing(&format!("{}_{}_id", self.prefix, other.prefix))
+        self.missing_link_by(other, "id")
     }
+
+    /// That this table has no `<prefix>_<other prefix>_<field>` column, as [`Table::missing`].
+    fn missing_link_by(&self, other: &Table, field: &str) -> String {
+        self.missing(&format!("{}_{}_{field}", self.prefix, other.prefix))
+    }
+}
+
+/// A table's own key column: `id` (a number) or `uid` (a GUID), see [`Table::key`].
+struct Key {
+    column: String,
+    field: &'static str,
+}
+
+impl Key {
+    /// The key column as a [`Col`].
+    fn col(&self) -> Col {
+        self.as_col(&self.column)
+    }
+
+    /// Another table's column holding this key (a link to it), read the same way.
+    fn as_col(&self, column: &str) -> Col {
+        Col {
+            column: column.to_owned(),
+            numeric: self.field == "id",
+        }
+    }
+}
+
+/// A column that names a row: a number (an id, a circuit number), or a uid kept as text.
+struct Col {
+    column: String,
+    numeric: bool,
+}
+
+impl Col {
+    fn number(column: &str) -> Self {
+        Self {
+            column: column.to_owned(),
+            numeric: true,
+        }
+    }
+
+    /// The column for SQL: a number as is, a uid as trimmed lower-case text (a blob as hex), so
+    /// two tables spelling one GUID differently still meet.
+    fn sql(&self) -> String {
+        let c = quoted(&self.column);
+        if self.numeric {
+            c
+        } else {
+            format!("LOWER(TRIM(CASE WHEN typeof({c}) = 'blob' THEN hex({c}) ELSE CAST({c} AS TEXT) END))")
+        }
+    }
+
+    /// The value at `i` as a map key. A number column with something else in it, or a NULL,
+    /// makes the row unreadable, as before uids were read.
+    fn get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
+        if self.numeric {
+            r.get::<_, i64>(i).map(|v| v.to_string())
+        } else {
+            r.get::<_, String>(i)
+        }
+    }
+}
+
+/// The map key for a row named by several columns (a part's uid and a circuit number).
+fn joined_key(r: &rusqlite::Row<'_>, cols: &[Col], first: usize) -> rusqlite::Result<String> {
+    let mut parts = Vec::with_capacity(cols.len());
+    for (i, c) in cols.iter().enumerate() {
+        parts.push(c.get(r, first + i)?);
+    }
+    Ok(parts.join("\u{1f}"))
 }
 
 /// `"col"` quoted for SQL; column names come from the database itself.
@@ -292,12 +390,12 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
         warnings.push("the catalog has no tew_catreference table; no parts were read".into());
         return Ok(Vec::new());
     };
-    let (id, reference, maker) = match (
-        refs.need(&["id"]),
+    let (key, reference, maker) = match (
+        refs.key(),
         refs.need(&["reference", "partnumber", "ordernumber"]),
         refs.need(&["manufacturer", "manufacturername"]),
     ) {
-        (Ok(a), Ok(b), Ok(c)) => (a.to_owned(), b.to_owned(), c.to_owned()),
+        (Ok(a), Ok(b), Ok(c)) => (a, b.to_owned(), c.to_owned()),
         (a, b, c) => {
             let why = [a.err(), b.err(), c.err()]
                 .into_iter()
@@ -308,13 +406,14 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
             return Ok(Vec::new());
         }
     };
+    let id = key.col();
     let description = refs.field(&["description", "designation", "label"]).map(text);
     let extras: Vec<(&str, String)> = EXTRA_FIELDS
         .iter()
         .filter_map(|(f, prop)| refs.field(&[f]).map(|c| (*prop, text(c))))
         .collect();
     let mut select = vec![
-        quoted(&id),
+        id.sql(),
         text(&reference),
         text(&maker),
         description.unwrap_or_else(|| "''".into()),
@@ -323,7 +422,7 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
     let q = format!(
         "SELECT {} FROM tew_catreference ORDER BY {}",
         select.join(", "),
-        quoted(&id)
+        quoted(&id.column)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let n_extra = extras.len();
@@ -334,7 +433,7 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
                 props.push(r.get::<_, String>(4 + i)?);
             }
             Ok((
-                r.get::<_, i64>(0)?,
+                id.get(r, 0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
@@ -347,7 +446,7 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
     report.parts_in = rows.len();
     let rows = readable(rows.into_iter(), "catalog part", warnings);
 
-    let terminals = catalog_terminals(conn, &refs, report, warnings)?;
+    let terminals = catalog_terminals(conn, &refs, &key, report, warnings)?;
     let mut by_id: BTreeMap<String, Part> = BTreeMap::new();
     let mut no_reference = 0usize;
     let mut repeated = 0usize;
@@ -399,14 +498,19 @@ pub fn read_catalog(conn: &Connection, report: &mut LibraryReport, warnings: &mu
     Ok(by_id.into_values().collect())
 }
 
-/// Each catalog part's terminals as `Coil: A1 A2; NO: 13 14`, by part row id. Circuits without
-/// a name list their marks only.
+/// Each catalog part's terminals as `Coil: A1 A2; NO: 13 14`, by part key (`key`). Circuits
+/// without a name list their marks only.
+///
+/// A circuit is named by its own id (`ele_id`, its terminals by `ter_ele_id`), or, in catalogs
+/// keyed by uid that number circuits within their part (#1952), by its part and number
+/// (`cae_cre_uid`, `cae_no`; its terminals by `cat_cre_uid`, `cat_cae_no`).
 fn catalog_terminals(
     conn: &Connection,
     refs: &Table,
+    key: &Key,
     report: &mut LibraryReport,
     warnings: &mut Vec<String>,
-) -> Result<BTreeMap<i64, String>> {
+) -> Result<BTreeMap<String, String>> {
     let (Some(elements), Some(terms)) = (
         Table::open(conn, "tew_catelement")?,
         Table::open(conn, "tew_catterminal")?,
@@ -415,26 +519,40 @@ fn catalog_terminals(
             .push("the catalog has no tew_catelement or tew_catterminal table; parts come without terminals".into());
         return Ok(BTreeMap::new());
     };
+    // (the circuit's key columns, its part column, the terminal's key columns, the mark column)
     let found = (|| -> std::result::Result<_, String> {
-        let el_id = elements.need(&["id"])?.to_owned();
-        let el_ref = elements
-            .link_from(refs, Some(&el_id))
-            .ok_or_else(|| elements.missing_link(refs))?
-            .to_owned();
+        let link_to_part = |t: &Table, except: Option<&str>| {
+            t.link_by(refs, key.field, except)
+                .map(|c| key.as_col(c))
+                .ok_or_else(|| t.missing_link_by(refs, key.field))
+        };
+        let t_mark = || terms.need(&["txt", "name", "label", "tag", "mark"]).map(str::to_owned);
+        if let Some(el_id) = elements.field(&["id"]) {
+            let el_ref = link_to_part(&elements, Some(el_id))?;
+            let t_el = terms.link(&elements).ok_or_else(|| terms.missing_link(&elements))?;
+            return Ok((vec![Col::number(el_id)], el_ref, vec![Col::number(t_el)], t_mark()?));
+        }
+        // No circuit id: circuits numbered within their part.
+        let el_no = elements
+            .own_field("no")
+            .ok_or_else(|| elements.missing(&format!("{p}_id or {p}_no", p = elements.prefix)))?;
+        let el_ref = link_to_part(&elements, Some(el_no))?;
+        let t_ref = link_to_part(&terms, None)?;
         let t_el = terms
-            .link(&elements)
-            .ok_or_else(|| terms.missing_link(&elements))?
-            .to_owned();
-        let t_mark = terms.need(&["txt", "name", "label", "tag", "mark"])?.to_owned();
-        Ok((el_id, el_ref, t_el, t_mark))
+            .link_by(&elements, "no", None)
+            .ok_or_else(|| terms.missing_link_by(&elements, "no"))?;
+        let el_key = vec![key.as_col(&el_ref.column), Col::number(el_no)];
+        Ok((el_key, el_ref, vec![t_ref, Col::number(t_el)], t_mark()?))
     })();
-    let (el_id, el_ref, t_el, t_mark) = match found {
+    let (el_key, el_ref, t_key, t_mark) = match found {
         Ok(f) => f,
         Err(why) => {
             warnings.push(format!("parts come without terminals: {why}"));
             return Ok(BTreeMap::new());
         }
     };
+    let sqls = |cols: &[Col]| cols.iter().map(Col::sql).collect::<Vec<_>>().join(", ");
+    let raw = |cols: &[Col]| cols.iter().map(|c| quoted(&c.column)).collect::<Vec<_>>().join(", ");
     let el_name = elements
         .field(&["name", "label", "tag", "type", "description"])
         .map(text)
@@ -442,45 +560,51 @@ fn catalog_terminals(
     let el_order = elements
         .field(&["orderno", "no"])
         .map(quoted)
-        .unwrap_or_else(|| quoted(&el_id));
+        .unwrap_or_else(|| raw(&el_key));
     let t_order = terms
         .field(&["no", "orderno"])
         .map(quoted)
         .unwrap_or_else(|| "rowid".into());
 
+    let n = el_key.len();
     let q = format!(
         "SELECT {}, {}, {el_name} FROM tew_catelement ORDER BY {}, {el_order}, {}",
-        quoted(&el_id),
-        quoted(&el_ref),
-        quoted(&el_ref),
-        quoted(&el_id)
+        sqls(&el_key),
+        el_ref.sql(),
+        quoted(&el_ref.column),
+        raw(&el_key)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let rows = st
         .query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                joined_key(r, &el_key, 0)?,
+                el_ref.get(r, n)?,
+                r.get::<_, String>(n + 1)?,
+            ))
         })
         .map_err(sql)?;
     let elements_read = readable(rows, "catalog circuit", warnings);
 
+    let n = t_key.len();
     let q = format!(
         "SELECT {}, {} FROM tew_catterminal ORDER BY {}, {t_order}",
-        quoted(&t_el),
+        sqls(&t_key),
         text(&t_mark),
-        quoted(&t_el)
+        raw(&t_key)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let rows = st
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .query_map([], |r| Ok((joined_key(r, &t_key, 0)?, r.get::<_, String>(n)?)))
         .map_err(sql)?;
-    let mut marks: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    let mut marks: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (el, mark) in readable(rows, "catalog terminal", warnings) {
         if !mark.is_empty() {
             marks.entry(el).or_default().push(mark);
         }
     }
 
-    let mut out: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (el, part, name) in elements_read {
         let Some(m) = marks.remove(&el) else { continue };
         report.terminals += m.len();
@@ -510,12 +634,12 @@ pub fn read_cable_types(
         warnings.push("no tew_cablereference table; no cable types were read".into());
         return Ok(Vec::new());
     };
-    let (id, reference, maker) = match (
-        cables.need(&["id"]),
+    let (key, reference, maker) = match (
+        cables.key(),
         cables.need(&["reference", "partnumber"]),
         cables.need(&["manufacturer", "manufacturername"]),
     ) {
-        (Ok(a), Ok(b), Ok(c)) => (a.to_owned(), b.to_owned(), c.to_owned()),
+        (Ok(a), Ok(b), Ok(c)) => (a, b.to_owned(), c.to_owned()),
         (a, b, c) => {
             let why = [a.err(), b.err(), c.err()]
                 .into_iter()
@@ -530,18 +654,19 @@ pub fn read_cable_types(
         .field(&["description", "designation", "label"])
         .map(text)
         .unwrap_or_else(|| "''".into());
+    let id = key.col();
     let q = format!(
         "SELECT {}, {}, {}, {description} FROM tew_cablereference ORDER BY {}",
-        quoted(&id),
+        id.sql(),
         text(&reference),
         text(&maker),
-        quoted(&id)
+        quoted(&id.column)
     );
     let mut st = conn.prepare(&q).map_err(sql)?;
     let rows = st
         .query_map([], |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                id.get(r, 0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
@@ -554,15 +679,16 @@ pub fn read_cable_types(
     let rows = readable(rows.into_iter(), "cable type", warnings);
 
     // Cores: (number, colour, cross-section) by cable row.
-    let mut cores: BTreeMap<i64, Vec<(String, String, String)>> = BTreeMap::new();
+    let mut cores: BTreeMap<String, Vec<(String, String, String)>> = BTreeMap::new();
     match Table::open(conn, "tew_cablereferencewire")? {
         None => warnings.push("no tew_cablereferencewire table; cable types come without cores".into()),
-        Some(wires) => match wires.link(&cables) {
+        Some(wires) => match wires.link_by(&cables, key.field, None) {
             None => warnings.push(format!(
                 "cable types come without cores: {}",
-                wires.missing_link(&cables)
+                wires.missing_link_by(&cables, key.field)
             )),
             Some(link) => {
+                let link_col = key.as_col(link);
                 let no = wires.field(&["no", "number", "orderno"]);
                 let colour = wires
                     .field(&["color", "colour"])
@@ -575,7 +701,7 @@ pub fn read_cable_types(
                 let order = no.map(quoted).unwrap_or_else(|| "rowid".into());
                 let q = format!(
                     "SELECT {}, {}, {colour}, {section} FROM tew_cablereferencewire ORDER BY {}, {order}",
-                    quoted(link),
+                    link_col.sql(),
                     no.map(text).unwrap_or_else(|| "''".into()),
                     quoted(link)
                 );
@@ -583,7 +709,7 @@ pub fn read_cable_types(
                 let rows = st
                     .query_map([], |r| {
                         Ok((
-                            r.get::<_, i64>(0)?,
+                            link_col.get(r, 0)?,
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, String>(3)?,
@@ -708,7 +834,10 @@ fn read_named_blocks(
     };
     let found = (|| -> std::result::Result<_, String> {
         let id = blocks.need(&["id"])?.to_owned();
-        let name = blocks.need(&["name", "blockname"])?.to_owned();
+        // Older catalogs name a block `blk_name`; others only by its file (`blo_filename`,
+        // #1952), which is also the name its drawing `Block/<name>.dwg` and the project's
+        // symbols (`sym_blockname`) carry.
+        let name = blocks.need(&["name", "blockname", "filename"])?.to_owned();
         let link = points
             .link(&blocks)
             .ok_or_else(|| points.missing_link(&blocks))?
@@ -1147,3 +1276,6 @@ mod tests;
 
 #[cfg(test)]
 mod edge_tests;
+
+#[cfg(test)]
+mod uid_tests;
