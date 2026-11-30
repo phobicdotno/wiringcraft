@@ -3383,15 +3383,19 @@ fn run(mut cli: Cli) -> Res<()> {
                         None => p.meta.rail_reserve(),
                         Some(r) => check_rail_reserve(r)? / 100.0,
                     };
-                    let mut panels = std::mem::take(&mut p.panels);
-                    let Some(panel) = panels.iter_mut().find(|x| x.id == id) else {
+                    let Some(mut panel) = p.panels.iter().find(|x| x.id == id).cloned() else {
                         return Err(format!("no panel {id:?}"));
                     };
                     // A device whose part copy cannot be read is left off the plate, so the
                     // part is named in a warning rather than left out without a word.
                     let parts = vendored_parts_warning_unreadable(dir, &p);
-                    let done = wc_core::panel::arrange_with_reserve(panel, &p, &parts, location.as_deref(), reserve);
-                    p.panels = panels;
+                    // Arranged on a copy, so the project still has its other layouts and a
+                    // device on one of them is left off.
+                    let done =
+                        wc_core::panel::arrange_with_reserve(&mut panel, &p, &parts, location.as_deref(), reserve);
+                    if let Some(slot) = p.panels.iter_mut().find(|x| x.id == id) {
+                        *slot = panel;
+                    }
                     println!("placed {} device(s): {}", done.placed.len(), done.placed.join(", "));
                     if !done.estimated.is_empty() {
                         eprintln!(
@@ -3401,6 +3405,12 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     if !done.did_not_fit.is_empty() {
                         eprintln!("warning: no room on the rails for: {}", done.did_not_fit.join(", "));
+                    }
+                    if !done.on_other_plates.is_empty() {
+                        warn([format!(
+                            "already on another layout, left off: {}",
+                            done.on_other_plates.join(", ")
+                        )]);
                     }
                 }
                 PanelCmd::Step { id, out } => {

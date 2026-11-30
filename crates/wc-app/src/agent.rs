@@ -3709,28 +3709,32 @@ impl App {
             )),
             "arrange" => {
                 open.checkpoint();
-                let mut panels = std::mem::take(&mut open.project.panels);
-                let done = panels
-                    .get_mut(pi)
-                    .map(|p| {
+                // Arranged on a copy, so the project still has its other layouts and a device
+                // on one of them is left off.
+                let done = match open.project.panels.get(pi).cloned() {
+                    Some(mut p) => {
                         let reserve = open.project.meta.rail_reserve();
-                        wc_core::panel::arrange_with_reserve(p, &open.project, &open.parts, s(v, "location"), reserve)
-                    })
-                    .unwrap_or_default();
-                open.project.panels = panels;
-                Ok(format!(
-                    "Placed {} device(s). Sizes estimated for: {}. Did not fit: {}.",
-                    done.placed.len(),
-                    if done.estimated.is_empty() {
-                        "none".into()
-                    } else {
-                        done.estimated.join(", ")
-                    },
-                    if done.did_not_fit.is_empty() {
-                        "none".into()
-                    } else {
-                        done.did_not_fit.join(", ")
+                        let done = wc_core::panel::arrange_with_reserve(
+                            &mut p,
+                            &open.project,
+                            &open.parts,
+                            s(v, "location"),
+                            reserve,
+                        );
+                        if let Some(slot) = open.project.panels.get_mut(pi) {
+                            *slot = p;
+                        }
+                        done
                     }
+                    None => Default::default(),
+                };
+                let list = |l: &[String]| if l.is_empty() { "none".to_owned() } else { l.join(", ") };
+                Ok(format!(
+                    "Placed {} device(s). Sizes estimated for: {}. Did not fit: {}. Already on another layout: {}.",
+                    done.placed.len(),
+                    list(&done.estimated),
+                    list(&done.did_not_fit),
+                    list(&done.on_other_plates)
                 ))
             }
             "delete" => {

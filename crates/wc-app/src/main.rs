@@ -2315,15 +2315,17 @@ impl App {
                     && pi < open.project.panels.len()
                 {
                     open.checkpoint();
-                    let mut panels = std::mem::take(&mut open.project.panels);
-                    let done = panels
-                        .get_mut(pi)
-                        .map(|p| {
-                            let reserve = open.project.meta.rail_reserve();
-                            wc_core::panel::arrange_with_reserve(p, &open.project, &open.parts, None, reserve)
-                        })
-                        .unwrap_or_default();
-                    open.project.panels = panels;
+                    // Arranged on a copy, so the project still has its other layouts and a
+                    // device on one of them is left off.
+                    let mut done = wc_core::panel::Arranged::default();
+                    if let Some(mut panel) = open.project.panels.get(pi).cloned() {
+                        let reserve = open.project.meta.rail_reserve();
+                        done =
+                            wc_core::panel::arrange_with_reserve(&mut panel, &open.project, &open.parts, None, reserve);
+                        if let Some(slot) = open.project.panels.get_mut(pi) {
+                            *slot = panel;
+                        }
+                    }
                     let mut m = format!("Placed {} device(s) on the rails.", done.placed.len());
                     if !done.estimated.is_empty() {
                         m.push_str(&format!(
@@ -2335,6 +2337,12 @@ impl App {
                         m.push_str(&format!(
                             "\n\nNo room left on the rails for:\n{}",
                             done.did_not_fit.join(", ")
+                        ));
+                    }
+                    if !done.on_other_plates.is_empty() {
+                        m.push_str(&format!(
+                            "\n\nAlready on another panel layout, left off:\n{}",
+                            done.on_other_plates.join(", ")
                         ));
                     }
                     self.dialog = Some(Dialog::Message(m));

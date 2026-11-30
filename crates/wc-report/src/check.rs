@@ -691,6 +691,30 @@ pub fn check_with_unreadable(
             }
         }
     }
+    // A device is mounted once: one on two layouts is named on the later one.
+    let mut first: BTreeMap<&DeviceTag, (usize, String)> = BTreeMap::new();
+    for (n, panel) in p.panels.iter().enumerate() {
+        for it in &panel.items {
+            let wc_core::panel::PanelItem::Device { tag, .. } = it else {
+                continue;
+            };
+            match first.get(tag) {
+                Some((at, other)) if *at != n => out.push(Finding {
+                    severity: Severity::Warning,
+                    page_id: None,
+                    item: None,
+                    message: format!(
+                        "panel {} ({}): {tag} is on panel {other} too; a device is mounted once, so take it off one of them",
+                        panel.name, panel.id
+                    ),
+                }),
+                Some(_) => {}
+                None => {
+                    first.insert(tag, (n, format!("{} ({})", panel.name, panel.id)));
+                }
+            }
+        }
+    }
     // Ducts the wires routed along them fill beyond the usual limit (`panel fill`).
     let cables = wc_core::wire_length::cable_diameters(p, i.parts);
     for f in wc_core::wire_length::duct_fill(p, None, p.meta.duct_depth(), &cables) {

@@ -94,6 +94,8 @@ fn arrange_keeps_a_reserve_on_each_rail() -> TestResult {
             .ok_or("a bad reserve taken")?;
         assert!(err.to_string().contains("below 100"), "{bad}: {err}");
     }
+    // A device is mounted once: the last layout goes, so the next one can take them all.
+    run(&dir, &["panel", "remove", "main"])?;
     run(&dir, &["panel", "new", "other", "--width", "600", "--height", "400"])?;
     let out = run(&dir, &["panel", "arrange", "other"])?;
     assert!(out.starts_with("placed 8 device(s)"), "{out}");
@@ -108,9 +110,11 @@ fn arrange_keeps_a_reserve_on_each_rail() -> TestResult {
         let err = run(&dir, &args).err().ok_or("a bad rail reserve taken")?;
         assert!(err.to_string().contains("below 100"), "{bad:?}: {err}");
     }
+    run(&dir, &["panel", "remove", "other"])?;
     run(&dir, &["panel", "new", "kept", "--width", "600", "--height", "400"])?;
     let out = run(&dir, &["panel", "arrange", "kept"])?;
     assert!(out.starts_with("placed 6 device(s)"), "{out}");
+    run(&dir, &["panel", "remove", "kept"])?;
     run(&dir, &["panel", "new", "full", "--width", "600", "--height", "400"])?;
     let out = run(&dir, &["panel", "arrange", "full", "--reserve", "0"])?;
     assert!(out.starts_with("placed 8 device(s)"), "{out}");
@@ -118,6 +122,7 @@ fn arrange_keeps_a_reserve_on_each_rail() -> TestResult {
         run(&dir, &["panel", "rail-reserve", "--clear"])?.trim(),
         "no rail reserve: 0 %"
     );
+    run(&dir, &["panel", "remove", "full"])?;
     run(&dir, &["panel", "new", "again", "--width", "600", "--height", "400"])?;
     let out = run(&dir, &["panel", "arrange", "again"])?;
     assert!(out.starts_with("placed 8 device(s)"), "{out}");
