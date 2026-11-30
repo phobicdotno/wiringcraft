@@ -5298,9 +5298,9 @@ fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
     );
     assert_eq!(t.title, "Duct fill");
     assert_eq!(t.rows.len(), 1, "{:?}", t.rows);
-    assert_eq!(&t.rows[0][..6], ["Main", "1", "4", "60", "3", "0"]);
+    assert_eq!(&t.rows[0][..7], ["Main", "1", "4", "60", "3", "0", "0"]);
     assert!(
-        one.contains(&format!(" is {}% full", t.rows[0][6])),
+        one.contains(&format!(" is {}% full", t.rows[0][7])),
         "{one} {:?}",
         t.rows
     );
@@ -5309,6 +5309,36 @@ fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
     p.meta.duct_depth = Some(500.0);
     assert!(found(&p).is_empty(), "{:?}", found(&p));
     p.meta.duct_depth = None;
+    assert_eq!(found(&p).len(), 1);
+    // The wires as cores of one cable 12 mm across: 144 of 240 mm², 60 %, no warning.
+    let Ok(cable) = DeviceTag::parse("-W9") else {
+        unreachable!()
+    };
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        w.cable = Some(wc_core::project::CableCore {
+            cable: cable.clone(),
+            core: String::new(),
+        });
+    }
+    p.devices
+        .entry(cable.clone())
+        .or_default()
+        .properties
+        .insert("Outer diameter".into(), "12".into());
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+    let t = build_builtin(
+        Kind::DuctFill,
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+    );
+    assert_eq!(&t.rows[0][4..], ["3", "0", "1", "60"]);
+    p.devices.remove(&cable);
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        w.cable = None;
+    }
     assert_eq!(found(&p).len(), 1);
     // A duct wide enough: no warning.
     if let Some(PanelItem::Duct { max, .. }) = p.panels[0].items.last_mut() {

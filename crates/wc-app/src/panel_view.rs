@@ -429,7 +429,7 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     }
     let hair = Stroke::new(1.0_f32, t.faint);
     let picked_stroke = Stroke::new(2.0_f32, t.selection);
-    let fills = duct_fills(&open.project, open.revision(), ed, &p);
+    let fills = duct_fills(&open.project, &open.parts, open.revision(), ed, &p);
     let mut duct_number = 0;
     for (i, item) in p.items.iter().enumerate() {
         let picked = ed.panel_pick == Some(i);
@@ -600,7 +600,7 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
                 b.y - a.y,
                 a.x,
                 a.y,
-                pick.map(|i| duct_fill_note(&open.project, &p, i)).unwrap_or_default()
+                pick.map(|i| duct_fill_note(&open.project, &open.parts, &p, i)).unwrap_or_default()
             )
         }
     });
@@ -621,6 +621,7 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
 /// duct depth), worked out again only when the project edit `revision` or the panel changed.
 fn duct_fills(
     project: &wc_core::Project,
+    parts: &std::collections::BTreeMap<String, wc_core::Part>,
     revision: u64,
     ed: &mut Editor,
     panel: &wc_core::panel::Panel,
@@ -631,7 +632,8 @@ fn duct_fills(
     {
         return fills.clone();
     }
-    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth());
+    let cables = wc_core::wire_length::cable_diameters(project, parts);
+    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth(), &cables);
     ed.duct_fill = Some((revision, panel.clone(), fills.clone()));
     fills
 }
@@ -645,8 +647,14 @@ fn picked_routes(project: &wc_core::Project, panel: &wc_core::panel::Panel, pick
 }
 
 /// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts as deep as
-/// the project says, else 60 mm): "  ·  3 wire(s), 12% full", or nothing when no wire runs along it.
-fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, index: usize) -> String {
+/// the project says, else 60 mm; cables with an outer diameter in `parts` or their own properties
+/// by it): "  ·  3 wire(s), 12% full", or nothing when no wire runs along it.
+fn duct_fill_note(
+    project: &wc_core::Project,
+    parts: &std::collections::BTreeMap<String, wc_core::Part>,
+    panel: &wc_core::panel::Panel,
+    index: usize,
+) -> String {
     let number = panel
         .items
         .iter()
@@ -654,7 +662,8 @@ fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, ind
         .filter(|it| matches!(it, PanelItem::Duct { .. }))
         .count();
     let depth = project.meta.duct_depth();
-    wc_core::wire_length::duct_fill(project, Some(&panel.id), depth)
+    let cables = wc_core::wire_length::cable_diameters(project, parts);
+    wc_core::wire_length::duct_fill(project, Some(&panel.id), depth, &cables)
         .into_iter()
         .find(|f| f.duct == number && f.wires > 0)
         .map(|f| {
@@ -664,7 +673,16 @@ fn duct_fill_note(project: &wc_core::Project, panel: &wc_core::panel::Panel, ind
             } else {
                 String::new()
             };
-            format!("  ·  {} wire(s), {}% full{over}", f.wires, (f.fill() * 100.0).round())
+            let cables = if f.cables > 0 {
+                format!(", {} cable(s) by outer diameter", f.cables)
+            } else {
+                String::new()
+            };
+            format!(
+                "  ·  {} wire(s){cables}, {}% full{over}",
+                f.wires,
+                (f.fill() * 100.0).round()
+            )
         })
         .unwrap_or_default()
 }
@@ -1082,7 +1100,7 @@ mod tests {
             device("-K2", 300.0),
         ];
         project.panels.push(panel.clone());
-        assert_eq!(duct_fill_note(&project, &panel, 1), "");
+        assert_eq!(duct_fill_note(&project, &Default::default(), &panel, 1), "");
         // A picked device shows its wire's way; a duct shows none.
         let routes = picked_routes(&project, &panel, Some(0));
         assert_eq!(routes.len(), 1);
@@ -1092,18 +1110,43 @@ mod tests {
         assert!(picked_routes(&project, &panel, Some(1)).is_empty());
         assert!(picked_routes(&project, &panel, None).is_empty());
         // 3.5 mm across: 12.25 of 240 mm².
-        assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 5% full");
+        assert_eq!(
+            duct_fill_note(&project, &Default::default(), &panel, 2),
+            "  ·  1 wire(s), 5% full"
+        );
         if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
             spec.section = Some("16 mm²".into());
         }
         // 7.2 mm across: 51.84 of 240 mm².
-        assert_eq!(duct_fill_note(&project, &panel, 2), "  ·  1 wire(s), 22% full");
+        assert_eq!(
+            duct_fill_note(&project, &Default::default(), &panel, 2),
+            "  ·  1 wire(s), 22% full"
+        );
         if let Some(wc_core::project::Wire { spec, .. }) = project.pages[0].wires.first_mut() {
             spec.section = Some("95 mm²".into());
         }
         assert_eq!(
-            duct_fill_note(&project, &panel, 2),
+            duct_fill_note(&project, &Default::default(), &panel, 2),
             "  ·  1 wire(s), 112% full, more than 70% (taken as 60 mm deep)"
+        );
+        // As a core of a cable 10 mm across, from the cable's part: 100 of 240 mm².
+        let cable = tag("-W1");
+        if let Some(w) = project.pages[0].wires.first_mut() {
+            w.cable = Some(wc_core::project::CableCore {
+                cable: cable.clone(),
+                core: "1".into(),
+            });
+        }
+        project.devices.entry(cable).or_default().part = Some("lapp.cable".into());
+        let mut part = wc_core::Part {
+            id: "lapp.cable".into(),
+            ..Default::default()
+        };
+        part.properties.insert("Outer diameter".into(), "10 mm".into());
+        let parts = std::collections::BTreeMap::from([(part.id.clone(), part)]);
+        assert_eq!(
+            duct_fill_note(&project, &parts, &panel, 2),
+            "  ·  1 wire(s), 1 cable(s) by outer diameter, 42% full"
         );
     }
 

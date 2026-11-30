@@ -3560,16 +3560,24 @@ fn run(mut cli: Cli) -> Res<()> {
                         Some(d) => check_depth(d)?,
                         None => p.meta.duct_depth(),
                     };
-                    let fill = wc_core::wire_length::duct_fill(&p, id.as_deref(), depth);
+                    let cables = wc_core::wire_length::cable_diameters(&p, &vendored_parts_warning_unreadable(dir, &p));
+                    let fill = wc_core::wire_length::duct_fill(&p, id.as_deref(), depth, &cables);
                     for f in &fill {
-                        let guessed = if f.guessed > 0 {
-                            format!(
-                                " ({} without a cross-section, {} mm² taken)",
+                        let mut notes = Vec::new();
+                        if f.cables > 0 {
+                            notes.push(format!("{} cable(s) by outer diameter", f.cables));
+                        }
+                        if f.guessed > 0 {
+                            notes.push(format!(
+                                "{} without a cross-section, {} mm² taken",
                                 f.guessed,
                                 wc_core::wire_length::GUESSED_SECTION
-                            )
-                        } else {
+                            ));
+                        }
+                        let guessed = if notes.is_empty() {
                             String::new()
+                        } else {
+                            format!(" ({})", notes.join("; "))
                         };
                         println!(
                             "{}\tduct {}\t{} x {} mm\t{} wire(s){guessed}\t{}% full",
@@ -5093,6 +5101,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     panels: p.panels.clone(),
                     networks,
                     footprints: wc_pdf::footprints(parts.values()),
+                    cables: wc_core::wire_length::cable_diameters(&p, &parts),
                     plc_cards,
                 },
             );
@@ -5187,15 +5196,17 @@ fn run(mut cli: Cli) -> Res<()> {
             // Panel layouts follow the pages, one file each, as their PDF sheets. Picking pages
             // with --page leaves them out: only the named pages are written.
             let panels = if pages.is_empty() { p.panels.clone() } else { Vec::new() };
+            // A part that cannot be read is named in a warning; the others still export.
+            let parts = if panels.is_empty() {
+                Default::default()
+            } else {
+                vendored_parts_warning_unreadable(dir, &p)
+            };
             let options = wc_pdf::Options {
                 pages,
                 date,
-                // A part that cannot be read is named in a warning; the others still export.
-                footprints: if panels.is_empty() {
-                    Default::default()
-                } else {
-                    wc_pdf::footprints(vendored_parts_warning_unreadable(dir, &p).values())
-                },
+                footprints: wc_pdf::footprints(parts.values()),
+                cables: wc_core::wire_length::cable_diameters(&p, &parts),
                 panels,
                 ..Default::default()
             };

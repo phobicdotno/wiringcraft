@@ -36,7 +36,7 @@ fn the_ducts_wires_run_along_are_filled() -> TestResult {
     let k1 = run(&dir, &["place", &page, "wc.coil", "--at", "50,50", "--tag", "-K1"])?;
     let k2 = run(&dir, &["place", &page, "wc.coil", "--at", "100,50", "--tag", "-K2"])?;
     let (k1, k2) = (k1.trim(), k2.trim());
-    run(
+    let w1 = run(
         &dir,
         &[
             "wire",
@@ -47,7 +47,7 @@ fn the_ducts_wires_run_along_are_filled() -> TestResult {
             "2.5 mm²",
         ],
     )?;
-    run(&dir, &["wire", &page, &format!("{k1}:A2"), &format!("{k2}:A2")])?;
+    let w2 = run(&dir, &["wire", &page, &format!("{k1}:A2"), &format!("{k2}:A2")])?;
     run(&dir, &["device", "--description", "Relay", "--", "-K1"])?;
     run(&dir, &["device", "--description", "Relay", "--", "-K2"])?;
     // A plain plate with one duct across the top, and the two devices under it.
@@ -93,5 +93,20 @@ fn the_ducts_wires_run_along_are_filled() -> TestResult {
         .err()
         .ok_or("unknown panel taken")?;
     assert!(err.to_string().contains("no panel \"other\""), "{err}");
+
+    // Both wires as cores of -W1, a cable 10 mm across: it takes 100 of 2400 mm² once.
+    run(&dir, &["wire-set", &page, w1.trim(), w2.trim(), "--cable", "-W1"])?;
+    let mut p = wc_core::store::load(&dir)?;
+    let cable = wc_core::DeviceTag::parse("-W1")?;
+    p.devices
+        .entry(cable)
+        .or_default()
+        .properties
+        .insert("Outer diameter".into(), "10 mm".into());
+    wc_core::store::save(&dir, &p)?;
+    assert_eq!(
+        run(&dir, &["panel", "fill"])?,
+        "main\tduct 1\t40 x 60 mm\t2 wire(s) (1 cable(s) by outer diameter)\t4% full\n"
+    );
     Ok(())
 }

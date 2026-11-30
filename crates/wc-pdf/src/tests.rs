@@ -1728,7 +1728,7 @@ fn a_panel_page_marks_how_full_each_duct_is() {
     }
     project.panels.push(panel.clone());
     let page = Page::new("panel-main", "P1", "Cabinet");
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
     let marks: Vec<&str> = drawn
         .prims
         .iter()
@@ -1738,6 +1738,22 @@ fn a_panel_page_marks_how_full_each_duct_is() {
         })
         .collect();
     assert_eq!(marks, ["134%"]);
+    // As a core of a cable 10 mm across: the cable's 100 mm², 50 %.
+    let mut cabled = project.clone();
+    if let Some(w) = cabled.pages[0].wires.first_mut() {
+        w.cable = Some(wc_core::project::CableCore {
+            cable: tag("-W1"),
+            core: "1".into(),
+        });
+    }
+    let cables = BTreeMap::from([(tag("-W1"), 10.0)]);
+    let in_cable = layout::draw_panel_page(&cabled, &page, 0, 1, &panel, &BTreeMap::new(), &cables, "");
+    assert!(
+        in_cable
+            .prims
+            .iter()
+            .any(|p| matches!(p, writer::Prim::Text { text, .. } if text == "50%"))
+    );
     // Over the limit, in red.
     let at = drawn.ops.find(&writer::pdf_text("134%")).unwrap_or(0);
     let colour = drawn.ops[..at].lines().rev().find(|l| l.ends_with(" rg"));
@@ -1750,7 +1766,7 @@ fn a_panel_page_marks_how_full_each_duct_is() {
         max: Point::new(305.0, 800.0),
     });
     project.panels = vec![panel.clone()];
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
     let turned: Vec<(&str, f64)> = drawn
         .prims
         .iter()
@@ -1780,7 +1796,7 @@ fn devices_with_the_same_product_part_are_labelled_with_their_full_tags() {
     }
     let project = Project::new("x");
     let page = Page::new("panel-main", "P1", "Cabinet");
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
     // The two `-K1` devices print their full tags, so they can be told apart.
     assert!(drawn.ops.contains(&writer::pdf_text("+CAB1-K1")));
     assert!(drawn.ops.contains(&writer::pdf_text("+CAB2-K1")));
@@ -1833,7 +1849,7 @@ fn a_device_with_a_footprint_drawing_is_drawn_with_it_on_the_layout() {
     };
     let page = Page::new("panel-main", "P1", "Cabinet");
     let draw = |footprints: &BTreeMap<String, wc_core::Footprint>| {
-        layout::draw_panel_page(&project, &page, 0, 1, &panel, footprints, "")
+        layout::draw_panel_page(&project, &page, 0, 1, &panel, footprints, &BTreeMap::new(), "")
     };
     let plain = draw(&BTreeMap::new());
     let drawn = draw(&footprints([&part]));
@@ -1892,7 +1908,16 @@ fn a_turned_device_is_drawn_turned_with_its_footprint() {
             height: 100.0,
             rotation,
         });
-        layout::draw_panel_page(&project, &page, 0, 1, &panel, &footprints([&part]), "")
+        layout::draw_panel_page(
+            &project,
+            &page,
+            0,
+            1,
+            &panel,
+            &footprints([&part]),
+            &BTreeMap::new(),
+            "",
+        )
     };
     // Open 2-point paths (the top-edge line) and closed 4-point ones (boxes), as their size on
     // the sheet in mm (width, height).
@@ -4486,7 +4511,7 @@ fn a_long_panel_name_or_card_rack_is_cut_to_the_frame() {
     };
     let long = long.repeat(3);
     let panel = Panel::new("main", &long, 600.0, 800.0);
-    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), "");
+    let drawn = layout::draw_panel_page(&project, &page, 0, 1, &panel, &BTreeMap::new(), &BTreeMap::new(), "");
     let found = ends(&drawn, 2.5, "Main distribution");
     let [(end, text)] = found.as_slice() else {
         unreachable!("one panel caption, got {found:?}")

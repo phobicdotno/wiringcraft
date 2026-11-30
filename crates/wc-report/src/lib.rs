@@ -1212,14 +1212,25 @@ pub fn wire_list(i: &Inputs<'_>) -> Table {
 /// Wires that cannot be measured are left out: the second value counts them.
 /// Duct fill: each wire duct on the panel layouts, by panel and number (as `panel show` numbers
 /// them), with its size, the wires routed along it, how many of those had no cross-section
-/// (1.5 mm² is taken), and how full it is ([`wc_core::wire_length::duct_fill`]), ducts `depth`
-/// mm deep.
+/// (1.5 mm² is taken), the cables taken by their own outer diameter
+/// ([`wc_core::wire_length::cable_diameters`]), and how full it is
+/// ([`wc_core::wire_length::duct_fill`]), ducts `depth` mm deep.
 pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
     let mut t = Table::new(
         "Duct fill",
-        &["Panel", "Duct", "Width", "Depth", "Wires", "No section", "Fill %"],
+        &[
+            "Panel",
+            "Duct",
+            "Width",
+            "Depth",
+            "Wires",
+            "No section",
+            "Cables",
+            "Fill %",
+        ],
     );
-    for f in wc_core::wire_length::duct_fill(i.project, None, depth) {
+    let cables = wc_core::wire_length::cable_diameters(i.project, i.parts);
+    for f in wc_core::wire_length::duct_fill(i.project, None, depth, &cables) {
         let panel = i
             .project
             .panels
@@ -1233,6 +1244,7 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
             format!("{:.0}", f.depth),
             f.wires.to_string(),
             f.guessed.to_string(),
+            f.cables.to_string(),
             format!("{:.0}", f.fill() * 100.0),
         ]);
     }

@@ -192,6 +192,7 @@ fn drawings(
             total,
             panel,
             &options.footprints,
+            &options.cables,
             &options.date,
         );
         out.push(PageDrawing {

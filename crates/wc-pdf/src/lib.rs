@@ -49,6 +49,9 @@ pub struct Options {
     /// Footprint drawings by part id ([`footprints`]): a device whose part has one is drawn
     /// with it on panel layouts instead of a plain box.
     pub footprints: BTreeMap<String, wc_core::Footprint>,
+    /// Cable outer diameters by tag ([`wc_core::wire_length::cable_diameters`]): a cable with
+    /// one counts by it, once, in the duct fill marked on panel layouts.
+    pub cables: BTreeMap<wc_core::DeviceTag, f64>,
     /// PLC cards drawn after the panel layouts, one card per sheet (more for a long card),
     /// with a terminal per channel and the point drawn there (#437).
     pub plc_cards: Vec<wc_report::PlcCardSheet>,
@@ -74,6 +77,7 @@ impl Default for Options {
             panels: Vec::new(),
             networks: Vec::new(),
             footprints: BTreeMap::new(),
+            cables: BTreeMap::new(),
             plc_cards: Vec::new(),
         }
     }
@@ -350,8 +354,16 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
             panel.name.clone(),
         );
         page.size = first_size;
-        let mut drawn =
-            layout::draw_panel_page(project, &page, sheet, total, panel, &options.footprints, &options.date);
+        let mut drawn = layout::draw_panel_page(
+            project,
+            &page,
+            sheet,
+            total,
+            panel,
+            &options.footprints,
+            &options.cables,
+            &options.date,
+        );
         place_logo(&mut drawn, &page);
         report.warnings.extend(unprintable(&page.number, &drawn));
         doc.add_page(
