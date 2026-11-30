@@ -7,6 +7,8 @@ use crate::icons::Icon;
 pub enum Action {
     NewProject,
     Open,
+    /// File > Open archive: a SolidWorks Electrical or EPLAN project file as a new project.
+    OpenArchive,
     ProjectProps,
     PotentialSpecs,
     Translations,
@@ -152,6 +154,7 @@ impl Action {
     pub const ALL: &'static [Action] = &[
         Action::NewProject,
         Action::Open,
+        Action::OpenArchive,
         Action::ProjectProps,
         Action::Translations,
         Action::Save,
@@ -269,6 +272,12 @@ impl Action {
                 "Ctrl+Shift+N",
             ),
             Action::Open => i("Open", "Open a project folder", Icon::Open, "Ctrl+O"),
+            Action::OpenArchive => i(
+                "Open archive",
+                "Open a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, or a zip of it) as a new project next to the file",
+                Icon::Open,
+                "",
+            ),
             Action::ProjectProps => i(
                 "Project properties",
                 "Edit the project's name, title-block fields, locations and revisions",
@@ -891,6 +900,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
             (
                 "Projects and pages",
                 &[
+                    Action::OpenArchive,
                     Action::ImportEplan,
                     Action::ImportSwe,
                     Action::ImportAml,

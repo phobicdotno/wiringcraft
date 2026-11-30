@@ -22,6 +22,12 @@ The path is one of:
 The app's file dialog offers `.elk` and `.zip` files. To import an `.edb` folder directly, use
 the command line.
 
+**File > Open archive** takes the same `.elk` or zip as a new project: it makes a project folder
+next to the file (named after it without `.proj`, with `-2`, `-3`... when that name is taken),
+imports the file into it with the same options dialog and opens it, and removes the folder again
+when the import fails. A zip is taken for an EPLAN project only when it holds `.eod` tables;
+another zip is refused there.
+
 From the folder, only the project tables (`*.eod` files) and `ProjectInfo.xml` are read. EPLAN's
 format is not published: the importer was worked out from sample projects and their PDF
 exports. A project saved by a newer EPLAN version may not be recognised (see the warnings below).
@@ -164,7 +170,8 @@ project as PDF and add it as trace pages with `wiringcraft-cli import pdf`.
 `wiringcraft-cli import swe <path>`, or in the app **File > SolidWorks Electrical project**. The
 path is a project archive (`.tewzip`) or a project database (`tew_project_data.sqlite`). An
 archive can hold several projects; the first is imported unless you pick another, and the import
-says which one it took.
+says which one it took. **File > Open archive** imports a `.tewzip` into a new project made next
+to it, as for EPLAN above.
 
 What comes across:
 

@@ -31,6 +31,11 @@ The import adds to the open project: it never replaces pages, devices or symbols
 already has. To see an import's result on its own, make a new project first and import into it:
 `wiringcraft-cli new pump-import`, then `wiringcraft-cli -C pump-import import swe <path>`.
 
+In the app, **File > Open archive** does that in one step: pick the `.tewzip`, answer the same
+options dialog, and a new project folder is made next to the archive (named after it without
+`.proj`, with `-2`, `-3`... when that name is taken), the archive is imported into it and it
+opens. When the import fails the folder is removed again, so nothing is left next to the file.
+
 ### Pages
 
 - Schematic, line-diagram, mixed schematic, P&ID and fluid pages are rebuilt as drawn. They keep

@@ -28,6 +28,12 @@ The folder is also a git repository with one version, "New project". It starts w
 
 In the app: New project (Ctrl+Shift+N).
 
+To start from an existing SolidWorks Electrical archive (`.tewzip`) or EPLAN project (`.elk`, or a
+zip of its `.edb` folder) instead, the app's File > Open archive takes the file: it makes a new
+project folder next to the file, named after it, imports the file into it with the File > Import
+options dialog, and opens it. If the import fails, the folder is removed again. On the command
+line, make the project with `new`, then import into it (see [cli/imports.md](cli/imports.md)).
+
 ## 2. Add a library source
 
 The repository's own `library/` folder holds a starter set of symbols (`wc.*`) and example
@@ -204,4 +210,5 @@ In the app: Commit (Ctrl+K).
 
 - `wiringcraft-cli --help` lists every command, and `wiringcraft-cli <command> --help` its options.
 - `examples/demo.sh` builds a larger motor starter over two pages, with terminals and a cable.
-- To open the project in the desktop app: `cargo run -p wc-app -- path/to/lamp-test`.
+- To open the project in the desktop app: `cargo run -p wc-app -- path/to/lamp-test`. Given a
+  `.tewzip` or `.elk` file instead of a folder, the app opens it as File > Open archive does.

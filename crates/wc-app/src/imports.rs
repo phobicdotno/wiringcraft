@@ -256,6 +256,17 @@ fn files_under(dir: &Path) -> Files {
 impl Form {
     /// The form for importing `file` as `kind` into `open`, with the defaults filled in.
     pub fn new(open: &Open, kind: Kind, file: &Path) -> Self {
+        Self::numbered_from(kind, file, first_free_page(open, kind.first_page()))
+    }
+
+    /// The form for importing `file` as `kind` into a new, empty project ([`archive_kind`]):
+    /// the first page number is the command line's default for the format.
+    pub fn for_new_project(kind: Kind, file: &Path) -> Self {
+        Self::numbered_from(kind, file, Some(kind.first_page()))
+    }
+
+    /// The form with the defaults filled in and `first` as the first page number.
+    fn numbered_from(kind: Kind, file: &Path, first: Option<usize>) -> Self {
         let (projects, projects_note) = if kind == Kind::Swe {
             swe_projects(file)
         } else {
@@ -264,9 +275,7 @@ impl Form {
         Self {
             kind,
             scale: "1".to_owned(),
-            first_page: first_free_page(open, kind.first_page())
-                .map(|n| n.to_string())
-                .unwrap_or_default(),
+            first_page: first.map(|n| n.to_string()).unwrap_or_default(),
             keep_numbers: false,
             projects,
             projects_note,
@@ -360,6 +369,103 @@ impl Form {
         }
         Ok(o)
     }
+}
+
+/// File > Open archive's file picker filter: the project files it opens as a new project.
+pub const ARCHIVE_FILTER: (&str, &[&str]) = (
+    "SolidWorks Electrical archive or EPLAN project",
+    &["tewzip", "elk", "zip"],
+);
+
+/// How File > Open archive imports `file` into a new project (#1966): a `.tewzip` as a
+/// SolidWorks Electrical archive, an `.elk` as an EPLAN project, and a `.zip` as an EPLAN
+/// project only when it holds an `.edb` folder's tables, as the EPLAN import reads it. Any
+/// other file, or a zip that cannot be told, is refused with why, not imported blindly.
+pub fn archive_kind(file: &Path) -> Result<Kind, String> {
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let name = file.display();
+    match ext.as_str() {
+        "tewzip" => Ok(Kind::Swe),
+        "elk" => Ok(Kind::Eplan),
+        "zip" => {
+            let f = std::fs::File::open(file).map_err(|e| format!("{name}: {e}"))?;
+            match wc_import::eplan::zip_holds_project(std::io::BufReader::new(f)) {
+                Ok(true) => Ok(Kind::Eplan),
+                Ok(false) => Err(format!(
+                    "{name} holds no EPLAN project (no .eod tables of an .edb folder), so it is not opened as one. \
+                     Another tool's archive is brought in with File > Import into an open project."
+                )),
+                Err(e) => Err(format!("{name} was not opened: {e}")),
+            }
+        }
+        _ => Err(format!(
+            "{name} is not a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, or a zip of its .edb folder)."
+        )),
+    }
+}
+
+/// The folder a project file is opened into as a new project: next to the file, named after
+/// it without the extension and a `.proj` before it (`Plant.proj.tewzip` gives `Plant`), with
+/// `-2`, `-3`... added when that name is taken. Nothing is made here: this is the name shown
+/// before Import is pressed; [`make_project_dir`] makes the folder.
+pub fn new_project_dir(file: &Path) -> Result<PathBuf, String> {
+    let (parent, base) = project_dir_base(file);
+    let free = |p: &PathBuf| std::fs::symlink_metadata(p).is_err();
+    project_dir_names(&parent, &base)
+        .find(free)
+        .ok_or_else(|| no_free_name(&parent, &base))
+}
+
+/// Make the folder [`new_project_dir`] names, empty, and return it. Making it is what claims
+/// the name: a folder is made only where nothing is (no recursive make), and a name taken
+/// meanwhile, also after [`new_project_dir`] looked, is passed over for the next number. So
+/// the folder returned is always one this call made, and only that one may be removed again.
+pub fn make_project_dir(file: &Path) -> Result<PathBuf, String> {
+    let (parent, base) = project_dir_base(file);
+    claim_dir(project_dir_names(&parent, &base)).ok_or_else(|| no_free_name(&parent, &base))?
+}
+
+/// The first of `names` made as a new folder here, or why it could not be made; None when
+/// every one was taken.
+fn claim_dir(mut names: impl Iterator<Item = PathBuf>) -> Option<Result<PathBuf, String>> {
+    names.find_map(|dir| match std::fs::create_dir(&dir) {
+        Ok(()) => Some(Ok(dir)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(e) => Some(Err(format!("{} cannot be made: {e}", dir.display()))),
+    })
+}
+
+/// The folder a project file's new project goes in, and the name it starts from.
+fn project_dir_base(file: &Path) -> (PathBuf, String) {
+    let parent = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let base = match stem.len().checked_sub(".proj".len()) {
+        Some(cut) if stem.is_char_boundary(cut) && stem[cut..].eq_ignore_ascii_case(".proj") => &stem[..cut],
+        _ => stem.as_str(),
+    };
+    let base = match base.trim() {
+        "" => "Project",
+        b => b,
+    };
+    (parent.to_path_buf(), base.to_owned())
+}
+
+/// The names tried for a new project folder in turn: `base`, then `base-2` to `base-999`.
+fn project_dir_names<'a>(parent: &'a Path, base: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    std::iter::once(parent.join(base)).chain((2..1000).map(move |n| parent.join(format!("{base}-{n}"))))
+}
+
+fn no_free_name(parent: &Path, base: &str) -> String {
+    format!("no free folder name for {base} in {}", parent.display())
 }
 
 /// The first page number for an import: `default`, or the number after the project's highest
@@ -1030,6 +1136,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_project_file_names_its_new_folder_after_itself_without_proj() -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = tmp.path();
+        assert_eq!(new_project_dir(&dir.join("Plant.proj.tewzip"))?, dir.join("Plant"));
+        assert_eq!(new_project_dir(&dir.join("Line.PROJ.zip"))?, dir.join("Line"));
+        assert_eq!(new_project_dir(&dir.join("Line.elk"))?, dir.join("Line"));
+        assert_eq!(new_project_dir(&dir.join(".proj.elk"))?, dir.join("Project"));
+        // Taken names, by a folder or a file, get the next number.
+        std::fs::create_dir(dir.join("Line")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("Line-2"), b"").map_err(|e| e.to_string())?;
+        assert_eq!(new_project_dir(&dir.join("Line.elk"))?, dir.join("Line-3"));
+        Ok(())
+    }
+
+    /// The new project's folder is claimed by making it: a folder that is there by the time it
+    /// is made (made after the name was looked at) is passed over, never taken as ours.
+    #[test]
+    fn a_new_project_folder_is_one_made_here_never_one_already_there() -> Result<(), String> {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = tmp.path();
+        let made = make_project_dir(&dir.join("Plant.proj.tewzip"))?;
+        assert_eq!(made, dir.join("Plant"));
+        assert!(made.is_dir());
+        assert_eq!(std::fs::read_dir(&made).map_err(|e| e.to_string())?.count(), 0);
+        // Taken now: the next number.
+        assert_eq!(make_project_dir(&dir.join("Plant.tewzip"))?, dir.join("Plant-2"));
+
+        // A folder another program made after the free name was picked is not claimed.
+        let theirs = dir.join("Line");
+        std::fs::create_dir(&theirs).map_err(|e| e.to_string())?;
+        std::fs::write(theirs.join("theirs.txt"), b"keep").map_err(|e| e.to_string())?;
+        let claimed = claim_dir([theirs.clone(), dir.join("Line-2")].into_iter());
+        assert_eq!(claimed, Some(Ok(dir.join("Line-2"))));
+        assert!(theirs.join("theirs.txt").is_file());
+        // Every name taken: none.
+        assert_eq!(claim_dir([theirs].into_iter()), None);
+        // A .zip that is no zip says so, not that it holds no EPLAN tables.
+        let broken = dir.join("broken.zip");
+        std::fs::write(&broken, b"not a zip").map_err(|e| e.to_string())?;
+        let why = archive_kind(&broken).err().unwrap_or_default();
+        assert!(why.contains("the zip cannot be read: "), "{why}");
+        assert!(!why.contains("no EPLAN"), "{why}");
+        // A name that cannot be made says why.
+        let under_file = dir.join("Line-2").join("x").join("y");
+        assert!(matches!(claim_dir([under_file].into_iter()), Some(Err(_))));
+        Ok(())
+    }
+
+    #[test]
     fn the_project_chosen_from_a_solidworks_archive_is_the_one_imported() {
         let (tmp, mut open) = project();
         let archive = tmp.path().join("plant.tewzip");
@@ -1128,6 +1283,16 @@ pub(crate) mod tests {
             Ok(c.serialize(rusqlite::MAIN_DB)?.to_vec())
         };
         made().is_ok_and(|bytes| std::fs::write(path, bytes).is_ok())
+    }
+
+    /// A SolidWorks Electrical archive at `path` holding one project, the database of
+    /// [`swe_database`].
+    pub(crate) fn swe_archive(path: &Path) -> bool {
+        let db = path.with_extension("sqlite");
+        swe_database(&db)
+            && std::fs::read(&db)
+                .is_ok_and(|bytes| write_zip(path, &[("Projects/3/Database/tew_project_data.sqlite", &bytes)]))
+            && std::fs::remove_file(&db).is_ok()
     }
 
     const SWE_DATABASE: &str = "
