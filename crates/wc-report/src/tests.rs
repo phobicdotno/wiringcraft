@@ -2765,6 +2765,77 @@ fn check_flags_a_wire_section_not_above_0_and_a_colour_that_is_no_iec_code() {
 }
 
 #[test]
+fn check_notes_wire_values_that_differ_from_the_potential_table() {
+    let (mut p, s, parts) = fixture();
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        w.number = None;
+        if w.id == "w4" {
+            w.spec.colour = Some("BU".into());
+        }
+    }
+    p.meta.potential_specs = vec![wc_core::potential_spec::PotentialSpec {
+        potential: "0v".into(),
+        spec: wc_core::WireSpec {
+            section: Some("0.75 mm²".into()),
+            colour: Some("WH".into()),
+            ..Default::default()
+        },
+    }];
+    let i = Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    };
+    let found: Vec<(Severity, Option<String>, String)> = check(&i)
+        .into_iter()
+        .filter(|f| f.message.contains("potential table"))
+        .map(|f| (f.severity, f.item, f.message))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Severity::Note,
+                Some("w4".into()),
+                "wire (0V) has colour BU; the potential table gives WH".into()
+            ),
+            (
+                Severity::Note,
+                Some("w4".into()),
+                "wire (0V) has no cross-section; the potential table gives 0.75 mm² (Wire values by potential, Apply to wires)"
+                    .into()
+            ),
+        ]
+    );
+
+    // A second wire with the same id on the page keeps notes of its own.
+    let Some((pi, w4)) = p
+        .pages
+        .iter()
+        .enumerate()
+        .find_map(|(pi, pg)| pg.wires.iter().find(|w| w.id == "w4").map(|w| (pi, w.clone())))
+    else {
+        unreachable!("the fixture has w4");
+    };
+    p.pages[pi].wires.push(w4);
+    let i = Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    };
+    let found: Vec<String> = check(&i)
+        .into_iter()
+        .filter(|f| f.message.contains("potential table"))
+        .map(|f| f.message)
+        .collect();
+    assert_eq!(found.len(), 4, "{found:?}");
+    for k in [1, 2] {
+        let which = format!("(wire {k} of 2 with id w4 on this page)");
+        assert_eq!(found.iter().filter(|m| m.ends_with(&which)).count(), 2, "{found:?}");
+    }
+}
+
+#[test]
 fn check_names_a_jumper_terminal_drawn_nowhere() {
     let (mut p, s, parts) = fixture();
     let x1 = DeviceTag::parse("-X1").unwrap();

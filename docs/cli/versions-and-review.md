@@ -169,7 +169,8 @@ $ wiringcraft revision remove A
 `wiringcraft check` runs the built-in checks (open pins, wires ending in the air, devices drawn
 twice, missing parts, shorted potentials and more; `wiringcraft check --help` lists them all),
 then the house rules of each library source, then the project's own rules. It prints one finding
-per line and a count. Notes (such as open pins and devices without a part) are only listed with
+per line and a count. Notes (such as open pins, devices without a part, and wire values that
+differ from the [potential table](../wires-and-potentials.md#wire-values-by-potential)) are only listed with
 `--all`, but they are always counted.
 
 It exits with an error when it finds at least one error. Warnings and notes do not fail it.
