@@ -429,12 +429,20 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     }
     let hair = Stroke::new(1.0_f32, t.faint);
     let picked_stroke = Stroke::new(2.0_f32, t.selection);
+    let fills = duct_fills(&open.project, open.revision(), ed, &p);
+    let mut duct_number = 0;
     for (i, item) in p.items.iter().enumerate() {
         let picked = ed.panel_pick == Some(i);
         match item {
             PanelItem::Duct { min, max } => {
                 let r = Rect::from_two_pos(xf.s(*min), xf.s(*max));
+                duct_number += 1;
+                let fill = fills.iter().find(|f| f.duct == duct_number && f.wires > 0);
+                let over = fill.is_some_and(|f| f.fill() > wc_core::wire_length::DUCT_FULL);
                 painter.rect_filled(r, 0.0, t.grid.gamma_multiply(0.6));
+                if over {
+                    painter.rect_filled(r, 0.0, t.error.gamma_multiply(0.25));
+                }
                 painter.rect_stroke(
                     r,
                     0.0,
@@ -457,6 +465,19 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
                     };
                     painter.line_segment([xf.s(a), xf.s(b)], hair);
                     d += 15.0;
+                }
+                // How full it is, where there is room to say so.
+                if let Some(f) = fill
+                    && r.width().min(r.height()) >= 12.0
+                    && r.width().max(r.height()) >= 40.0
+                {
+                    painter.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        format!("{}%", (f.fill() * 100.0).round()),
+                        FontId::proportional(11.0),
+                        if over { t.error } else { t.muted },
+                    );
                 }
             }
             PanelItem::Rail { at, length } => {
@@ -594,6 +615,25 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+}
+
+/// How full the ducts of `panel` are ([`wc_core::wire_length::duct_fill`] with the project's
+/// duct depth), worked out again only when the project edit `revision` or the panel changed.
+fn duct_fills(
+    project: &wc_core::Project,
+    revision: u64,
+    ed: &mut Editor,
+    panel: &wc_core::panel::Panel,
+) -> Vec<wc_core::wire_length::DuctFill> {
+    if let Some((rev, cached, fills)) = &ed.duct_fill
+        && *rev == revision
+        && cached == panel
+    {
+        return fills.clone();
+    }
+    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth());
+    ed.duct_fill = Some((revision, panel.clone(), fills.clone()));
+    fills
 }
 
 /// The ways the picked device's wires run on the plate (none when no device is picked).
@@ -1065,6 +1105,102 @@ mod tests {
             duct_fill_note(&project, &panel, 2),
             "  ·  1 wire(s), 112% full, more than 70% (taken as 60 mm deep)"
         );
+    }
+
+    /// Each duct with wires along it says how full it is; one fuller than the limit says so in
+    /// the error colour. The figure follows an edit of the wires and of the duct.
+    #[test]
+    fn ducts_show_how_full_they_are() {
+        use wc_core::project::{Endpoint, PlacedSymbol, Wire};
+        let (_tmp, mut open) = crate::state::tests::project();
+        let tag = |t: &str| wc_core::DeviceTag::parse(t).unwrap_or_default();
+        let Some(page) = open.project.pages.last_mut() else {
+            unreachable!("the project has a page")
+        };
+        for (id, t) in [("s1", "-K1"), ("s2", "-K2")] {
+            page.symbols.push(PlacedSymbol {
+                id: id.into(),
+                symbol: "wc.coil".into(),
+                at: Point::default(),
+                rotation: Default::default(),
+                mirror: false,
+                tag: Some(tag(t)),
+            });
+        }
+        page.wires.push(Wire {
+            id: "w1".into(),
+            from: Endpoint::Pin {
+                item: "s1".into(),
+                pin: "A1".into(),
+            },
+            to: Endpoint::Pin {
+                item: "s2".into(),
+                pin: "A1".into(),
+            },
+            via: vec![],
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: wc_core::WireSpec {
+                section: Some("95 mm²".into()),
+                ..Default::default()
+            },
+        });
+        let device = |t: &str, x: f64| PanelItem::Device {
+            tag: tag(t),
+            at: Point::new(x, 100.0),
+            width: 20.0,
+            height: 40.0,
+            rotation: wc_core::geom::Rotation::R0,
+        };
+        let mut panel = wc_core::panel::Panel::new("panel1", "Main", 400.0, 300.0);
+        // Ducts 5 mm deep: one 40 mm across holds 200 mm², and the 95 mm² wire takes 269 (134 %).
+        panel.items = vec![
+            device("-K1", 100.0),
+            device("-K2", 300.0),
+            PanelItem::Duct {
+                min: Point::new(0.0, 0.0),
+                max: Point::new(400.0, 40.0),
+            },
+        ];
+        open.project.panels.push(panel);
+        open.project.meta.duct_depth = Some(5.0);
+        let mut ed = Editor::default();
+        ed.panel = Some(0);
+        let h = Harness::new();
+        let error = crate::theme::Theme::of(&h.ctx).error;
+        let label_colour = |ran: &harness::Ran, label: &str| {
+            ran.out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.fallback_color),
+                _ => None,
+            })
+        };
+        h.frame(&mut open, &mut ed, Vec::new());
+        let ran = h.frame(&mut open, &mut ed, Vec::new());
+        let tinted = |ran: &harness::Ran| {
+            ran.out
+                .shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == error.gamma_multiply(0.25)))
+        };
+        assert_eq!(label_colour(&ran, "134%"), Some(error), "over the limit");
+        assert!(tinted(&ran), "the duct is tinted");
+        // A thinner wire, once the edit is noted: 16 mm² takes 51.84 of 200 (26 %).
+        if let Some(w) = open.project.pages.last_mut().and_then(|p| p.wires.first_mut()) {
+            w.spec.section = Some("16 mm²".into());
+        }
+        open.touch();
+        let ran = h.frame(&mut open, &mut ed, Vec::new());
+        let colour = label_colour(&ran, "26%");
+        assert!(colour.is_some_and(|c| c != error), "{colour:?}");
+        assert!(!tinted(&ran), "no tint below the limit");
+        // A wider duct: 80 x 5 mm, 400 mm², 13 %.
+        if let Some(PanelItem::Duct { max, .. }) = open.project.panels[0].items.last_mut() {
+            max.y = 80.0;
+        }
+        let ran = h.frame(&mut open, &mut ed, Vec::new());
+        assert!(label_colour(&ran, "13%").is_some());
     }
 
     /// A picked device's wires are painted along their routes; nothing is painted for them

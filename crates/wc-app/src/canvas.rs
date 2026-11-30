@@ -118,6 +118,9 @@ pub struct Editor {
     /// The panel drag changes a rail's length or a duct's size by its handle instead of
     /// moving it; the grab offset is then from the handle.
     pub panel_resize: bool,
+    /// How full the shown panel's ducts are, worked out for the project edit and the panel as
+    /// they were then: kept so the panel view does not route every wire each frame.
+    pub duct_fill: Option<(u64, wc_core::panel::Panel, Vec<wc_core::wire_length::DuctFill>)>,
     /// Wire pins that line up when a symbol is placed or moved (the app sets it from the
     /// preferences). Holding Alt skips it once.
     pub auto_wire: bool,
@@ -170,6 +173,7 @@ impl Default for Editor {
             panel: None,
             panel_pick: None,
             panel_drag: None,
+            duct_fill: None,
             panel_resize: false,
             auto_wire: false,
             held_by: Default::default(),
