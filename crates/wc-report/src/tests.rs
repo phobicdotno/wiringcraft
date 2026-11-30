@@ -5705,3 +5705,48 @@ fn power_loss_lists_each_plate_s_devices_and_their_total() {
     assert_eq!(Kind::parse("power-loss"), Some(Kind::PowerLoss));
     assert!(!Kind::PowerLoss.printed_unnamed());
 }
+
+#[test]
+fn check_warns_about_an_enclosure_its_plate_s_power_loss_warms_beyond_the_limit() {
+    use wc_core::panel::{Enclosure, Panel};
+    let (mut p, s, _) = fixture();
+    let Ok(t9) = DeviceTag::parse("-T9") else {
+        unreachable!("a valid tag")
+    };
+    let mut psu = Part {
+        id: "acme.psu".into(),
+        ..Default::default()
+    };
+    psu.properties.insert("Power loss".into(), "300 W".into());
+    let parts = BTreeMap::from([(psu.id.clone(), psu)]);
+    p.devices.entry(t9.clone()).or_default().part = Some("acme.psu".into());
+    let mut plate = Panel::new("p1", "Main", 300.0, 400.0);
+    let Ok(()) = plate.place_device(t9, Point::new(100.0, 100.0), (40.0, 80.0), Rotation::R0) else {
+        unreachable!()
+    };
+    p.panels.push(plate);
+    let found = |p: &Project| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: &s,
+            parts: &parts,
+        })
+        .into_iter()
+        .filter(|f| f.message.contains("enclosure"))
+        .map(|f| f.message)
+        .collect()
+    };
+    // Without an enclosure there is nothing to warm.
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+    // 300 W in 300 x 400 x 200 mm: 0.444 m², 122.9 K.
+    p.panels[0].enclosure = Enclosure::new(300.0, 400.0, 200.0).ok();
+    assert_eq!(
+        found(&p),
+        [
+            "panel Main: its 300 x 400 x 200 mm enclosure gets 122.9 K warmer inside from 300.0 W power loss, more than 20 K; use a larger enclosure or a fan (see panel heat)"
+        ]
+    );
+    // 300 W in 2000 x 2000 x 600 mm: 11.04 m², 4.9 K.
+    p.panels[0].enclosure = Enclosure::new(2000.0, 2000.0, 600.0).ok();
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+}

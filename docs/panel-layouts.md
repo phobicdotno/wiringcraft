@@ -144,6 +144,9 @@ In the app, a line at the bottom of the panel view says the plate's power loss w
 picked (and how many devices have none), and how many kelvin warmer its enclosure gets when the
 layout has one (painted steel, 5.5 W/(m²·K)).
 
+The project check warns about a layout whose enclosure gets more than 20 K warmer inside: 55 °C
+in a 35 °C room, what most devices are rated for.
+
 The same list is the `power-loss` report (`wiringcraft-cli report power-loss`, the Reports window,
 or a PDF report page when named), with a `Total` row per panel.
 
