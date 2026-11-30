@@ -4439,6 +4439,7 @@ mod tests {
             after_typed: Vec::new(),
             closing: crate::Closing::No,
             title: String::new(),
+            after_open: None,
         };
         (tmp, app)
     }
