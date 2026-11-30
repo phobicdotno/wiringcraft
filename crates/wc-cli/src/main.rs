@@ -881,6 +881,14 @@ enum PanelCmd {
         #[arg(long)]
         depth: Option<f64>,
     },
+    /// How much heat the devices on each plate give off, to size the cabinet's cooling: each
+    /// device's parts' `Power loss` property (in W; accessories times their count). Prints one
+    /// tab-separated line per device (plate, tag, watts, or `no power loss`), then each
+    /// plate's total and how many devices had none.
+    Heat {
+        /// Only this layout's devices.
+        id: Option<String>,
+    },
     /// The length added to every wire on the cut list and in `panel lengths` for the loops at
     /// its two ends, kept in `project.toml`. With no length it prints the reserve; `--clear`
     /// removes it (0 mm).
@@ -3499,6 +3507,34 @@ fn run(mut cli: Cli) -> Res<()> {
                         "{shown} wire(s), {} mm in all; {unmeasured} not measured (an end on no device, or its devices not on one plate)",
                         total.round()
                     );
+                    return Ok(());
+                }
+                PanelCmd::Heat { id } => {
+                    if let Some(id) = &id
+                        && !p.panels.iter().any(|x| x.id == *id)
+                    {
+                        return Err(format!("no panel {id:?}"));
+                    }
+                    let parts = vendored_parts_warning_unreadable(dir, &p);
+                    let heat = wc_core::heat::panel_heat(&p, &parts, id.as_deref());
+                    for h in &heat {
+                        let panel = escape_field(&h.panel);
+                        for d in &h.devices {
+                            if d.unknown {
+                                println!("{panel}\t{}\tno power loss", escape_field(&d.tag.to_string()));
+                            } else {
+                                println!("{panel}\t{}\t{} W", escape_field(&d.tag.to_string()), round2(d.watts));
+                            }
+                        }
+                        let unknown = match h.unknown() {
+                            0 => String::new(),
+                            n => format!(" ({n} device(s) without a power loss)"),
+                        };
+                        println!("{panel}\ttotal\t{} W{unknown}", round2(h.total()));
+                    }
+                    if heat.is_empty() {
+                        println!("no panels");
+                    }
                     return Ok(());
                 }
                 PanelCmd::Fill { id, depth } => {
@@ -7813,6 +7849,11 @@ fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
     } else {
         Err("plate width and height must be 200 to 5000 mm".into())
     }
+}
+
+/// `x` rounded to two decimals, printed without trailing zeros (`2.5`, `21.2`, `18`).
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
 }
 
 fn vendored_parts(dir: &Path, p: &wc_core::Project) -> std::collections::BTreeMap<String, wc_core::Part> {

@@ -136,13 +136,22 @@ duct depth, `panel depth`, else 60), how many measured wires run along it, how m
 have no cross-section that can be read (1.5 mm² is taken for them), and how full it is in %.
 See [Duct fill](panel-layouts.md#duct-fill).
 
+### power-loss: Power loss
+
+Columns: `Panel`, `Device`, `Part`, `Power loss W`.
+
+One row per device on each panel layout: the panel's name, the device's tag, its main part, and
+the heat its parts give off in W (main part and accessories, each as many times as the device
+needs it), empty when no part has a power loss. After each panel's devices a `Total` row adds
+them up. See [Power loss](panel-layouts.md#power-loss).
+
 ## Empty reports
 
 A report with nothing to list still has its title and column headings:
 
 - `report <kind>` prints the heading lines only (text and Markdown), or the header row only (CSV).
 - An Excel workbook from `report all --format xlsx` has a sheet for every report, also the empty
-  ones, and `report all --format csv --out <folder>` writes all thirteen files.
+  ones, and `report all --format csv --out <folder>` writes all fourteen files.
 - On a PDF report page an empty table says `Nothing to list.`
 
 One exception: `pdf --report all` leaves out the PLC cards report when the project has no racks,

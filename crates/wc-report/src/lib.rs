@@ -502,10 +502,12 @@ pub enum Kind {
     /// How full each wire duct on the panel layouts is ([`duct_fill_list`], with the project's
     /// duct depth, [`wc_core::project::ProjectMeta::duct_depth`]).
     DuctFill,
+    /// How much heat the devices on each panel layout give off ([`power_loss_list`]).
+    PowerLoss,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -519,13 +521,14 @@ impl Kind {
         Kind::Networks,
         Kind::CutList,
         Kind::DuctFill,
+        Kind::PowerLoss,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
-    /// which is for the workshop rather than the drawings, and the duct fill, which is for
-    /// planning the panel.
+    /// which is for the workshop rather than the drawings, and the duct fill and power loss,
+    /// which are for planning the panel.
     pub fn printed_unnamed(self) -> bool {
-        !matches!(self, Kind::CutList | Kind::DuctFill)
+        !matches!(self, Kind::CutList | Kind::DuctFill | Kind::PowerLoss)
     }
 
     pub fn name(self) -> &'static str {
@@ -543,6 +546,7 @@ impl Kind {
             Kind::Networks => "networks",
             Kind::CutList => "cut-list",
             Kind::DuctFill => "duct-fill",
+            Kind::PowerLoss => "power-loss",
         }
     }
 
@@ -562,6 +566,7 @@ impl Kind {
             Kind::Networks => "Networks",
             Kind::CutList => "Cut list",
             Kind::DuctFill => "Duct fill",
+            Kind::PowerLoss => "Power loss",
         }
     }
 
@@ -768,6 +773,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Networks => network_list(i),
         Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
         Kind::DuctFill => duct_fill_list(i, i.project.meta.duct_depth()),
+        Kind::PowerLoss => power_loss_list(i),
     }
 }
 
@@ -1220,6 +1226,35 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
             f.guessed.to_string(),
             format!("{:.0}", f.fill() * 100.0),
         ]);
+    }
+    t
+}
+
+/// Power loss: each device on the panel layouts, by panel, with its main part and the heat its
+/// parts give off in W ([`wc_core::heat::panel_heat`]; empty when no part says), and after each
+/// panel's devices a `Total` row with their sum.
+pub fn power_loss_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new("Power loss", &["Panel", "Device", "Part", "Power loss W"]);
+    let watts = |w: f64| format!("{}", (w * 100.0).round() / 100.0);
+    for h in wc_core::heat::panel_heat(i.project, i.parts, None) {
+        let panel = i
+            .project
+            .panels
+            .iter()
+            .find(|p| p.id == h.panel)
+            .map_or(h.panel.clone(), |p| p.name.clone());
+        for d in &h.devices {
+            let part = i
+                .project
+                .devices
+                .get(&d.tag)
+                .and_then(|x| x.part.clone())
+                .unwrap_or_default();
+            let loss = if d.unknown { String::new() } else { watts(d.watts) };
+            t.rows.push(vec![panel.clone(), d.tag.to_string(), part, loss]);
+        }
+        t.rows
+            .push(vec![panel, "Total".into(), String::new(), watts(h.total())]);
     }
     t
 }
