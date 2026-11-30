@@ -789,6 +789,10 @@ enum PanelCmd {
         /// Only devices in this location, e.g. `+CAB1`.
         #[arg(long)]
         location: Option<String>,
+        /// Keep this percentage (at least 0, below 100) of each rail's length free for later changes: a
+        /// device that would reach into it goes on a later rail. Default 0.
+        #[arg(long)]
+        reserve: Option<f64>,
     },
     /// Write a layout as a 3D STEP model (plate, rails, ducts and devices as solids, depths
     /// from the part's `Depth` property) for SolidCraft or any other CAD program.
@@ -3346,7 +3350,12 @@ fn run(mut cli: Cli) -> Res<()> {
                         panel.height
                     );
                 }
-                PanelCmd::Arrange { id, location } => {
+                PanelCmd::Arrange { id, location, reserve } => {
+                    let reserve = match reserve {
+                        None => 0.0,
+                        Some(r) if r.is_finite() && (0.0..100.0).contains(&r) => r / 100.0,
+                        Some(r) => return Err(format!("--reserve {r}: give a percentage of at least 0 and below 100")),
+                    };
                     let mut panels = std::mem::take(&mut p.panels);
                     let Some(panel) = panels.iter_mut().find(|x| x.id == id) else {
                         return Err(format!("no panel {id:?}"));
@@ -3354,7 +3363,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     // A device whose part copy cannot be read is left off the plate, so the
                     // part is named in a warning rather than left out without a word.
                     let parts = vendored_parts_warning_unreadable(dir, &p);
-                    let done = wc_core::panel::arrange(panel, &p, &parts, location.as_deref());
+                    let done = wc_core::panel::arrange_with_reserve(panel, &p, &parts, location.as_deref(), reserve);
                     p.panels = panels;
                     println!("placed {} device(s): {}", done.placed.len(), done.placed.join(", "));
                     if !done.estimated.is_empty() {

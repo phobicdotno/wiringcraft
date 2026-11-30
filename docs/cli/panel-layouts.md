@@ -22,7 +22,7 @@ running down the plate.
 | `panel rail <ID> --remove N` | Take off rail `N`, numbered as `panel show` lists them |
 | `panel duct <ID> --at X,Y --length L [--width W] [--vertical]` | Add a duct. `--at` is its top-left corner. It runs to the right, or down with `--vertical`; `--width` is across the length (default 40) |
 | `panel duct <ID> --remove N` | Take off duct `N`, numbered as `panel show` lists them |
-| `panel arrange <ID> [--location +LOC]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location |
+| `panel arrange <ID> [--location +LOC] [--reserve PCT]` | Put every device that has a part and is not on the plate yet onto the rails, in tag order, left to right and then rail by rail, centred on the rail. `--location` keeps only devices in that location; `--reserve` keeps that percentage of each rail free for later changes |
 | `panel device <ID> <TAG> --at X,Y [--rotate 0\|90\|180\|270]` | Put one device on the plate, or move or turn it. `--at` is the top-left corner of its (turned) outline. A device already on the plate keeps its place or turn when that option is left out |
 | `panel device <ID> <TAG> --remove` | Take the device off the plate |
 | `panel step <ID> <OUT>` | Write the layout as a 3D STEP model (plate, rails, ducts and devices as solids) |

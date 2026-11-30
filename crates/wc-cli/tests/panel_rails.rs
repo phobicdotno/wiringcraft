@@ -58,3 +58,44 @@ fn each_rail_says_how_much_of_it_its_devices_take() -> TestResult {
     assert!(err.to_string().contains("no panel \"other\""), "{err}");
     Ok(())
 }
+
+#[test]
+fn arrange_keeps_a_reserve_on_each_rail() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("p");
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("new")
+        .arg(&dir)
+        .arg("--no-git")
+        .status()?;
+    assert!(status.success());
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("parts"))?;
+    std::fs::write(
+        lib.join("parts/acme.drive.json"),
+        r#"{"id": "acme.drive", "manufacturer": "Acme", "order_number": "D", "properties": {"Width": "100", "Height": "90"}}"#,
+    )?;
+    run(&dir, &["lib", "add", "mine", "folder", lib.to_str().ok_or("path")?])?;
+    for n in 1..=8 {
+        run(&dir, &["device", "--part", "acme.drive", "--", &format!("-T{n}")])?;
+    }
+    // Two 510 mm rails. Without a reserve each takes four 100 mm drives (403 mm with the gaps);
+    // keeping 30 % free (357 mm usable) each takes three.
+    run(&dir, &["panel", "new", "main", "--width", "600", "--height", "400"])?;
+    let out = run(&dir, &["panel", "arrange", "main", "--reserve", "30"])?;
+    assert!(out.starts_with("placed 6 device(s)"), "{out}");
+    let rails = run(&dir, &["panel", "rails", "main"])?;
+    for line in rails.lines() {
+        assert!(line.contains("\t300 mm used\t"), "{rails}");
+    }
+    for bad in ["--reserve=100", "--reserve=-1", "--reserve=NaN"] {
+        let err = run(&dir, &["panel", "arrange", "main", bad])
+            .err()
+            .ok_or("a bad reserve taken")?;
+        assert!(err.to_string().contains("below 100"), "{bad}: {err}");
+    }
+    run(&dir, &["panel", "new", "other", "--width", "600", "--height", "400"])?;
+    let out = run(&dir, &["panel", "arrange", "other"])?;
+    assert!(out.starts_with("placed 8 device(s)"), "{out}");
+    Ok(())
+}
