@@ -1,4 +1,4 @@
-//! `wiringcraft check` with the project's own `[[rule]]` tables in `project.toml`, run as a
+//! `wiringcraft-cli check` with the project's own `[[rule]]` tables in `project.toml`, run as a
 //! program.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -45,7 +45,7 @@ max = 1
 fn check_runs_the_rules_in_project_toml() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -148,7 +148,7 @@ fn check_runs_the_rules_in_project_toml() -> TestResult {
 fn rules_lists_sets_and_turns_library_rules_off_and_on() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -278,7 +278,7 @@ fn rules_lists_sets_and_turns_library_rules_off_and_on() -> TestResult {
 fn check_names_an_unreadable_part_copy_with_its_reason_not_as_missing() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

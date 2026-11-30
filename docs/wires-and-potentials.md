@@ -39,10 +39,10 @@ A project can give each potential its wire values, as EPLAN's potential definiti
 one entry per potential with any of `section`, `colour`, `type`, `from_end` and `to_end`.
 
 ```sh
-wiringcraft potential-spec set 24V --section "0.75 mm²" --colour BU
-wiringcraft potential-spec set PE --colour GNYE --section "2.5 mm²"
-wiringcraft potential-spec            # list the table
-wiringcraft potential-spec apply      # fill the wires
+wiringcraft-cli potential-spec set 24V --section "0.75 mm²" --colour BU
+wiringcraft-cli potential-spec set PE --colour GNYE --section "2.5 mm²"
+wiringcraft-cli potential-spec            # list the table
+wiringcraft-cli potential-spec apply      # fill the wires
 ```
 
 `apply` gives every wire of a listed potential the table's values: the wire's own potential
@@ -90,7 +90,7 @@ Some things do not connect:
 
 ## Listing the nets
 
-`wiringcraft nets` prints one line per net: its potential name (or `net1`, `net2`, ... when it
+`wiringcraft-cli nets` prints one line per net: its potential name (or `net1`, `net2`, ... when it
 has none) and its pins by device tag. Several names on one net are joined with `/`. The
 reports (`report nets`, `report wires`) call a net without a name `N1`, `N2`, ... instead.
 
@@ -99,7 +99,7 @@ A net carrying two different potential names is a short: `check` reports it as a
 
 ## Wire numbers
 
-A wire number names a connection. `wiringcraft number-wires` gives every wire of one net the
+A wire number names a connection. `wiringcraft-cli number-wires` gives every wire of one net the
 same number, so the number is the same on both sides of a junction and on every page. Rules
 (`--rule`, default `page-column`):
 
@@ -129,10 +129,10 @@ number is on wires of several connections ("wire number 5 is on 2 connections").
 Two coils on pages 2 and 3, joined by the potential name `24V`, and a blue 1.5 mm² wire:
 
 ```sh
-wiringcraft wire p2 s1:14 s2:A1 --section "1.5 mm²" --colour BU
-wiringcraft wire p2 s1:13 60,40 --potential 24V
-wiringcraft wire p3 s1:A1 60,100 --potential 24V
-wiringcraft nets
+wiringcraft-cli wire p2 s1:14 s2:A1 --section "1.5 mm²" --colour BU
+wiringcraft-cli wire p2 s1:13 60,40 --potential 24V
+wiringcraft-cli wire p3 s1:A1 60,100 --potential 24V
+wiringcraft-cli nets
 ```
 
 ```text
@@ -141,7 +141,7 @@ net1: -S1:14 -K1:A1
 ```
 
 `-S1:13` on page 2 and `-K2:A1` on page 3 are one net through the name. After
-`wiringcraft number-wires`, both `24V` wires carry the number `2.2`. `report wires` lists the
+`wiringcraft-cli number-wires`, both `24V` wires carry the number `2.2`. `report wires` lists the
 free ends as `junction 60.0,40.0`, and the section and colour in their own columns:
 
 ```text

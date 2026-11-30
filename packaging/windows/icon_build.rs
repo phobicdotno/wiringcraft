@@ -1,4 +1,4 @@
-//! Build script shared by `wiringcraft-app` and `wiringcraft` (their Cargo.toml `build` key).
+//! Build script shared by `wiringcraft-app` and `wiringcraft-cli` (their Cargo.toml `build` key).
 //! A Windows build gets WiringCraft's icon (assets/icon, made by tools/gen_icon.py) as its
 //! icon resource, so Explorer, the taskbar and the Start menu show it. Other systems take the
 //! icon from their package (see packaging/).

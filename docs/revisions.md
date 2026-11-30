@@ -91,11 +91,11 @@ are made from the project as it is now. `auto` set on one page works for that pa
 ## Example
 
 ```
-wiringcraft revision add A --date 2026-11-20 --text "First issue" --by JD
-wiringcraft revision add B --date 2026-11-27 --text "Motor M2 added" --by JD
-wiringcraft revision cloud p1 100 80 160 120
-wiringcraft revision table p1 250 230
-wiringcraft revision list
+wiringcraft-cli revision add A --date 2026-11-20 --text "First issue" --by JD
+wiringcraft-cli revision add B --date 2026-11-27 --text "Motor M2 added" --by JD
+wiringcraft-cli revision cloud p1 100 80 160 120
+wiringcraft-cli revision table p1 250 230
+wiringcraft-cli revision list
 ```
 
 The cloud gets revision B, the latest. `revision list` prints:

@@ -22,7 +22,7 @@ every core that names it.
 The cable's type is its part, set the same way as for any device:
 
 ```
-wiringcraft device -W1 --part demo.olflex-4g1-5 --description "Pump motor feed"
+wiringcraft-cli device -W1 --part demo.olflex-4g1-5 --description "Pump motor feed"
 ```
 
 A cable part is a normal library part (`parts/<id>.json`): manufacturer, order number,
@@ -47,8 +47,8 @@ On the command line, `wire` takes `--cable` and `--core`. The cable tag may star
 without a `--` in front:
 
 ```
-wiringcraft wire p1 s2:2 s1:U --cable -W1 --core 1
-wiringcraft wire p1 s5:2 s1:PE --cable -W1 --core GNYE
+wiringcraft-cli wire p1 s2:2 s1:U --cable -W1 --core 1
+wiringcraft-cli wire p1 s5:2 s1:PE --cable -W1 --core GNYE
 ```
 
 `--core` without `--cable` is refused (`--core needs --cable`). `--cable` alone is allowed: the
@@ -75,7 +75,7 @@ core has an empty Core cell. A core drawn as two wires (two wires naming `-W1:1`
 so count cores, not rows.
 
 ```
-$ wiringcraft report cables
+$ wiringcraft-cli report cables
 Cable list
 Cable  Type            Description               Core  Page  From      To
 -----  --------------  ------------------------  ----  ----  --------  ------
@@ -103,7 +103,7 @@ sorts or groups the rows (`report-layout`), each row names its cable. In the PDF
 that page, and each row links to the page its core is drawn on.
 
 The same table comes out as CSV, Markdown or an Excel sheet with `--format csv|md|xlsx`. An Excel
-sheet needs a file to go in: `wiringcraft report cables --format xlsx --out cables.xlsx`.
+sheet needs a file to go in: `wiringcraft-cli report cables --format xlsx --out cables.xlsx`.
 
 ## Cables in other reports and exports
 
@@ -114,7 +114,7 @@ sheet needs a file to go in: `wiringcraft report cables --format xlsx --out cabl
 
 ## Checks
 
-`wiringcraft check` (and the check list in the app) looks at cables in two ways:
+`wiringcraft-cli check` (and the check list in the app) looks at cables in two ways:
 
 - A core is one conductor. When wires naming the same cable and core sit on different
   connections, it warns: `cable core -W1:3 is on 2 connections`. Wires that touch no pin, wires
@@ -125,8 +125,8 @@ own rules with the ones it reads, so on a project that has rules already, put it
 `[[rule]]` tables in the input too (`rules list` shows them):
 
 ```
-printf '[[rule]]\nname = "motor-cable"\nkind = "cable"\ndevices = "-M*"\n' | wiringcraft rules set -
-wiringcraft check
+printf '[[rule]]\nname = "motor-cable"\nkind = "cable"\ndevices = "-M*"\n' | wiringcraft-cli rules set -
+wiringcraft-cli check
 warning page 2: -M2 has no cable (check rule 1 "motor-cable")
 ```
 

@@ -128,7 +128,7 @@ pub fn turned_off(off: &[String], source: &str, n: usize, rule: &CheckRule) -> b
     })
 }
 
-/// The check rules as `wiringcraft rules list --json` and the assistant's `rules` tool list
+/// The check rules as `wiringcraft-cli rules list --json` and the assistant's `rules` tool list
 /// them: `rules`, the project's own rules; `library`, each source with its numbered rules
 /// (`source:n`) and whether `meta`'s [`ProjectMeta::rules_off`] turns each off, or why its
 /// rules could not be read; and `rules_off` as the project keeps it.

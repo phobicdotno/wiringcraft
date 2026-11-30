@@ -7,16 +7,16 @@ A short session that touches several of these terms (a terminal strip `-X1` in t
 `+CAB1`, a jumper, and a revision cloud):
 
 ```
-wiringcraft new demo --no-git
+wiringcraft-cli new demo --no-git
 cd demo
-wiringcraft lib add std folder /path/to/wiringcraft/library
-wiringcraft page add p0002 --number 2 --title Power
-wiringcraft place p0002 wc.terminal --at 50,60 --tag +CAB1-X1.1   # prints s1
-wiringcraft place p0002 wc.terminal --at 60,60 --tag +CAB1-X1.2   # prints s2
-wiringcraft jumper add +CAB1-X1 1 2
-wiringcraft location set +CAB1 "Main cabinet"
-wiringcraft revision add A --text "Add -X1"
-wiringcraft revision cloud p0002 40 50 70 70 --rev A
+wiringcraft-cli lib add std folder /path/to/wiringcraft/library
+wiringcraft-cli page add p0002 --number 2 --title Power
+wiringcraft-cli place p0002 wc.terminal --at 50,60 --tag +CAB1-X1.1   # prints s1
+wiringcraft-cli place p0002 wc.terminal --at 60,60 --tag +CAB1-X1.2   # prints s2
+wiringcraft-cli jumper add +CAB1-X1 1 2
+wiringcraft-cli location set +CAB1 "Main cabinet"
+wiringcraft-cli revision add A --text "Add -X1"
+wiringcraft-cli revision cloud p0002 40 50 70 70 --rev A
 ```
 
 ## Terms
@@ -24,7 +24,7 @@ wiringcraft revision cloud p0002 40 50 70 70 --rev A
 **Accessory.** A further part of a device besides its main part, such as an auxiliary contact
 block, a marker or an end plate, with a quantity. It is counted in the parts list.
 
-**Base project.** A project that `wiringcraft new --template <folder or URL>` starts from. Everything
+**Base project.** A project that `wiringcraft-cli new --template <folder or URL>` starts from. Everything
 in it is copied (pages, settings, title block, library sources, pictures, macros, device data
 and vendored library items), not its comments or history. Not the same as the page template.
 
@@ -41,20 +41,20 @@ own file, two people editing different pages on different branches do not confli
 and the core (a number or a colour such as `BN`). A cable is an ordinary device; its part says
 the type.
 
-**Check.** `wiringcraft check` (and the live check in the app) looks for mistakes such as open
+**Check.** `wiringcraft-cli check` (and the live check in the app) looks for mistakes such as open
 pins, wires ending in the air, shorted potentials and devices without a part, then runs the
 house rules and the project's own rules. It exits with an error when it finds one.
 
 **Check rule.** A rule `check` runs besides the built-in checks: a `[[rule]]` table in
 `project.toml`, or a house rule in a library source's `rules.toml`. The project can turn house
-rules off one by one (`rules_off`). See `wiringcraft rules`.
+rules off one by one (`rules_off`). See `wiringcraft-cli rules`.
 
 **Cloud (revision cloud).** A scalloped outline drawn around a change on a page, with a small
 triangle that carries the revision letter. `revision cloud` draws one, `revision uncloud` takes
 it off. A cloud must name a revision the project lists.
 
 **Comment (review comment).** A note pinned to a spot on a page, with replies, open until
-someone resolves it. Kept in `comments/<page id>.comments.json`. See `wiringcraft comment`.
+someone resolves it. Kept in `comments/<page id>.comments.json`. See `wiringcraft-cli comment`.
 
 **Cover page.** The one page marked as the project's cover (`page cover`). Its drawing area
 shows the project's name and title-block fields, so editing them once updates the cover and
@@ -85,7 +85,7 @@ point with the same tag, usually on another page. `check` reports one without a 
 
 **Jumper (bridge).** Two or more terminals of one strip bridged together, so they form one
 potential. A jumper can have a part (for example a WAGO 2-way jumper) that is counted in the
-parts list. See `wiringcraft jumper`.
+parts list. See `wiringcraft-cli jumper`.
 
 **Library lock (`library.lock`).** The exact version (source and content hash) of every library
 item the project uses. `lib status` compares it with the sources and `lib update` takes newer
@@ -97,13 +97,13 @@ versions.
 
 **Location.** The `+` aspect of a device tag: where the device is, such as a cabinet or a room
 (`+CAB1`, or `+L1.L3` with levels). The project keeps a list of locations with descriptions
-(`wiringcraft location`); removing one from the list leaves the devices' tags as they are.
+(`wiringcraft-cli location`); removing one from the list leaves the devices' tags as they are.
 
 **Macro.** A saved group of symbols, wires and drawings, one JSON file each in the `macros/`
 folder of a project or a library source. Inserting one works like a paste: symbols get fresh
 ids and the next free tags.
 
-**Net.** The set of pins that are electrically connected, across all pages. `wiringcraft nets`
+**Net.** The set of pins that are electrically connected, across all pages. `wiringcraft-cli nets`
 lists them; a net normally carries zero or one potential name.
 
 **Overview page.** A page marked as an overview (line diagram) with `page overview`. It shows
@@ -116,7 +116,7 @@ displayed and can change freely.
 
 **Page template.** The layout every page is drawn on: the frame's reference columns and the
 title block's boxes, kept under `[template]` in `project.toml`. A project without one uses the
-built-in layout. See `wiringcraft template`.
+built-in layout. See `wiringcraft-cli template`.
 
 **Panel layout.** A cabinet's mounting plate with its DIN rails, wire ducts and device
 footprints, one file each in `panels/`. Layouts print after the schematic pages in the PDF.
@@ -129,7 +129,7 @@ from a library source. A device's main part and its accessories are parts.
 the 1.5 kW size of a motor starter; placing the macro asks which one to use.
 
 **PLC rack and card.** A rack is a PLC with I/O cards in its slots (`[[rack]]` in
-`project.toml`), laid out by the PLC card overview report. See `wiringcraft rack`.
+`project.toml`), laid out by the PLC card overview report. See `wiringcraft-cli rack`.
 
 **Potential.** A signal name carried by a wire, such as `L1` or `24V`. Wires with the same
 potential name are connected across pages, and the `potential` wire numbering rule uses it.
@@ -137,7 +137,7 @@ potential name are connected across pages, and the `potential` wire numbering ru
 
 **Revision.** One issued revision of the project: a letter or name unique in the project (`A`,
 `B`, `01`), a date, what changed and who made it, kept in `project.toml`. See
-`wiringcraft revision`.
+`wiringcraft-cli revision`.
 
 **Revision table.** A table of the project's revisions shown on a page at a chosen spot
 (`revision table`).
@@ -154,14 +154,14 @@ bottom. Set with `strip level`.
 
 **Terminal strip.** A device whose terminals are tagged as one extra level of the strip's tag:
 `-X1.1`, `-X1.2` are terminals 1 and 2 of strip `-X1`. The terminal strip editor
-(`wiringcraft strip`) sets their order on the rail, spare terminals and terminal levels.
+(`wiringcraft-cli strip`) sets their order on the rail, spare terminals and terminal levels.
 
 **Title block.** The band at the bottom of every page with the project's and the page's
 fields (customer, revision, drawn by, ...). A page's own fields win over the project's on that
 page (`page fields`).
 
 **Translation dictionary.** The project's `translations.toml`: each text with its translation
-into other languages. `wiringcraft translations` lists the texts that still lack one.
+into other languages. `wiringcraft-cli translations` lists the texts that still lack one.
 
 **Underlay.** A JPEG or PNG picture drawn under everything else on a page, such as a scanned
 drawing to trace over. Kept in the project's `underlays/` folder.

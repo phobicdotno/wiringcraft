@@ -1,4 +1,4 @@
-//! `wiringcraft vcs changes`: what changed between versions, run as a program.
+//! `wiringcraft-cli vcs changes`: what changed between versions, run as a program.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -28,7 +28,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn changes_escape_control_characters_in_page_numbers_and_titles() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;

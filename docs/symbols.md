@@ -29,7 +29,7 @@ Each symbol is one JSON file named after its id, for example `wc.contact.no.json
   tag) or `standalone` (everything else).
 
 A symbol has no maker data. Order numbers, ratings and terminals belong to parts, which a
-device links to separately (`wiringcraft device`).
+device links to separately (`wiringcraft-cli device`).
 
 ## The starter library
 
@@ -39,13 +39,13 @@ and a few example parts. It is a plain library folder with `symbols/` and `parts
 
 A project made in the app gets the starter library as its source, when the app finds a
 `library/` folder next to itself (or in the installed package). A project made with
-`wiringcraft new` starts with no library source, so add one yourself:
+`wiringcraft-cli new` starts with no library source, so add one yourself:
 
 ```
-wiringcraft new myproj --no-git
+wiringcraft-cli new myproj --no-git
 cd myproj
-wiringcraft lib add starter folder /path/to/wiringcraft/library
-wiringcraft lib search coil
+wiringcraft-cli lib add starter folder /path/to/wiringcraft/library
+wiringcraft-cli lib search coil
 ```
 
 `lib search` finds symbols and parts by id, name, category, letter code or description.
@@ -60,22 +60,22 @@ copies it into the project's `vendor/symbols/` folder and records its source and
 in `library.lock`:
 
 ```
-wiringcraft page add p1 --number 2 --title Power
-wiringcraft place p1 wc.coil --at 50,50 --tag=-K1
+wiringcraft-cli page add p1 --number 2 --title Power
+wiringcraft-cli place p1 wc.coil --at 50,50 --tag=-K1
 ```
 
 After that the project uses its copy. It opens and prints the same even when the library
-changes, moves or is offline. `wiringcraft lib status` shows each pinned symbol as up to date,
+changes, moves or is offline. `wiringcraft-cli lib status` shows each pinned symbol as up to date,
 changed in the library (with the differences), or gone from the library (the project copy keeps
 working).
 
-To take newer versions, run `wiringcraft lib update` (all changed items) or
-`wiringcraft lib update wc.coil` (only that one). An update replaces the project's copy, so a
+To take newer versions, run `wiringcraft-cli lib update` (all changed items) or
+`wiringcraft-cli lib update wc.coil` (only that one). An update replaces the project's copy, so a
 change made by hand in `vendor/symbols/` is lost. To keep such a change, offer it back to a
-library with `wiringcraft lib propose <source> <id>`: the file goes to
+library with `wiringcraft-cli lib propose <source> <id>`: the file goes to
 `<source>/proposed/symbols/<id>.json` for someone to review.
 
-`wiringcraft lib lock` pins symbols that are used but not pinned yet (for example after a hand
+`wiringcraft-cli lib lock` pins symbols that are used but not pinned yet (for example after a hand
 edit of a page file) and writes a pinned copy again when it is missing or unreadable. It only
 restores the pinned version, taken from the pinned source or any other library source that
 still holds it. When no source holds that version (for example the library now has only a newer
@@ -98,14 +98,14 @@ Pins and wire directions turn and mirror with the drawing. Texts inside the symb
 reading direction so they stay readable.
 
 ```
-wiringcraft place p1 wc.contact.no --at 100,50 --tag=-K1 --rotate 90 --mirror
+wiringcraft-cli place p1 wc.contact.no --at 100,50 --tag=-K1 --rotate 90 --mirror
 ```
 
 `place` prints the new symbol's id on the page (`s1`, `s2`, ...). Use it to wire the symbol
-(`wiringcraft wire p1 s1:A2 s2:13`) or to delete it.
+(`wiringcraft-cli wire p1 s1:A2 s2:13`) or to delete it.
 
 A device that has no symbol of its own can be drawn as a black box: a rectangle with named
-connection points on its edges (`wiringcraft box`, or Black box in the app). It is stored as a
+connection points on its edges (`wiringcraft-cli box`, or Black box in the app). It is stored as a
 symbol of the project and carries a tag and a part like any other.
 
 ## Making or editing a symbol
@@ -129,7 +129,7 @@ drawings and other libraries into symbols in a library folder (the `--lib` optio
 - `import parts-edz` and `import swe-library`: symbols that come with Eplan or SolidWorks
   Electrical part data. Without `--lib`, `swe-library` writes into the project's own copies.
 
-After saving or importing into a library, run `wiringcraft lib update <id>` in projects that
+After saving or importing into a library, run `wiringcraft-cli lib update <id>` in projects that
 already use that id, so they take the new version.
 
 **By hand.** A symbol file is plain JSON, so you can also write or edit one in a text editor.

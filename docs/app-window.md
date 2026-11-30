@@ -10,7 +10,7 @@ Start `wiringcraft-app` with a project folder to open it at once, or with nothin
 start screen. A project made with the CLI opens the same way:
 
 ```
-$ wiringcraft new /tmp/x/demo --name Demo --no-git
+$ wiringcraft-cli new /tmp/x/demo --name Demo --no-git
 created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```

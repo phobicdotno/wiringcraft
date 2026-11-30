@@ -9,7 +9,7 @@ types, symbols). Their command line options are listed in
 
 ## Projects: `import swe`
 
-`wiringcraft import swe <path>`, or in the app **File > SolidWorks Electrical project** (also on
+`wiringcraft-cli import swe <path>`, or in the app **File > SolidWorks Electrical project** (also on
 the **Import** ribbon tab).
 
 ### What it reads
@@ -29,7 +29,7 @@ that match no library symbol are drawn as boxes.
 
 The import adds to the open project: it never replaces pages, devices or symbols the project
 already has. To see an import's result on its own, make a new project first and import into it:
-`wiringcraft new pump-import`, then `wiringcraft -C pump-import import swe <path>`.
+`wiringcraft-cli new pump-import`, then `wiringcraft-cli -C pump-import import swe <path>`.
 
 ### Pages
 
@@ -103,7 +103,7 @@ The import ends with a table of what the source has, what was imported, and why 
 not. A small database gave:
 
 ```
-$ wiringcraft import swe tew_project_data.sqlite
+$ wiringcraft-cli import swe tew_project_data.sqlite
 warning: terminal strip(s) -X1 have their terminals in another order in the source than by number; WiringCraft lists them by number
 warning: 1 wire(s) join two terminals that are not connected on the imported drawing: wire N2: -X1.2:1 (page 01) and =F1+L1.L2-K1:A1 (page 01)
                      source  imported  why the rest is not imported
@@ -125,7 +125,7 @@ with other data. So importing the same project twice into one project is refused
 
 ## Libraries: `import swe-library`
 
-`wiringcraft import swe-library <archive.tewzip>`, or in the app **File > SolidWorks Electrical
+`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > SolidWorks Electrical
 libraries** (on the **Import** ribbon tab under Parts). It reads the libraries a `.tewzip`
 archive carries, a project archive or a Content Portal download. A bare database is refused.
 

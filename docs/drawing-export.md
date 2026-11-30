@@ -78,9 +78,9 @@ layers; a browser just draws them. A layer appears only when the sheet has somet
 `drawing` writes one format per run into a folder, which it creates. SVG is the default:
 
 ```
-$ wiringcraft drawing out
+$ wiringcraft-cli drawing out
 wrote 3 svg file(s) to out
-$ wiringcraft drawing out --format dxf
+$ wiringcraft-cli drawing out --format dxf
 wrote 3 dxf file(s) to out
 $ ls out
 1.dxf  1.svg  2.dxf  2.svg  panel-Main_cabinet.dxf  panel-Main_cabinet.svg

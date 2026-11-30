@@ -1,4 +1,4 @@
-//! `wiringcraft vcs page-log`: one page's recorded history, run as a program.
+//! `wiringcraft-cli vcs page-log`: one page's recorded history, run as a program.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -28,7 +28,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn page_log_refuses_an_unknown_page_but_keeps_a_removed_pages_history() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
@@ -58,13 +58,13 @@ fn page_log_refuses_an_unknown_page_but_keeps_a_removed_pages_history() -> TestR
 fn log_and_page_log_escape_control_characters_from_git() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .status()?;
     assert!(status.success());
     wiringcraft(&dir, &["page", "add", "p2", "--number", "2"])?;
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["vcs", "commit", "-m", "red\u{1b}[31mpage"])

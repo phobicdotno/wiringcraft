@@ -1,4 +1,4 @@
-//! `wiringcraft wire-set`, run as a program: it changes wires drawn before, keeps what it is
+//! `wiringcraft-cli wire-set`, run as a program: it changes wires drawn before, keeps what it is
 //! not given, clears a value given empty, and changes nothing when an id is not on the page.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -28,7 +28,7 @@ fn wires(dir: &Path) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error
 fn wire_set_changes_the_wires_given_and_keeps_the_rest() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

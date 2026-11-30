@@ -1,4 +1,4 @@
-//! File > Import: projects, drawings and parts in the formats `wiringcraft import` reads, run
+//! File > Import: projects, drawings and parts in the formats `wiringcraft-cli import` reads, run
 //! through the same functions as the CLI ([`wc_import::run`]). The file and, for parts, the
 //! library folder come from the system pickers. The import runs on a worker thread ([`Job`])
 //! while the window shows what it has said so far; at the end what it said is shown in a
@@ -103,7 +103,7 @@ impl Kind {
     }
 }
 
-/// An option of an import that `wiringcraft import` has too.
+/// An option of an import that `wiringcraft-cli import` has too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opt {
     /// Millimetres per drawing unit (`--scale`).
@@ -703,9 +703,9 @@ fn app_wording(text: &str) -> String {
             "pass --lib <folder>",
             "choose a library folder for them in the import options",
         ),
-        ("; run `wiringcraft inspect` to see what is there", ""),
+        ("; run `wiringcraft-cli inspect` to see what is there", ""),
         (
-            ": use -C <folder> or create one with wiringcraft new <folder>",
+            ": use -C <folder> or create one with wiringcraft-cli new <folder>",
             ": open the project again, or another one",
         ),
     ];
@@ -1321,8 +1321,8 @@ INSERT INTO tew_componentterminal VALUES (50, 0, 'A1'), (50, 1, 'A2');
             "page pdf-200 exists; pick another --first-page",
             "no project 2 in the archive (use --pick)",
             "warning: a.kicad_sym: KiCad symbols, not imported: pass --lib <folder>",
-            "no importable PDF, DXF, AutomationML, KiCad symbols, CSV lists or Excel lists inside; run `wiringcraft inspect` to see what is there",
-            "no WiringCraft project in /tmp/x (no project.toml): use -C <folder> or create one with wiringcraft new <folder>",
+            "no importable PDF, DXF, AutomationML, KiCad symbols, CSV lists or Excel lists inside; run `wiringcraft-cli inspect` to see what is there",
+            "no WiringCraft project in /tmp/x (no project.toml): use -C <folder> or create one with wiringcraft-cli new <folder>",
         ] {
             let app = app_wording(said);
             assert!(!app.contains("remove it or"), "{app}");

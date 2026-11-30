@@ -1,4 +1,4 @@
-//! `wiringcraft`: every project operation as a command, for scripts, agents and the app.
+//! `wiringcraft-cli`: every project operation as a command, for scripts, agents and the app.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -101,7 +101,7 @@ fn import_page_dwg(dir: &Path, file: &Path, page: String, scale: f64, template: 
 }
 
 // Every `print!` and `println!` below writes through these, not the standard ones: those panic
-// when the reader of a pipe stops early (`wiringcraft ... | more`), which on Windows, with no
+// when the reader of a pipe stops early (`wiringcraft-cli ... | more`), which on Windows, with no
 // SIGPIPE to end the program, reported a crash (#567). These keep the first error, drop later
 // output, and let the command run to its end, so its changes are still saved (#550).
 macro_rules! print {
@@ -149,7 +149,12 @@ fn with_stdout_error(result: Res<()>) -> Res<()> {
 }
 
 #[derive(Parser)]
-#[command(name = "wiringcraft", version, about = "Electrical schematic and wiring design")]
+#[command(
+    name = "wiringcraft-cli",
+    bin_name = "wiringcraft-cli",
+    version,
+    about = "Electrical schematic and wiring design"
+)]
 struct Cli {
     /// Project folder. After a subcommand that takes a device tag, write it as `-C <dir>` or
     /// `--project <dir>`: an attached `-C<dir>` there is read as a tag, since tags such as
@@ -4028,7 +4033,7 @@ fn run(mut cli: Cli) -> Res<()> {
             match p.lock.symbols.get(&symbol_id) {
                 None => {
                     return Err(format!(
-                        "the project does not pin symbol {symbol_id}; put its entry in {} back from the project's history (e.g. `git checkout`), or run `wiringcraft lib lock` when a configured library has the symbol",
+                        "the project does not pin symbol {symbol_id}; put its entry in {} back from the project's history (e.g. `git checkout`), or run `wiringcraft-cli lib lock` when a configured library has the symbol",
                         store::LOCK_FILE
                     ));
                 }
@@ -4091,7 +4096,7 @@ fn run(mut cli: Cli) -> Res<()> {
             for m in missing {
                 // Its wires' ends on pins have no place, so the check of new joins skips them.
                 eprintln!(
-                    "warning: symbol {} has no readable vendored copy (run `wiringcraft lib lock`)",
+                    "warning: symbol {} has no readable vendored copy (run `wiringcraft-cli lib lock`)",
                     escape_field(&m)
                 );
             }
@@ -4972,14 +4977,14 @@ fn run(mut cli: Cli) -> Res<()> {
             };
             let reports = pdf_report_names(&reports).map_err(|e| {
                 if chosen {
-                    format!("{e} (in the project's pdf_reports; change it with `wiringcraft pdf-reports`)")
+                    format!("{e} (in the project's pdf_reports; change it with `wiringcraft-cli pdf-reports`)")
                 } else {
                     e
                 }
             })?;
             let (symbols, missing) = store::vendored_symbols(dir, &p);
             for m in missing {
-                eprintln!("warning: symbol {m} has no vendored copy (run `wiringcraft lib lock`)");
+                eprintln!("warning: symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)");
             }
             // A part whose copy cannot be read is left out of the reports and the panel sheets,
             // so it is named in a warning rather than left out without a word.
@@ -5142,7 +5147,7 @@ fn run(mut cli: Cli) -> Res<()> {
             check_pages(&p, &pages)?;
             let (symbols, missing) = store::vendored_symbols(dir, &p);
             for m in missing {
-                eprintln!("warning: symbol {m} has no vendored copy (run `wiringcraft lib lock`)");
+                eprintln!("warning: symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)");
             }
             // Panel layouts follow the pages, one file each, as their PDF sheets. Picking pages
             // with --page leaves them out: only the named pages are written.
@@ -5381,7 +5386,7 @@ fn run(mut cli: Cli) -> Res<()> {
             warn(
                 missing
                     .iter()
-                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)")),
             );
             let parts = vendored_parts(dir, &p);
             let inputs = wc_report::Inputs {
@@ -5461,7 +5466,7 @@ fn run(mut cli: Cli) -> Res<()> {
             warn(
                 missing
                     .iter()
-                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)")),
             );
             let parts = vendored_parts(dir, &p);
             let inputs = wc_report::Inputs {
@@ -5492,7 +5497,7 @@ fn run(mut cli: Cli) -> Res<()> {
             warn(
                 missing
                     .iter()
-                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)")),
             );
             let parts = vendored_parts(dir, &p);
             let inputs = wc_report::Inputs {
@@ -5527,7 +5532,7 @@ fn run(mut cli: Cli) -> Res<()> {
             warn(
                 missing
                     .iter()
-                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)")),
             );
             let parts = vendored_parts(dir, &p);
             let inputs = wc_report::Inputs {
@@ -5553,7 +5558,7 @@ fn run(mut cli: Cli) -> Res<()> {
             warn(
                 missing
                     .iter()
-                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`)")),
+                    .map(|m| format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`)")),
             );
             let linked = wc_core::connectivity::nets_linked(&p, |id| symbols.get(id));
             for (i, n) in linked.iter().enumerate() {
@@ -5594,7 +5599,7 @@ fn run(mut cli: Cli) -> Res<()> {
             }
             let importable = r.entries.iter().filter(|x| x.kind.importable()).count();
             println!(
-                "{importable} of {} entries can be imported with `wiringcraft import archive`",
+                "{importable} of {} entries can be imported with `wiringcraft-cli import archive`",
                 r.entries.len()
             );
         }
@@ -6365,7 +6370,7 @@ fn vcs_cmd(dir: &Path, vc: VcsCmd) -> Res<()> {
     let git = wc_vcs::Git::new(dir);
     if !matches!(vc, VcsCmd::Init) && !git.in_work_tree().map_err(e)? {
         return Err(format!(
-            "{} is not under version control; run `wiringcraft vcs init` first",
+            "{} is not under version control; run `wiringcraft-cli vcs init` first",
             printable_path(dir)
         ));
     }
@@ -6400,7 +6405,7 @@ fn vcs_cmd(dir: &Path, vc: VcsCmd) -> Res<()> {
                         println!("  {}", escape_field(&f));
                     }
                     return Err(
-                    "resolve the files, then `wiringcraft vcs commit`, or undo the merge with `wiringcraft vcs merge --abort`"
+                    "resolve the files, then `wiringcraft-cli vcs commit`, or undo the merge with `wiringcraft-cli vcs merge --abort`"
                         .into(),
                 );
                 }
@@ -7381,7 +7386,7 @@ fn report_kinds(names: &[String]) -> Result<Vec<wc_report::Kind>, String> {
     Ok(out)
 }
 
-/// `wiringcraft report-layout`: print, replace or reset report layouts, keeping them as the
+/// `wiringcraft-cli report-layout`: print, replace or reset report layouts, keeping them as the
 /// report layout dialog and the assistant's `report_layouts` tool do. `stdin` is what was read
 /// from standard input for `set <kind> -`, when it already was.
 fn report_layout(dir: &Path, cmd: ReportLayoutCmd, input: Option<String>) -> Res<()> {
@@ -7510,7 +7515,7 @@ fn export_wago_marking(dir: &Path, out: &Path, args: &MarkingArgs) -> Res<Export
     let mut warnings: Vec<String> = missing
         .iter()
         .map(|m| {
-            format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`); its terminals are listed by their tags, without their wiring")
+            format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); its terminals are listed by their tags, without their wiring")
         })
         .collect();
     let parts = vendored_parts(dir, &p);
@@ -7559,7 +7564,7 @@ fn export_wago_configurator(dir: &Path, out: &Path) -> Res<Exported> {
     let mut warnings: Vec<String> = missing
         .iter()
         .map(|m| {
-            format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`); its terminals are listed by their tags, without their wiring")
+            format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); its terminals are listed by their tags, without their wiring")
         })
         .collect();
     let mut parts = vendored_parts(dir, &p);
@@ -7625,7 +7630,7 @@ fn import_wago_bytes(dir: &Path, bytes: &[u8]) -> Res<WagoImported> {
     let mut p = load(dir)?;
     let (symbols, missing) = store::vendored_symbols(dir, &p);
     warnings.extend(missing.iter().map(|m| {
-        format!("symbol {m} has no vendored copy (run `wiringcraft lib lock`); its terminals cannot be matched")
+        format!("symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); its terminals cannot be matched")
     }));
     // The project's own parts, then the libraries'.
     let (candidates, more) = wc_import::wago::Candidates::load(dir, &p);
@@ -8087,7 +8092,7 @@ fn page_fields(p: &Project, page: usize) -> String {
 }
 
 /// The part and description of device `tag`, one per line (`-` when unset), as
-/// `wiringcraft device <tag>` prints them. An error when no device has that tag, in the devices
+/// `wiringcraft-cli device <tag>` prints them. An error when no device has that tag, in the devices
 /// table or on a page.
 fn device_info(p: &Project, tag: &DeviceTag) -> Res<String> {
     let drawn = || {
@@ -8279,7 +8284,7 @@ mod tests {
         }
     }
 
-    /// A stream whose reader went away (`wiringcraft import ... | head -0`).
+    /// A stream whose reader went away (`wiringcraft-cli import ... | head -0`).
     struct Closed;
 
     impl std::io::Write for Closed {

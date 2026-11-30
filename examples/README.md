@@ -18,7 +18,7 @@ By default every command goes through `cargo run -p wc-cli`, so the first run bu
 To use a binary you already built, set `WIRINGCRAFT` to its absolute path:
 
 ```sh
-WIRINGCRAFT=$PWD/target/debug/wiringcraft sh examples/demo.sh
+WIRINGCRAFT=$PWD/target/debug/wiringcraft-cli sh examples/demo.sh
 ```
 
 The output folder is deleted first, so running it again starts over.
@@ -37,7 +37,7 @@ What it makes in the output folder:
 It also prints the ids of what it places and draws, then the parts list, terminal plan and
 cable list as tables, and the commit log.
 
-Running `wiringcraft check` in the finished project gives no errors. It warns that `-K1`
+Running `wiringcraft-cli check` in the finished project gives no errors. It warns that `-K1`
 draws two NO auxiliary contacts while its example part has one.
 
 ## parts.csv
@@ -52,7 +52,7 @@ not import this file. Use it to try the
 import:
 
 ```sh
-wiringcraft import parts-csv examples/parts.csv --lib /tmp/mylib
+wiringcraft-cli import parts-csv examples/parts.csv --lib /tmp/mylib
 ```
 
 This writes one JSON file per part into `/tmp/mylib/parts/`, named by part id

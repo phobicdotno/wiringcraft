@@ -1,4 +1,4 @@
-//! `wiringcraft import pdf` and `import archive`, run as a program so the warnings are read
+//! `wiringcraft-cli import pdf` and `import archive`, run as a program so the warnings are read
 //! from stderr on their own, as a script that keeps the two streams apart reads them.
 
 use std::io::Write;
@@ -19,7 +19,7 @@ fn pdf(w: f64, h: f64) -> Vec<u8> {
 
 /// The program's stdout and stderr, each on its own; an error when it fails.
 fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -33,7 +33,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error
 
 fn project(at: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let dir = at.join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

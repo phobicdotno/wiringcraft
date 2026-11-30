@@ -1,6 +1,6 @@
 # What the PDF contains
 
-`wiringcraft pdf` and Export, PDF in the app write the same kind of file: a vector PDF 1.7
+`wiringcraft-cli pdf` and Export, PDF in the app write the same kind of file: a vector PDF 1.7
 written by WiringCraft itself. Lines and arcs stay vectors and all text is real text, so tags
 and wire numbers can be searched and copied. The command's options (`--page`, `--date`,
 `--report`, `--lang`) are described in the
@@ -24,7 +24,7 @@ The sheets always come in this order:
 | Network topologies, one sheet per network | `N1`, `N2`, ... | `--report networks` |
 
 The schematic pages keep the project's page order. The cover page is a schematic page marked
-as the cover (`wiringcraft new` makes page 1 the cover), so it is usually the first of them,
+as the cover (`wiringcraft-cli new` makes page 1 the cover), so it is usually the first of them,
 after the table of contents.
 
 A report table that does not fit on one sheet carries on over as many sheets as it needs;
@@ -35,7 +35,7 @@ without networks, so it does not add empty sheets; naming the report prints it a
 ### Report pages
 
 A report can also sit among the pages, as in EPLAN: make a page a report page with
-`wiringcraft page report <page> parts` (any report name `--report` takes; `--off` makes it a
+`wiringcraft-cli page report <page> parts` (any report name `--report` takes; `--off` makes it a
 normal page again), or in the app with Page properties, Page type, Report: ... . The PDF prints that report there, in the page's place, with the page's
 number and title on each of its sheets (the bookmarks show `(1/2)`, `(2/2)` for a long one),
 and the page's own title-block fields (a revision of `auto` shows the latest revision, as on
@@ -80,7 +80,7 @@ Every sheet, report and topology sheets included, has the same frame:
 - reference row letters down both sides, outside the border: A to F on sheets up to 297 mm
   high, more on taller sheets;
 - the title block, a band across the bottom (24 mm high unless the template sets 10 to 60 mm),
-  divided into the boxes of the page template (`wiringcraft template`).
+  divided into the boxes of the page template (`wiringcraft-cli template`).
 
 The built-in title block has these boxes and values:
 
@@ -95,7 +95,7 @@ The built-in title block has these boxes and values:
 | Page | page number | the page's number (`2`, `R1`, `P1`, ...) |
 | Location | location | title-block field `location` |
 | Sheet | sheet | the sheet's place in the file and the number of sheets |
-| (logo box) | logo | the project logo (`wiringcraft logo`), or the word WiringCraft when there is none |
+| (logo box) | logo | the project logo (`wiringcraft-cli logo`), or the word WiringCraft when there is none |
 
 A page can have its own value for any title-block field (usually `revision`, `date`,
 `drawn_by` and `checked_by`); a page's own value wins over the project's. A blank date shows
@@ -155,8 +155,8 @@ sheets show it.
 
 ## Revision clouds and the revision table
 
-A revision cloud (`wiringcraft revision cloud`) is drawn on its page as a scalloped outline
-with a tag holding its revision letter. A revision table (`wiringcraft revision table`) is
+A revision cloud (`wiringcraft-cli revision cloud`) is drawn on its page as a scalloped outline
+with a tag holding its revision letter. A revision table (`wiringcraft-cli revision table`) is
 drawn where it was placed, with the columns Rev, Date, Description and By and one row per
 revision in the project, oldest first. Both are on the Drawings and notes layer. The export
 warns about a cloud with no area, a cloud whose revision the project does not list, and a
@@ -169,7 +169,7 @@ With `--lang nb` the PDF prints the project's texts from
 `Hovedbryter / Main switch`. The texts translated are page titles, free texts on pages, and
 device and location descriptions. Tags, wire numbers, part numbers, title-block fields and the
 headings of report tables stay as they are. A text with no translation is printed as drawn and
-listed as a warning. `wiringcraft translations` lists or sets the translations.
+listed as a warning. `wiringcraft-cli translations` lists or sets the translations.
 
 ## Warnings
 

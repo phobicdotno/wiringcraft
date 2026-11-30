@@ -1,4 +1,4 @@
-//! `wiringcraft lib lock`, run as a program so what it prints, and where, is what is checked.
+//! `wiringcraft-cli lib lock`, run as a program so what it prints, and where, is what is checked.
 
 use std::path::Path;
 use std::process::Command;
@@ -9,7 +9,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn lib_lock_warns_on_stderr_about_a_library_file_declaring_another_id() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -41,7 +41,7 @@ fn lib_lock_warns_on_stderr_about_a_library_file_declaring_another_id() -> TestR
     });
     wc_core::store::save(&dir, &p)?;
 
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["lib", "lock"])
@@ -64,7 +64,7 @@ fn lib_lock_warns_on_stderr_about_a_library_file_declaring_another_id() -> TestR
 fn lib_lock_restores_a_deleted_vendored_copy_of_a_pinned_symbol() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -88,7 +88,7 @@ fn lib_lock_restores_a_deleted_vendored_copy_of_a_pinned_symbol() -> TestResult 
     });
     wc_core::store::save(&dir, &p)?;
     let lock = || {
-        Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+        Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
             .arg("-C")
             .arg(&dir)
             .args(["lib", "lock"])

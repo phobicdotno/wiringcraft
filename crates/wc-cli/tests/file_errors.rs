@@ -5,7 +5,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(cwd: &std::path::Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(cwd)
         .env_remove(wc_core::guard::GUARD_ENV)
         .args(args)
@@ -17,7 +17,7 @@ fn wiringcraft(cwd: &std::path::Path, args: &[&str]) -> Result<String, Box<dyn s
 #[test]
 fn a_pdf_into_a_missing_folder_names_the_file() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(tmp.path())
         .args(["new", "p", "--no-git"])
         .output()?;
@@ -31,7 +31,7 @@ fn a_pdf_into_a_missing_folder_names_the_file() -> TestResult {
 fn a_drawing_folder_that_is_a_file_names_it() -> TestResult {
     // `drawing` makes its output folder; a file in the way is named in the error (#1200).
     let tmp = tempfile::tempdir()?;
-    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(tmp.path())
         .args(["new", "p", "--no-git"])
         .output()?;
@@ -56,7 +56,7 @@ fn a_pdf_with_nothing_to_print_is_not_written() -> TestResult {
     // `page remove` keeps the last page (#847), so the page file is deleted by hand, as a
     // project edited outside WiringCraft could be.
     let tmp = tempfile::tempdir()?;
-    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let made = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(tmp.path())
         .args(["new", "p", "--no-git"])
         .output()?;

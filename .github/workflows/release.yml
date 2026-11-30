@@ -1,13 +1,13 @@
 # Install packages for Windows, Linux and macOS (#47).
 #
 # - Windows: a setup .exe (Inno Setup), installed per user, with a Start menu entry and the
-#   `wiringcraft` command on the user's PATH.
+#   `wiringcraft-cli` command on the user's PATH.
 # - Linux: a .deb with both programs in /usr/bin and a desktop entry. Built on the oldest
 #   supported Ubuntu runner, so it also runs on newer distributions.
 # - macOS: a .dmg with WiringCraft.app, universal (Apple silicon and Intel). The command line
-#   program is inside the app: WiringCraft.app/Contents/MacOS/wiringcraft.
+#   program is inside the app: WiringCraft.app/Contents/MacOS/wiringcraft-cli.
 #
-# Each package is installed, run (`wiringcraft --version`) and uninstalled again in CI before it
+# Each package is installed, run (`wiringcraft-cli --version`) and uninstalled again in CI before it
 # is uploaded. The packages are not signed yet: Windows SmartScreen and macOS Gatekeeper warn on
 # first start (see the release notes).
 #
@@ -73,7 +73,7 @@ jobs:
         run: |
           cargo build --release -p wc-cli -p wc-app
           mkdir -p stage
-          cp target/release/wiringcraft.exe target/release/wiringcraft-app.exe stage/
+          cp target/release/wiringcraft-cli.exe target/release/wiringcraft-app.exe stage/
           cp README.md LICENSE-MIT LICENSE-APACHE DISCLAIMER.md stage/
           cp -r library stage/
           cp assets/icon/wiringcraft.ico stage/
@@ -98,17 +98,17 @@ jobs:
           if (-not (Test-Path "$dir\wiringcraft-app.exe")) { throw "the app was not installed" }
           if (-not (Test-Path "$dir\library\symbols")) { throw "the starter library was not installed" }
           # The C runtime is linked in (.cargo/config.toml), so a clean Windows needs no VC++ redistributable.
-          foreach ($exe in 'wiringcraft.exe', 'wiringcraft-app.exe') {
+          foreach ($exe in 'wiringcraft-cli.exe', 'wiringcraft-app.exe') {
             if ([IO.File]::ReadAllText("$dir\$exe", [Text.Encoding]::ASCII) -match 'VCRUNTIME140') { throw "$exe needs VCRUNTIME140.dll" }
           }
-          & "$dir\wiringcraft.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "wiringcraft --version failed" }
+          & "$dir\wiringcraft-cli.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "wiringcraft-cli --version failed" }
           $path = (Get-ItemProperty HKCU:\Environment).Path
           if (-not ($path -split ';' -contains $dir)) { throw "the install folder is not on the user PATH" }
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           # The uninstaller hands off to a copy of itself; give it a moment to finish.
-          for ($i = 0; $i -lt 30 -and (Test-Path "$dir\wiringcraft.exe"); $i++) { Start-Sleep 1 }
-          if (Test-Path "$dir\wiringcraft.exe") { throw "the uninstall left the programs behind" }
+          for ($i = 0; $i -lt 30 -and (Test-Path "$dir\wiringcraft-cli.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\wiringcraft-cli.exe") { throw "the uninstall left the programs behind" }
           $path = (Get-ItemProperty HKCU:\Environment).Path
           if ($path -split ';' -contains $dir) { throw "the uninstall left the PATH entry behind" }
           "install, run and uninstall: ok"
@@ -121,7 +121,7 @@ jobs:
           cargo build --release -p wc-cli -p wc-app
           v=${{ steps.version.outputs.version }}
           root="wiringcraft_${v}_amd64"
-          install -Dm755 target/release/wiringcraft "$root/usr/bin/wiringcraft"
+          install -Dm755 target/release/wiringcraft-cli "$root/usr/bin/wiringcraft-cli"
           install -Dm755 target/release/wiringcraft-app "$root/usr/bin/wiringcraft-app"
           install -Dm644 packaging/linux/wiringcraft.desktop "$root/usr/share/applications/wiringcraft.desktop"
           # The app icon in the hicolor theme, every size the desktop asks for.
@@ -147,7 +147,7 @@ jobs:
           Recommends: libgl1, libxkbcommon-x11-0, libwayland-client0
           Homepage: https://github.com/phobicdotno/wiringcraft
           Description: Electrical schematics and wiring diagrams
-           WiringCraft desktop app (wiringcraft-app) and command line (wiringcraft).
+           WiringCraft desktop app (wiringcraft-app) and command line (wiringcraft-cli).
           EOF
           dpkg-deb --root-owner-group --build "$root" "dist/wiringcraft-$v-linux-amd64.deb"
       - name: Install, run, uninstall (Linux)
@@ -155,7 +155,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get install -y "./$(ls dist/*.deb)"
-          wiringcraft --version
+          wiringcraft-cli --version
           test -x /usr/bin/wiringcraft-app
           test -f /usr/share/applications/wiringcraft.desktop
           grep -qx 'Icon=wiringcraft' /usr/share/applications/wiringcraft.desktop
@@ -164,7 +164,7 @@ jobs:
           test -d /usr/share/wiringcraft/library/symbols
           sudo apt-get remove -y wiringcraft
           # Not `command -v`: the shell remembers where it found a program it already ran.
-          if test -e /usr/bin/wiringcraft || test -e /usr/bin/wiringcraft-app || test -e /usr/share/wiringcraft; then
+          if test -e /usr/bin/wiringcraft-cli || test -e /usr/bin/wiringcraft-app || test -e /usr/share/wiringcraft; then
             echo "::error::the uninstall left the programs behind"
             exit 1
           fi
@@ -181,7 +181,7 @@ jobs:
           done
           app="stage/WiringCraft.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          for b in wiringcraft wiringcraft-app; do
+          for b in wiringcraft-cli wiringcraft-app; do
             lipo -create -output "$app/Contents/MacOS/$b" \
               "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
           done
@@ -212,7 +212,7 @@ jobs:
           cp -R "$mnt/WiringCraft.app" "$dest/"
           hdiutil detach "$mnt"
           bin="$dest/WiringCraft.app/Contents/MacOS"
-          "$bin/wiringcraft" --version
+          "$bin/wiringcraft-cli" --version
           test -d "$dest/WiringCraft.app/Contents/Resources/library/symbols"
           test -f "$dest/WiringCraft.app/Contents/Resources/wiringcraft.icns"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$dest/WiringCraft.app/Contents/Info.plist" | grep -qx wiringcraft

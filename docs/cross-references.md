@@ -55,7 +55,7 @@ wire may end at a free point. That joins the nets but makes no cross-reference t
 
 ## Overview pages
 
-A page marked as an overview (line diagram, `wiringcraft page overview` or `page add
+A page marked as an overview (line diagram, `wiringcraft-cli page overview` or `page add
 --overview`) shows devices again on purpose:
 
 - A contact on an overview page is not listed under its coil.
@@ -70,7 +70,7 @@ A place is `page/column.row`:
 - `page` is the page number as set on the page (`--number`), not its id.
 - `column` is the reference column the symbol's origin falls in, counted from 1 at the left.
   The frame has 10 columns unless the project's template sets another count
-  (`wiringcraft template columns`).
+  (`wiringcraft-cli template columns`).
 - `row` is the reference row as a letter, `A` at the top. The number of rows follows the sheet
   height: six (A to F) up to A3 landscape, and 8, 10 or 12 on taller sheets.
 
@@ -88,8 +88,8 @@ contact without a coil or a point without a partner on the canvas.
 
 ## In the PDF and drawings
 
-`wiringcraft pdf` prints the same texts. Each one is a link to the page it points at, and they
-sit on a PDF layer called Cross-references that a reader can turn off. `wiringcraft drawing`
+`wiringcraft-cli pdf` prints the same texts. Each one is a link to the page it points at, and they
+sit on a PDF layer called Cross-references that a reader can turn off. `wiringcraft-cli drawing`
 draws them in SVG and DXF too; in DXF they are on the layer `CROSS-REFERENCES`.
 
 ## Example
@@ -98,14 +98,14 @@ A coil `-K1` on page 2 with two of its contacts on page 3, and an interruption p
 both pages:
 
 ```sh
-wiringcraft page add p2 --number 2 --title Control
-wiringcraft page add p3 --number 3 --title Motor
-wiringcraft place p2 wc.coil --at 60,100 --tag -K1
-wiringcraft place p3 wc.contact.no --at 120,60 --tag -K1
-wiringcraft place p3 wc.contact.nc --at 200,150 --tag -K1
-wiringcraft place p2 wc.interruption --at 300,80 --tag -L1
-wiringcraft place p3 wc.interruption --at 40,80 --tag -L1
-wiringcraft pdf out.pdf
+wiringcraft-cli page add p2 --number 2 --title Control
+wiringcraft-cli page add p3 --number 3 --title Motor
+wiringcraft-cli place p2 wc.coil --at 60,100 --tag -K1
+wiringcraft-cli place p3 wc.contact.no --at 120,60 --tag -K1
+wiringcraft-cli place p3 wc.contact.nc --at 200,150 --tag -K1
+wiringcraft-cli place p2 wc.interruption --at 300,80 --tag -L1
+wiringcraft-cli place p3 wc.interruption --at 40,80 --tag -L1
+wiringcraft-cli pdf out.pdf
 ```
 
 On an A3 page this prints `13-14 3/3.B` and `11-12 3/5.D` under the coil, `> 2/2.B` under
@@ -113,5 +113,5 @@ each contact, `3/1.B` next to the point on page 2 and `2/8.B` next to the one on
 `place` on the command line sets no tag by itself, so give `--tag` to every symbol that should
 take part.
 
-Related: [docs/cli/](cli/) for each command's options, and `wiringcraft check --help` for
+Related: [docs/cli/](cli/) for each command's options, and `wiringcraft-cli check --help` for
 everything the check looks at.

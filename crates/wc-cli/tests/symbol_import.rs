@@ -1,4 +1,4 @@
-//! `wiringcraft import symbol-svg`, `symbol-dxf`, `symbol-kicad` and `symbol-qet` run as a
+//! `wiringcraft-cli import symbol-svg`, `symbol-dxf`, `symbol-kicad` and `symbol-qet` run as a
 //! program on tiny drawings written here (#691): each writes its symbol into `--lib`, with the
 //! category and letter code given, says what it wrote, and fails with a message, not a panic,
 //! on a missing or broken file.
@@ -10,7 +10,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The program run in `cwd` (no project needed: symbol imports only write into `--lib`).
 fn run(cwd: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Ok(Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(cwd)
         .args(args)
         .output()?)
@@ -468,7 +468,7 @@ fn symbol_kicad_imports_an_old_library_whose_dcm_file_cannot_be_read() -> TestRe
     // A closed stderr (its reader gone) drops the warning; the symbols are still imported.
     let (reader, writer) = std::io::pipe()?;
     drop(reader);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(tmp.path())
         .args(["import", "symbol-kicad", "lamps.lib", "--lib", "closed"])
         .stdout(std::process::Stdio::piped())

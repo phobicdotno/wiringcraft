@@ -1,4 +1,4 @@
-//! `wiringcraft lib sync`, run as a program so its output, messages and exit status are what is
+//! `wiringcraft-cli lib sync`, run as a program so its output, messages and exit status are what is
 //! checked.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, cache: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -20,7 +20,7 @@ fn lib_sync_goes_on_past_failing_sources_and_reports_them() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
     let cache = tmp.path().join("cache");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -69,7 +69,7 @@ fn lib_add_appends_the_source_and_the_help_says_so() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
     let cache = tmp.path().join("cache");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -113,7 +113,7 @@ fn lib_add_refuses_a_name_that_differs_only_in_case() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
     let cache = tmp.path().join("cache");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

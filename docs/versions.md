@@ -10,10 +10,10 @@ This page explains the ideas. For the commands and their options, see
 
 ## The project folder is the repository
 
-`wiringcraft new` makes the project folder a git repository on a branch called `main` and
-records a first version, "New project". `wiringcraft new --no-git` skips that; you can turn
-such a folder into a repository later with `wiringcraft vcs init`. Until then the `vcs`
-commands refuse with "not under version control; run `wiringcraft vcs init` first".
+`wiringcraft-cli new` makes the project folder a git repository on a branch called `main` and
+records a first version, "New project". `wiringcraft-cli new --no-git` skips that; you can turn
+such a folder into a repository later with `wiringcraft-cli vcs init`. Until then the `vcs`
+commands refuse with "not under version control; run `wiringcraft-cli vcs init` first".
 
 A new repository also gets two small files:
 
@@ -28,7 +28,7 @@ A new repository also gets two small files:
 
 A version is a snapshot of the whole project folder: every page, the devices, the project
 settings, the library lock and the library items copied into the project. Recording a version
-(Versions > Commit in the app, Ctrl+K, or `wiringcraft vcs commit -m "..."`) saves the project
+(Versions > Commit in the app, Ctrl+K, or `wiringcraft-cli vcs commit -m "..."`) saves the project
 and commits every change in the folder. When nothing changed, no version is made ("Nothing
 changed since the last version." in the app, "nothing to record" in the CLI).
 
@@ -49,23 +49,23 @@ symbols added, removed, moved, retagged or replaced by another library symbol, w
 removed or changed, and drawn graphics. Any other file (devices, settings) is listed by name.
 
 ```console
-$ wiringcraft vcs changes
+$ wiringcraft-cli vcs changes
 page 2 renamed "Power" -> "Power supply"
 ```
 
 `vcs changes` with no arguments compares the last version with the files as they are now;
 give it two versions (commits, branches or tags) to compare those. In the app, Page history
 shows, for the open page, who changed it, when, and what they changed;
-`wiringcraft vcs page-log <page>` prints the same.
+`wiringcraft-cli vcs page-log <page>` prints the same.
 
 ## Branches
 
 A branch is a line of work that goes its own way: a variant for another customer, or a change
 you want to try before it goes into `main`. Creating a branch (Versions > Branch, or
-`wiringcraft vcs branch <name>`) starts it at the current version and switches to it at once.
+`wiringcraft-cli vcs branch <name>`) starts it at the current version and switches to it at once.
 Changes you have not recorded yet come along unchanged.
 
-Switching to another branch (`wiringcraft vcs switch <name>`) replaces the project files with
+Switching to another branch (`wiringcraft-cli vcs switch <name>`) replaces the project files with
 that branch's latest version. It refuses while you have unrecorded changes, so nothing is lost:
 record them first.
 
@@ -76,7 +76,7 @@ Each branch is a coloured line and each version is a station on it. Where a bran
 line splits off; where one is merged, it joins another line from the side.
 
 ```console
-$ wiringcraft vcs log
+$ wiringcraft-cli vcs log
 ◉    2fe4086 [main] Merge motor
 │ ●  deebc62 [motor] Rename power page
 │ ◆  dc93a03 Merge main
@@ -87,12 +87,12 @@ $ wiringcraft vcs log
 
 In the terminal `◉` is the version you are on, `◆` is a merge and `●` any other version.
 Branch and tag names are shown in brackets at the version they point to. In the app the map
-opens from Versions > History; `wiringcraft vcs log --svg map.svg` writes it as an SVG file.
+opens from Versions > History; `wiringcraft-cli vcs log --svg map.svg` writes it as an SVG file.
 
 ## Merging
 
 Merging brings the work of another branch into the one you are on
-(`wiringcraft vcs merge <branch>`). A merge always makes a version of its own, "Merge
+(`wiringcraft-cli vcs merge <branch>`). A merge always makes a version of its own, "Merge
 <branch>", so the map shows where the lines joined. Like switching, it refuses while you have
 unrecorded changes, and while an earlier merge is still waiting to be finished.
 
@@ -104,19 +104,19 @@ can be any tracked file both branches change, such as `devices.json`, `project.t
 branch and edited on the other). The merge then stops and lists the files:
 
 ```console
-$ wiringcraft vcs merge motor
+$ wiringcraft-cli vcs merge motor
 conflicts in:
   pages/control.page.json
-error: resolve the files, then `wiringcraft vcs commit`, or undo the merge with `wiringcraft vcs merge --abort`
+error: resolve the files, then `wiringcraft-cli vcs commit`, or undo the merge with `wiringcraft-cli vcs merge --abort`
 ```
 
 You then have two ways out:
 
 - Resolve it. Open the listed files in a text editor or any git merge tool, keep the version
   you want of each conflicting part, and record a version with
-  `wiringcraft vcs commit -m "<what changed and why>"` (the message is required). That version
+  `wiringcraft-cli vcs commit -m "<what changed and why>"` (the message is required). That version
   finishes the merge.
-- Undo it with `wiringcraft vcs merge --abort`, which puts the files back as they were before
+- Undo it with `wiringcraft-cli vcs merge --abort`, which puts the files back as they were before
   the merge.
 
 Until you do one of these, switching branches is refused.
@@ -125,7 +125,7 @@ Until you do one of these, switching branches is refused.
 
 Since the folder is an ordinary repository, plain git and the tools around it work too: push
 the project to GitHub or any other server, review changes in pull requests, use your own git
-client, or run `wiringcraft check` in a hook or CI job. WiringCraft does not keep anything
+client, or run `wiringcraft-cli check` in a hook or CI job. WiringCraft does not keep anything
 outside the folder that git would miss, and the commits it makes are ordinary commits that
 other git tools read like any other.
 

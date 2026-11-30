@@ -1,4 +1,4 @@
-//! `wiringcraft import page-dwg` run as a program, with no DWG converter at hand: the page is
+//! `wiringcraft-cli import page-dwg` run as a program, with no DWG converter at hand: the page is
 //! read by WiringCraft's own DWG reader (#600).
 
 use std::path::Path;
@@ -15,7 +15,7 @@ const PAGE_DWG: &[u8] = include_bytes!("data/page.dwg");
 /// Run with an empty PATH and a converter setting that always fails, so no converter can
 /// have read the file.
 fn wiringcraft(dir: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -91,7 +91,7 @@ fn a_refusal_quoting_the_file_is_escaped_in_both_messages() -> TestResult {
         "#!/bin/sh\nprintf '0\\nSECTION\\n2\\nENTITIES\\n0\\nLINE\\n8\\n0\\n10\\n0\\n20\\n0\\n11\\n10\\n21\\n10\\n0\\nENDSEC\\n0\\nEOF\\n' > \"$2\"\n",
     )?;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(&dir)
         .args(["import", "page-dwg", file, "--page", &page])

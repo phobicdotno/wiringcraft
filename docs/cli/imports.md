@@ -1,10 +1,10 @@
 # Command line imports
 
-`wiringcraft import <command>` reads a file from another tool into the open project, or into a
+`wiringcraft-cli import <command>` reads a file from another tool into the open project, or into a
 library folder for the commands that take `--lib`. The project is the current folder unless
 `-C <dir>` (or `--project <dir>`) names another; after a subcommand that takes a device tag,
 write it with a space (`-C <dir>`), since an attached `-C<dir>` there is read as a tag.
-`wiringcraft import <command> --help` prints the same options as this page.
+`wiringcraft-cli import <command> --help` prints the same options as this page.
 
 All imports print warnings on standard error as `warning: ...` lines and the result on standard
 output. A command that fails prints `error: ...` and exits with code 1. Texts taken from the file
@@ -38,7 +38,7 @@ failed too: ...`); check those files, for example against the project's history.
 ### symbol-dxf
 
 ```
-wiringcraft import symbol-dxf [OPTIONS] --id <ID> --name <NAME> --lib <LIB> <FILE>
+wiringcraft-cli import symbol-dxf [OPTIONS] --id <ID> --name <NAME> --lib <LIB> <FILE>
 ```
 
 | Option | Meaning |
@@ -56,26 +56,26 @@ drawing with no pins is still written (`0 pins`), with no warning. Prints the fi
 its pin and shape counts.
 
 ```sh
-wiringcraft import symbol-dxf coil.dxf --id my.coil --name "My coil" --lib ../mylib --category relays --letter-code K
+wiringcraft-cli import symbol-dxf coil.dxf --id my.coil --name "My coil" --lib ../mylib --category relays --letter-code K
 ```
 
 ### symbol-svg
 
 ```
-wiringcraft import symbol-svg [OPTIONS] --id <ID> --name <NAME> --lib <LIB> <FILE>
+wiringcraft-cli import symbol-svg [OPTIONS] --id <ID> --name <NAME> --lib <LIB> <FILE>
 ```
 
 The same options as `symbol-dxf`, with `<FILE>` an SVG file. Pins are elements with
 `id="pin:NAME"` or `data-pin="NAME"`. Writes `<lib>/symbols/<id>.json`, over a file with the same id.
 
 ```sh
-wiringcraft import symbol-svg lamp.svg --id my.lamp --name "My lamp" --lib ../mylib --letter-code P
+wiringcraft-cli import symbol-svg lamp.svg --id my.lamp --name "My lamp" --lib ../mylib --letter-code P
 ```
 
 ### symbol-kicad
 
 ```
-wiringcraft import symbol-kicad [OPTIONS] --lib <LIB> <FILE>
+wiringcraft-cli import symbol-kicad [OPTIONS] --lib <LIB> <FILE>
 ```
 
 | Option | Meaning |
@@ -91,13 +91,13 @@ and prints each one (`R -> .../kicad.demo.r.json (2 pins, 3 shapes)`). The first
 origin. Fails with `no symbol could be imported from the file` when nothing could be read.
 
 ```sh
-wiringcraft import symbol-kicad Device.kicad_sym --lib ../mylib --scale 2
+wiringcraft-cli import symbol-kicad Device.kicad_sym --lib ../mylib --scale 2
 ```
 
 ### symbol-qet
 
 ```
-wiringcraft import symbol-qet [OPTIONS] --lib <LIB> <FILES>...
+wiringcraft-cli import symbol-qet [OPTIONS] --lib <LIB> <FILES>...
 ```
 
 | Option | Meaning |
@@ -116,7 +116,7 @@ read is reported and skipped, the others are still written,
 and the command then fails with `<n> of <m> element(s) could not be imported`.
 
 ```sh
-wiringcraft import symbol-qet relay.elmt lamp.elmt --lib ../mylib
+wiringcraft-cli import symbol-qet relay.elmt lamp.elmt --lib ../mylib
 ```
 
 ## Parts into a library
@@ -124,7 +124,7 @@ wiringcraft import symbol-qet relay.elmt lamp.elmt --lib ../mylib
 ### parts-csv
 
 ```
-wiringcraft import parts-csv [OPTIONS] --lib <LIB> <FILE>
+wiringcraft-cli import parts-csv [OPTIONS] --lib <LIB> <FILE>
 ```
 
 | Option | Meaning |
@@ -142,13 +142,13 @@ is refused. Warns about and skips a row with no order number; a duplicate order 
 that the later row wins. An old `.xls` workbook is refused; save it as `.xlsx`.
 
 ```sh
-wiringcraft import parts-csv examples/parts.csv --lib ../mylib
+wiringcraft-cli import parts-csv examples/parts.csv --lib ../mylib
 ```
 
 ### parts-bmecat
 
 ```
-wiringcraft import parts-bmecat [OPTIONS] --lib <LIB> <FILE>
+wiringcraft-cli import parts-bmecat [OPTIONS] --lib <LIB> <FILE>
 ```
 
 | Option | Meaning |
@@ -161,13 +161,13 @@ supplier), description, and as properties the maker's part number, GTIN and ECLA
 features. A file that is not UTF-8 is read as Latin-1.
 
 ```sh
-wiringcraft import parts-bmecat catalogue.xml --lib ../mylib
+wiringcraft-cli import parts-bmecat catalogue.xml --lib ../mylib
 ```
 
 ### parts-edz
 
 ```
-wiringcraft import parts-edz [OPTIONS] --lib <LIB> <FILE>
+wiringcraft-cli import parts-edz [OPTIONS] --lib <LIB> <FILE>
 ```
 
 | Option | Meaning |
@@ -184,7 +184,7 @@ Prints a report of what the macros leave out and counts pictures. A file that is
 nor zip is refused (`not an EDZ archive`).
 
 ```sh
-wiringcraft import parts-edz maker.edz --lib ../mylib --symbol-map edz-map.txt
+wiringcraft-cli import parts-edz maker.edz --lib ../mylib --symbol-map edz-map.txt
 ```
 
 ## Part footprints and models
@@ -192,7 +192,7 @@ wiringcraft import parts-edz maker.edz --lib ../mylib --symbol-map edz-map.txt
 ### footprint-dxf
 
 ```
-wiringcraft import footprint-dxf [OPTIONS] --part <PART> <FILE>
+wiringcraft-cli import footprint-dxf [OPTIONS] --part <PART> <FILE>
 ```
 
 | Option | Meaning |
@@ -211,13 +211,13 @@ from another source; a warning says so. Naming the project's own pinned copy wit
 refused. With `--lib`, it also works outside a project.
 
 ```sh
-wiringcraft import footprint-dxf contactor-front.dxf --part example.ex-ct-9-24dc --lib ../mylib
+wiringcraft-cli import footprint-dxf contactor-front.dxf --part example.ex-ct-9-24dc --lib ../mylib
 ```
 
 ### model-step
 
 ```
-wiringcraft import model-step [OPTIONS] --part <PART> <FILE>
+wiringcraft-cli import model-step [OPTIONS] --part <PART> <FILE>
 ```
 
 The same options as `footprint-dxf`, with `<FILE>` a STEP file. The model's bounding box is
@@ -228,7 +228,7 @@ across the plate, y up it and z out of it. Warns when the file names no length u
 are assumed). The pinned copy is updated, or not, as for `footprint-dxf`.
 
 ```sh
-wiringcraft import model-step contactor.step --part example.ex-ct-9-24dc --lib ../mylib
+wiringcraft-cli import model-step contactor.step --part example.ex-ct-9-24dc --lib ../mylib
 ```
 
 ## Data onto the project's devices
@@ -236,7 +236,7 @@ wiringcraft import model-step contactor.step --part example.ex-ct-9-24dc --lib .
 ### plc-csv
 
 ```
-wiringcraft import plc-csv <FILE>
+wiringcraft-cli import plc-csv <FILE>
 ```
 
 | Option | Meaning |
@@ -248,23 +248,23 @@ The list needs a device column (`Device`, `Tag`, `BMK`, ...) and an address colu
 optional. Each row sets the device's `Address` property (or its existing `PLC address` property)
 and, when the row has one, its description; an empty address clears it. A tag that no symbol in
 the project carries is warned about and skipped, not added. The project is saved only when
-something changed. A list written by `wiringcraft report plc --format csv` (or `xlsx`) reads back.
+something changed. A list written by `wiringcraft-cli report plc --format csv` (or `xlsx`) reads back.
 
 ```sh
-wiringcraft import plc-csv plc-addresses.csv
+wiringcraft-cli import plc-csv plc-addresses.csv
 ```
 
 ### wago
 
 ```
-wiringcraft import wago <FILE>
+wiringcraft-cli import wago <FILE>
 ```
 
 | Option | Meaning |
 |---|---|
 | `<FILE>` | The CSV file from the configurator |
 
-Reads back a list written by `wiringcraft export wago-configurator`, with the articles and
+Reads back a list written by `wiringcraft-cli export wago-configurator`, with the articles and
 accessories chosen in the configurator. Each row is matched by its Index to the terminal or strip
 device it stands for, and its article to a part of the project or its libraries (by order
 number, or part id); matched articles become the devices' parts and accessories, and a jumper row's
@@ -275,7 +275,7 @@ article no library has (import the maker's catalogue first) or a row the project
 (export the list again). Unmatched rows do not make the command fail.
 
 ```sh
-wiringcraft import wago export/wago-configurator.csv
+wiringcraft-cli import wago export/wago-configurator.csv
 ```
 
 See also [WAGO configurator export](../wago-configurator.md).
@@ -285,7 +285,7 @@ See also [WAGO configurator export](../wago-configurator.md).
 ### page-dxf
 
 ```
-wiringcraft import page-dxf [OPTIONS] --page <PAGE> <FILE>
+wiringcraft-cli import page-dxf [OPTIONS] --page <PAGE> <FILE>
 ```
 
 | Option | Meaning |
@@ -299,14 +299,14 @@ become symbols, and those library symbols are taken into the project. Refuses a 
 not exist (`no page "<id>"`) and a scale that is not a positive number.
 
 ```sh
-wiringcraft page add p0010 --number 10 --title "Old drawing"
-wiringcraft import page-dxf old-drawing.dxf --page p0010
+wiringcraft-cli page add p0010 --number 10 --title "Old drawing"
+wiringcraft-cli import page-dxf old-drawing.dxf --page p0010
 ```
 
 ### page-dwg
 
 ```
-wiringcraft import page-dwg [OPTIONS] --page <PAGE> <FILE>
+wiringcraft-cli import page-dwg [OPTIONS] --page <PAGE> <FILE>
 ```
 
 The same options as `page-dxf`, with `<FILE>` a DWG file. WiringCraft's own DWG reader (AutoCAD
@@ -316,13 +316,13 @@ installed converter: the command in `WIRINGCRAFT_DWG2DXF` (with `{in}` and `{out
 converter, the command fails with the reader's reason and `no DWG converter found`.
 
 ```sh
-WIRINGCRAFT_DWG2DXF="dwg2dxf -y -o {out} {in}" wiringcraft import page-dwg old-drawing.dwg --page p0010
+WIRINGCRAFT_DWG2DXF="dwg2dxf -y -o {out} {in}" wiringcraft-cli import page-dwg old-drawing.dwg --page p0010
 ```
 
 ### pdf
 
 ```
-wiringcraft import pdf [OPTIONS] <FILE>
+wiringcraft-cli import pdf [OPTIONS] <FILE>
 ```
 
 | Option | Meaning |
@@ -336,7 +336,7 @@ saved as a picture in the project and shown under the page. Warns about a page w
 content and no usable scan.
 
 ```sh
-wiringcraft import pdf old-schematic.pdf --first-page 500
+wiringcraft-cli import pdf old-schematic.pdf --first-page 500
 ```
 
 ## Projects from other tools
@@ -344,7 +344,7 @@ wiringcraft import pdf old-schematic.pdf --first-page 500
 ### aml
 
 ```
-wiringcraft import aml [OPTIONS] <FILE>
+wiringcraft-cli import aml [OPTIONS] <FILE>
 ```
 
 | Option | Meaning |
@@ -356,13 +356,13 @@ Adds the AutomationML (CAEX) devices with their properties and connections, laid
 connection overview pages, since the file carries no drawing.
 
 ```sh
-wiringcraft import aml plant.aml
+wiringcraft-cli import aml plant.aml
 ```
 
 ### eplan
 
 ```
-wiringcraft import eplan [OPTIONS] <PATH>
+wiringcraft-cli import eplan [OPTIONS] <PATH>
 ```
 
 | Option | Meaning |
@@ -376,13 +376,13 @@ no drawn page. The project's customer and description fill empty title block fie
 file names its `.edb` folder in its first line, and that folder must sit beside it.
 
 ```sh
-wiringcraft import eplan Plant.elk
+wiringcraft-cli import eplan Plant.elk
 ```
 
 ### swe
 
 ```
-wiringcraft import swe [OPTIONS] <PATH>
+wiringcraft-cli import swe [OPTIONS] <PATH>
 ```
 
 | Option | Meaning |
@@ -402,13 +402,13 @@ several projects, it says so and imports the one `--pick` names. Prints a table 
 source had, what was imported and why the rest was not.
 
 ```sh
-wiringcraft import swe Plant.tewzip --pick 2
+wiringcraft-cli import swe Plant.tewzip --pick 2
 ```
 
 ### swe-library
 
 ```
-wiringcraft import swe-library [OPTIONS] <PATH>
+wiringcraft-cli import swe-library [OPTIONS] <PATH>
 ```
 
 | Option | Meaning |
@@ -422,18 +422,18 @@ block has none). With `--lib` they are written into that folder; without it they
 into the project. A symbol or part the project already vendors is replaced by the new version
 when its copy is still the one the project pins; a copy changed in the project is refused, not
 replaced. To take the new version into such a project, import with `--lib`, add that folder as a
-source (`wiringcraft lib add`) and run `wiringcraft lib update <id>`. `lib add` puts the new
+source (`wiringcraft-cli lib add`) and run `wiringcraft-cli lib update <id>`. `lib add` puts the new
 source last and earlier sources win: when another source has the same id, first move the new
 source's `[[library]]` table above that source's in `project.toml`.
 
 ```sh
-wiringcraft import swe-library ContentPortal.tewzip --lib ../swe-lib
+wiringcraft-cli import swe-library ContentPortal.tewzip --lib ../swe-lib
 ```
 
 ### archive
 
 ```
-wiringcraft import archive [OPTIONS] <FILE>
+wiringcraft-cli import archive [OPTIONS] <FILE>
 ```
 
 | Option | Meaning |
@@ -454,18 +454,18 @@ Imports the open-format entries of another tool's project archive, each as its o
 Without `--lib`, KiCad libraries and parts lists are listed with a warning, not imported. An
 entry that fails is warned about and the others still come in; a DXF that fails leaves no empty
 page behind (if removing that page fails, a warning says `the empty page <id> could not be
-removed`; delete it with `wiringcraft page remove`). Old `.xls` workbooks are skipped with a
+removed`; delete it with `wiringcraft-cli page remove`). Old `.xls` workbooks are skipped with a
 warning (save them as `.xlsx`), and a list that is neither kind is skipped. An archive with nothing importable is refused; run
-`wiringcraft inspect` to see what is there.
+`wiringcraft-cli inspect` to see what is there.
 
 ```sh
-wiringcraft import archive handover.zip --lib ../mylib
+wiringcraft-cli import archive handover.zip --lib ../mylib
 ```
 
 ## inspect
 
 ```
-wiringcraft inspect <FILE>
+wiringcraft-cli inspect <FILE>
 ```
 
 | Option | Meaning |
@@ -475,12 +475,12 @@ wiringcraft inspect <FILE>
 Lists what is inside a project archive from another tool, without changing anything: the
 container kind, then each entry grouped by what it is (PDF, DXF, DWG, AutomationML, KiCad symbol
 library, CSV or Excel list, old `.xls` workbook, XML, databases, images, nested archives, other)
-with its size, and how many entries `wiringcraft import archive` can import. Only zip containers
+with its size, and how many entries `wiringcraft-cli import archive` can import. Only zip containers
 are listed entry by entry; for a 7z, gzip or other file it names the container and lists no
 entries. It does not need a project.
 
 ```sh
-wiringcraft inspect handover.zip
+wiringcraft-cli inspect handover.zip
 ```
 
 Output looks like:
@@ -495,5 +495,5 @@ CSV list (importable: parts list into a library, or PLC addresses):
            570  parts.csv
 old Excel workbook .xls (not read; save it as .xlsx):
              5  old.xls
-3 of 4 entries can be imported with `wiringcraft import archive`
+3 of 4 entries can be imported with `wiringcraft-cli import archive`
 ```

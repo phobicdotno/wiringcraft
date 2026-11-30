@@ -1,4 +1,4 @@
-//! `wiringcraft panel lengths`: wire lengths from where the devices sit on a plate (#1917).
+//! `wiringcraft-cli panel lengths`: wire lengths from where the devices sit on a plate (#1917).
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -21,7 +21,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> 
 fn wires_between_devices_on_a_plate_are_measured() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
