@@ -1635,6 +1635,27 @@ fn copies_joined_down_get_a_wire_to_the_copy_below() -> TestResult {
     // Without it nothing is joined, and nothing is said of it.
     let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table])?;
     assert!(!out.contains("joined"), "{out}");
+    // A column that runs on to the next page goes on through interruption points, which must
+    // be in a library then.
+    let many = tmp.path().join("many.csv");
+    std::fs::write(&many, format!("macro\n{}", "rung\n".repeat(12)))?;
+    let many = many.to_str().ok_or("path")?;
+    let Err(err) = wiringcraft(&dir, &["macro", "generate", "rung", "--table", many, "--join-down"]) else {
+        return Err("generated without an interruption point".into());
+    };
+    assert!(err.contains("wc.interruption"), "{err}");
+    let interruption = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/symbols/wc.interruption.json");
+    std::fs::create_dir_all(lib.join("symbols"))?;
+    std::fs::copy(interruption, lib.join("symbols/wc.interruption.json"))?;
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", many, "--join-down"])?;
+    let pages = out.lines().next().ok_or("no pages")?.split_whitespace().count();
+    assert!(pages > 1, "{out}");
+    assert!(
+        out.ends_with(&format!("{} rails carried over a page break\n", 2 * (pages - 1))),
+        "{out}"
+    );
+    let p = wc_core::store::load(&dir)?;
+    assert!(p.lock.symbols.contains_key("wc.interruption"));
     Ok(())
 }
 
