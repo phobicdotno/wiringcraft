@@ -3566,7 +3566,9 @@ impl App {
                         .as_ref()
                         .and_then(|o| o.revision_draft_problem(loaded_revisions, revisions));
                     let reserve_bad = parse_reserve(reserve).err();
-                    let depth_bad = parse_depth(depth).err();
+                    // A depth left as loaded is not checked: a hand-edited one that is no
+                    // depth (60 mm is taken) must not block other changes.
+                    let depth_bad = (depth != loaded_depth).then(|| parse_depth(depth).err()).flatten();
                     let bad = wc_core::project::location_rows(locations)
                         .err()
                         .or(rev_bad)
@@ -10661,6 +10663,29 @@ mod nudge_tests {
         assert!(o.undo());
         assert!(o.undo());
         assert_eq!(o.project, before);
+    }
+
+    /// A hand-edited duct depth that is no depth (60 mm is taken) does not block OK while it is
+    /// left as loaded: other changes are saved and the depth stays as it was.
+    #[test]
+    fn project_properties_ok_with_an_unchanged_bad_duct_depth() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.open.as_mut().unwrap().project.meta.duct_depth = Some(0.0);
+        app.run(Action::ProjectProps);
+        let Some(Dialog::ProjectProps { name, .. }) = &mut app.dialog else {
+            unreachable!("the dialog is open")
+        };
+        *name = "Renamed".into();
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        click_button(&mut app, &ctx, "OK");
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        let meta = &app.open.as_ref().unwrap().project.meta;
+        assert_eq!(meta.name, "Renamed");
+        assert_eq!(meta.duct_depth, Some(0.0));
+        assert_eq!(meta.duct_depth(), 60.0);
     }
 
     /// Project properties' duct depth: empty for 60 mm, above 0 mm, one undo step.
