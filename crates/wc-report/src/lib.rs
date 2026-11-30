@@ -924,7 +924,7 @@ pub fn parts_list(i: &Inputs<'_>) -> Table {
             without.push(tag);
             continue;
         }
-        if device.part.is_some()
+        if device.part.as_deref().is_some_and(|p| !p.trim().is_empty())
             && let (Some(main), Some(terminals)) = (parts.first_mut(), strip_terminals.get(&tag))
         {
             main.1 = *terminals;

@@ -129,10 +129,12 @@ fn device_heat(
     tag: &DeviceTag,
     terminals: Option<u32>,
 ) -> DeviceHeat {
+    // The terminal count goes to the main part only while `all_parts` still starts with it (a
+    // blank main part id is left out there).
     let mut all = project
         .devices
         .get(tag)
-        .map(|d| (d.part.is_some(), d.all_parts()))
+        .map(|d| (d.part.as_deref().is_some_and(|p| !p.trim().is_empty()), d.all_parts()))
         .unwrap_or_default();
     if let (true, Some(main), Some(n)) = (all.0, all.1.first_mut(), terminals) {
         main.1 = n.max(1);
@@ -256,6 +258,12 @@ mod tests {
         let strips = BTreeMap::from([(tag("-Q1")?, 10)]);
         let heat = panel_heat(&p, &parts, Some("main"), &strips);
         assert_eq!(heat[0].devices[1].watts, 23.5);
+        // With a blank main part the count does not go to the first accessory.
+        if let Some(d) = p.devices.get_mut(&tag("-Q1")?) {
+            d.part = Some(" ".into());
+        }
+        let heat = panel_heat(&p, &parts, Some("main"), &strips);
+        assert_eq!(heat[0].devices[1].watts, 1.5);
         Ok(())
     }
 }

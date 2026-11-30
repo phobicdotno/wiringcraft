@@ -49,6 +49,31 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
         "main\t-T1\t18.5 W\nmain\t-K1\tno power loss\nmain\ttotal\t18.5 W (1 device(s) without a power loss)\n"
     );
     assert!(run(&dir, &["panel", "heat", "main"])?.ends_with("\ttotal\t18.5 W (1 device(s) without a power loss)\n"));
+    // A symbol without its vendored copy: terminals drawn with it cannot be counted, and the
+    // command says so.
+    let quiet = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(String::from_utf8(quiet.stderr)?.is_empty());
+    let coil = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/symbols/wc.coil.json");
+    std::fs::create_dir_all(lib.join("symbols"))?;
+    std::fs::copy(coil, lib.join("symbols/wc.coil.json"))?;
+    let page = wc_core::store::load(&dir)?.pages[0].id.clone();
+    run(&dir, &["place", &page, "wc.coil", "--at", "50,50", "--tag", "-K1"])?;
+    std::fs::remove_file(dir.join("vendor/symbols/wc.coil.json"))?;
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("-C")
+        .arg(&dir)
+        .args(["panel", "heat"])
+        .output()?;
+    assert!(out.status.success());
+    let warned = String::from_utf8(out.stderr)?;
+    assert!(
+        warned.contains("symbol wc.coil has no vendored copy") && warned.contains("power loss may be too low"),
+        "{warned}"
+    );
     let err = run(&dir, &["panel", "heat", "other"])
         .err()
         .ok_or("unknown panel taken")?;

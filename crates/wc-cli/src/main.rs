@@ -3523,7 +3523,12 @@ fn run(mut cli: Cli) -> Res<()> {
                     let parts = vendored_parts_warning_unreadable(dir, &p);
                     // A strip's part counts once per terminal drawn with only its tag, as in
                     // the parts list.
-                    let (symbols, _) = store::vendored_symbols(dir, &p);
+                    let (symbols, missing) = store::vendored_symbols(dir, &p);
+                    for m in missing {
+                        eprintln!(
+                            "warning: symbol {m} has no vendored copy (run `wiringcraft-cli lib lock`); terminals drawn with it are not counted, so a strip's power loss may be too low"
+                        );
+                    }
                     let terminals = wc_report::strip_terminal_counts(&wc_report::Inputs {
                         project: &p,
                         symbols: &symbols,
