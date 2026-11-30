@@ -1666,8 +1666,8 @@ pub fn draw_card_page(
 }
 
 /// One panel layout page: frame and title block, the mounting plate scaled to fit the drawing
-/// area with its ducts (hatched grey), DIN rails and device footprints labelled with their
-/// tags, and the scale and plate size under it.
+/// area with its ducts (hatched grey, each with wires along it marked with how full it is), DIN
+/// rails and device footprints labelled with their tags, and the scale and plate size under it.
 pub fn draw_panel_page(
     project: &Project,
     page: &Page,
@@ -1717,6 +1717,41 @@ pub fn draw_panel_page(
                 pen.line(p(at.x, at.y + 12.5), p(at.x + length, at.y + 12.5));
             }
             PanelItem::Device { .. } => {}
+        }
+    }
+    // How full each duct with wires along it is, at its middle where there is room; red beyond
+    // the limit, as the app shows it.
+    let fills = wc_core::wire_length::duct_fill(project, Some(&panel.id), project.meta.duct_depth());
+    let ducts = panel.items.iter().filter_map(|item| match item {
+        PanelItem::Duct { .. } => Some(item.bounds()),
+        _ => None,
+    });
+    for (n, (min, max)) in ducts.enumerate() {
+        let Some(f) = fills.iter().find(|f| f.duct == n + 1 && f.wires > 0) else {
+            continue;
+        };
+        let (dw, dh) = ((max.x - min.x) * k, (max.y - min.y) * k);
+        let size = 2.0;
+        let label = format!("{}%", (f.fill() * 100.0).round());
+        let room = text_width_mm(&label, size) + 1.0;
+        // Across when it fits so, else turned along a narrow upright duct, else not at all.
+        let turned = if dw >= room && dh >= size * 1.2 {
+            false
+        } else if dh >= room && dw >= size * 1.2 {
+            true
+        } else {
+            continue;
+        };
+        if f.fill() > wc_core::wire_length::DUCT_FULL {
+            pen.colour(0.8, 0.1, 0.1);
+        } else {
+            pen.colour(0.3, 0.3, 0.3);
+        }
+        let (cx, cy) = p((min.x + max.x) / 2.0, (min.y + max.y) / 2.0);
+        if turned {
+            pen.text_at_angle((cx + size / 2.0, cy), size, 1, 90.0, &label);
+        } else {
+            pen.text((cx, cy + size / 2.0), size, 1, &label);
         }
     }
     pen.colour(0.0, 0.0, 0.0);
