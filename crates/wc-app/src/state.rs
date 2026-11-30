@@ -8575,6 +8575,49 @@ pub(crate) mod tests {
         assert_eq!(still, in_lib);
     }
 
+    /// A part that gets a size resizes the devices drawn at their layout's default size: 30 x
+    /// 30 mm on a door, so also when the new size is the plate default (18 x 90 mm). A device
+    /// sized by hand keeps its size.
+    #[test]
+    fn a_new_part_size_resizes_size_less_devices_on_a_door() {
+        let (_tmp, mut o) = project();
+        let r0 = wc_core::geom::Rotation::R0;
+        let tags: Vec<DeviceTag> = ["-S1", "-S2"].iter().map(|t| DeviceTag::parse(t).unwrap()).collect();
+        for t in &tags {
+            o.project.devices.entry(t.clone()).or_default().part = Some("pb".into());
+        }
+        let door_with = || {
+            let mut door = wc_core::panel::Panel::door("door", "Door", 600.0, 800.0);
+            door.place_device(
+                tags[0].clone(),
+                Point::new(50.0, 50.0),
+                wc_core::panel::DOOR_DEFAULT_SIZE,
+                r0,
+            )
+            .unwrap();
+            door.place_device(tags[1].clone(), Point::new(200.0, 50.0), (50.0, 50.0), r0)
+                .unwrap();
+            door
+        };
+        let size_of = |o: &Open, t: &DeviceTag| match o.project.panels[0].device(t) {
+            Some(wc_core::panel::PanelItem::Device { width, height, .. }) => (*width, *height),
+            _ => unreachable!("on the door"),
+        };
+        for after in [(40.0, 40.0), wc_core::panel::DEFAULT_SIZE] {
+            o.project.panels = vec![door_with()];
+            let note = o.resize_panel_devices("pb", None, Some(after));
+            assert_eq!(size_of(&o, &tags[0]), after, "{after:?}: {note}");
+            assert_eq!(size_of(&o, &tags[1]), (50.0, 50.0), "{after:?}: sized by hand");
+        }
+        // Already at the new size: nothing to do.
+        o.project.panels = vec![door_with()];
+        assert_eq!(
+            o.resize_panel_devices("pb", None, Some(wc_core::panel::DOOR_DEFAULT_SIZE)),
+            ""
+        );
+        assert_eq!(o.project.panels[0], door_with());
+    }
+
     #[test]
     fn a_maker_step_model_sizes_a_part_and_one_undo_takes_it_back() {
         let (tmp, mut o) = project();

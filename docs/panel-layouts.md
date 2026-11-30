@@ -231,8 +231,10 @@ Push buttons, pilot lights and other door-mounted parts (a `Mounting` property o
 `wiringcraft-cli panel new door1 --door --width 600 --height 800`, Page menu → Door layout in the
 app, or `door` true for the assistant's `panels new`. It has no rails or ducts. Arranging a
 door (`panel arrange door1`, Arrange devices in the app) puts the door-mounted devices on it in
-rows, left to right and top to bottom, 50 mm from the door's edges and 20 mm apart, each row as
-high as its tallest device; a mounting plate leaves them off as before. A door-mounted part
+rows, left to right and top to bottom, 50 mm from the door's edges and 20 mm from each other
+and from the devices already on it, each in the highest, then leftmost, spot with room; a device
+too large for the door is listed as not fitting and the ones after it still get the room left. A
+mounting plate leaves them off as before. A door-mounted part
 without a `Width` and `Height` is drawn 30 x 30 mm, a 22 mm button with its collar. Location,
 one-layout-per-device and the other rules above apply to doors as to plates, and the door's PDF
 sheet says `door` where a plate's says `plate`.

@@ -751,57 +751,49 @@ pub const DOOR_MARGIN: f64 = 50.0;
 pub const DOOR_GAP: f64 = 20.0;
 
 /// Put `todo`'s devices on a door in rows, left to right and top to bottom, [`DOOR_MARGIN`]
-/// from its edges and [`DOOR_GAP`] apart, past the devices already on it; a row is as high as
-/// its tallest device. A device that fits in no row is listed as not fitting.
+/// from its edges and [`DOOR_GAP`] from each other and from the devices already on it: each
+/// goes in the highest, then leftmost, free spot. The spots tried are the margin and the right
+/// and bottom edges of the devices on the door, past their gap. A device that fits in no spot
+/// is listed as not fitting, and the ones after it still get the spots left.
 fn arrange_on_door(panel: &mut Panel, todo: Vec<(DeviceTag, (f64, f64), bool)>, out: &mut Arranged) {
     let (right, bottom) = (panel.width - DOOR_MARGIN, panel.height - DOOR_MARGIN);
-    let (mut x, mut y, mut row) = (DOOR_MARGIN, DOOR_MARGIN, 0.0_f64);
     for (tag, (w, h), estimated) in todo {
         let name = tag.to_string();
-        let mut placed = false;
-        loop {
-            if x + w > right + 1e-9 {
-                // On to the next row; a device wider than the door fits in none.
-                if x <= DOOR_MARGIN + 1e-9 {
-                    break;
+        let taken: Vec<(Point, Point)> = panel.items.iter().filter_map(PanelItem::device_bounds).collect();
+        let free = |x: f64, y: f64| {
+            x + w <= right + 1e-9
+                && y + h <= bottom + 1e-9
+                && !taken.iter().any(|(min, max)| {
+                    min.x < x + w + DOOR_GAP && max.x + DOOR_GAP > x && min.y < y + h + DOOR_GAP && max.y + DOOR_GAP > y
+                })
+        };
+        let spots = |edge: fn(&(Point, Point)) -> f64| {
+            let mut v: Vec<f64> = std::iter::once(DOOR_MARGIN)
+                .chain(taken.iter().map(|b| edge(b) + DOOR_GAP).filter(|v| *v >= DOOR_MARGIN))
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v.dedup();
+            v
+        };
+        let (xs, ys) = (spots(|b| b.1.x), spots(|b| b.1.y));
+        let spot = ys
+            .iter()
+            .find_map(|&y| xs.iter().find(|&&x| free(x, y)).map(|&x| Point::new(x, y)));
+        match spot {
+            Some(at) => {
+                panel.items.push(PanelItem::Device {
+                    tag,
+                    at,
+                    width: w,
+                    height: h,
+                    rotation: Rotation::R0,
+                });
+                if estimated {
+                    out.estimated.push(name.clone());
                 }
-                (x, y, row) = (DOOR_MARGIN, y + row + DOOR_GAP, 0.0);
-                continue;
+                out.placed.push(name);
             }
-            if y + h > bottom + 1e-9 {
-                break;
-            }
-            // Past a device already on the door that this outline would cover.
-            if let Some(past) = panel
-                .items
-                .iter()
-                .filter_map(PanelItem::device_bounds)
-                .filter(|(min, max)| min.x < x + w + DOOR_GAP && max.x + DOOR_GAP > x && min.y < y + h && max.y > y)
-                .map(|(_, max)| max.x + DOOR_GAP)
-                .reduce(f64::max)
-            {
-                x = past;
-                continue;
-            }
-            panel.items.push(PanelItem::Device {
-                tag: tag.clone(),
-                at: Point::new(x, y),
-                width: w,
-                height: h,
-                rotation: Rotation::R0,
-            });
-            x += w + DOOR_GAP;
-            row = row.max(h);
-            placed = true;
-            break;
-        }
-        if placed {
-            if estimated {
-                out.estimated.push(name.clone());
-            }
-            out.placed.push(name);
-        } else {
-            out.did_not_fit.push(name);
+            None => out.did_not_fit.push(name),
         }
     }
 }
@@ -1263,6 +1255,42 @@ mod tests {
         assert_eq!(done.placed, vec!["-H1"]);
         assert_eq!(done.did_not_fit, vec!["-S1", "-S2", "-S3"]);
         Ok(())
+    }
+
+    /// A device too large for the door leaves the spots for the ones after it, and a device
+    /// arranged later keeps the gap from those already on the door, below as beside.
+    #[test]
+    fn door_spots_survive_a_device_that_does_not_fit_and_keep_their_gaps() {
+        let size = |tag: &str, w: f64, h: f64| -> (DeviceTag, (f64, f64), bool) {
+            let Ok(t) = DeviceTag::parse(tag) else { unreachable!() };
+            (t, (w, h), false)
+        };
+        let at = |door: &Panel, t: &str| {
+            door.items.iter().find_map(|i| match i {
+                PanelItem::Device { tag, at, .. } if tag.to_string() == t => Some(*at),
+                _ => None,
+            })
+        };
+        let mut door = Panel::door("d", "D", 300.0, 180.0);
+        let mut out = Arranged::default();
+        arrange_on_door(
+            &mut door,
+            vec![
+                size("-S1", 100.0, 40.0),
+                size("-S2", 250.0, 40.0),
+                size("-S3", 30.0, 30.0),
+            ],
+            &mut out,
+        );
+        assert_eq!(out.placed, vec!["-S1", "-S3"]);
+        assert_eq!(out.did_not_fit, vec!["-S2"]);
+        assert_eq!(at(&door, "-S3"), Some(Point::new(170.0, 50.0)));
+
+        let mut door = Panel::door("d", "D", 200.0, 250.0);
+        arrange_on_door(&mut door, vec![size("-S1", 100.0, 40.0)], &mut Arranged::default());
+        arrange_on_door(&mut door, vec![size("-S2", 100.0, 40.0)], &mut Arranged::default());
+        assert_eq!(at(&door, "-S1"), Some(Point::new(50.0, 50.0)));
+        assert_eq!(at(&door, "-S2"), Some(Point::new(50.0, 110.0)), "20 mm below -S1");
     }
 
     #[test]
