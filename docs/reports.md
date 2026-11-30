@@ -117,6 +117,25 @@ One row per port link of each device on a fieldbus network (`[[network]]` in `pr
 in the order they are written there. A device with no links gets one row with empty port cells.
 In a PDF the list is followed by a topology page per network.
 
+### cut-list: Cut list
+
+Columns: `Wire`, `From`, `To`, `Section`, `Colour`, `Type`, `Length`, `From end`, `To end`.
+
+Every wire measured on a panel layout (see [Wire lengths](panel-layouts.md#wire-lengths)), its
+number, its two ends, cross-section, colour and type, its length in mm with the project's
+reserve (`panel reserve`), and its end treatments. Rows are grouped by cross-section, colour and
+type, longest first.
+
+### duct-fill: Duct fill
+
+Columns: `Panel`, `Duct`, `Width`, `Depth`, `Wires`, `No section`, `Fill %`.
+
+One row per wire duct on the panel layouts: the panel's name, the duct's number on it (as `panel
+show` numbers them), its width (the shorter side on the plate) and depth in mm (the project's
+duct depth, `panel depth`, else 60), how many measured wires run along it, how many of those
+have no cross-section that can be read (1.5 mm² is taken for them), and how full it is in %.
+See [Duct fill](panel-layouts.md#duct-fill).
+
 ## Empty reports
 
 A report with nothing to list still has its title and column headings:
