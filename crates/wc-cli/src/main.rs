@@ -1096,7 +1096,8 @@ enum MacroCmd {
         feed: Vec<String>,
         /// Join copies down a page column: a wire from each free wire end on a copy's bottom
         /// edge to the free end straight below it on the top edge of the copy below on the
-        /// same page, so the rails a control rung draws down its sides run on.
+        /// same page, so the rails a control rung draws down its sides run on. Over a page break
+        /// each rail goes on through a pair of interruption points, as with `--join`.
         #[arg(long)]
         join_down: bool,
     },
@@ -4816,7 +4817,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     // Joined copies can need an interruption point at a row or page break: taken
                     // only when a rail breaks, its copy read just before (unless a row's macro
                     // took it already, whose copy was read before the run).
-                    if generated.breaks + generated.feeds > 0 {
+                    if generated.breaks + generated.feeds + generated.down_breaks > 0 {
                         let breaks = [wc_core::generate::break_macro()];
                         let symbol = wc_core::generate::BREAK_SYMBOL;
                         if !copies.iter().any(|c| c.symbols.iter().any(|s| s.symbol == symbol)) {
@@ -4850,7 +4851,11 @@ fn run(mut cli: Cli) -> Res<()> {
                         println!("{} fed from the project", plural(generated.feeds, "rail", "rails"));
                     }
                     if join_down {
-                        println!("joined down by {}", plural(generated.downs, "wire", "wires"));
+                        println!(
+                            "joined down by {}, {} carried over a page break",
+                            plural(generated.downs, "wire", "wires"),
+                            plural(generated.down_breaks, "rail", "rails")
+                        );
                     }
                 }
                 MacroCmd::Place {
