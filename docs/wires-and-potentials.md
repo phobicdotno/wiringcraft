@@ -49,7 +49,9 @@ wiringcraft potential-spec apply      # fill the wires
 name, else the name of the net it is on. Values a wire already has are kept; `--overwrite`
 replaces them. A net that carries two names (a short) and overview pages are left alone. Names
 match without regard to case or spaces around them. `set` keeps the values it is not given and
-clears one given empty; `remove` takes a potential out of the table.
+clears one given empty; `remove` takes a potential out of the table. In the app, Edit → Wire
+values by potential edits the table; Apply to wires fills the wires as one undo step (pages
+someone else has open in a shared session keep theirs).
 
 ## How connections are computed
 

@@ -62,6 +62,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Delete**: delete the selection.
 - ---
 - **Number wires**: give every connection without a number one, from its page and column (for example 3.4).
+- **Wire values by potential**: give the wires of each potential their cross-section, colour, type and end treatments (24V blue, PE green-yellow); Apply to wires fills them.
 - **Terminal strips**: edit terminal strips: order the terminals on the rail, add spares, set levels; the terminal plan and WAGO export follow.
 
 While the symbol editor is open, Undo, Redo and Delete work on the symbol being drawn, not on

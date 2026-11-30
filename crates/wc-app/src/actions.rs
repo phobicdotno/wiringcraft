@@ -8,6 +8,7 @@ pub enum Action {
     NewProject,
     Open,
     ProjectProps,
+    PotentialSpecs,
     Translations,
     Save,
     SaveAs,
@@ -228,6 +229,7 @@ impl Action {
         Action::ImportPartsCsv,
         Action::TerminalStrips,
         Action::NumberWires,
+        Action::PotentialSpecs,
         Action::Reports,
         Action::PlcRacks,
         Action::Check,
@@ -650,6 +652,12 @@ impl Action {
                 "Terminal strips",
                 "Edit terminal strips: order the terminals on the rail, add spares, set levels; the terminal plan and WAGO export follow",
                 Icon::Reports,
+                "",
+            ),
+            Action::PotentialSpecs => i(
+                "Wire values by potential",
+                "Give the wires of each potential their cross-section, colour, type and end treatments (24V blue, PE green-yellow)",
+                Icon::Wire,
                 "",
             ),
             Action::NumberWires => i(

@@ -24,6 +24,19 @@ pub fn same_potential(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
+/// What is wrong with a table, if anything: a potential without a name, or one listed twice.
+pub fn problem(specs: &[PotentialSpec]) -> Option<String> {
+    for (k, s) in specs.iter().enumerate() {
+        if s.potential.trim().is_empty() {
+            return Some("A potential in the table has no name.".into());
+        }
+        if specs.iter().take(k).any(|o| same_potential(&o.potential, &s.potential)) {
+            return Some(format!("{} is listed twice.", s.potential.trim()));
+        }
+    }
+    None
+}
+
 /// The wire values for potential `name` in `specs`, if it has any.
 pub fn spec_for<'a>(specs: &'a [PotentialSpec], name: &str) -> Option<&'a WireSpec> {
     specs
