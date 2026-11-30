@@ -30,7 +30,7 @@ pub fn problem(specs: &[PotentialSpec]) -> Option<String> {
         if s.potential.trim().is_empty() {
             return Some("A potential in the table has no name.".into());
         }
-        if specs[..k].iter().any(|o| same_potential(&o.potential, &s.potential)) {
+        if specs.iter().take(k).any(|o| same_potential(&o.potential, &s.potential)) {
             return Some(format!("{} is listed twice.", s.potential.trim()));
         }
     }

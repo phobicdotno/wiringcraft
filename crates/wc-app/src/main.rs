@@ -53,6 +53,9 @@ enum Dialog {
     PotentialSpecs {
         rows: Vec<[String; 6]>,
         overwrite: bool,
+        /// The table as the dialog opened with it: when the project's table has changed since
+        /// (someone else in a shared session), OK and Apply leave it alone and say so.
+        loaded: Vec<wc_core::potential_spec::PotentialSpec>,
     },
     /// The folder field, and why the last Browse could not be used.
     OpenPath(prefs::FolderField, Option<String>),
@@ -2342,10 +2345,7 @@ impl App {
             Action::ExportCutList => self.pending = Some(Pending::Export(Export::CutList)),
             Action::ImportWagoConfigurator => self.pending = Some(Pending::WagoList),
             Action::PotentialSpecs => {
-                self.dialog = Some(Dialog::PotentialSpecs {
-                    rows: potential_rows(&open.project.meta.potential_specs),
-                    overwrite: false,
-                });
+                self.dialog = Some(potential_specs_dialog(&open.project.meta.potential_specs));
             }
             Action::NumberWires => {
                 let done = open.number_wires(wc_core::numbering::Rule::PageColumn);
@@ -3310,7 +3310,7 @@ impl App {
                         }
                     });
                 }
-                Dialog::PotentialSpecs { rows, overwrite } => {
+                Dialog::PotentialSpecs { rows, overwrite, loaded } => {
                     ui.label(
                         RichText::new(
                             "Apply gives the wires of each potential these values: a wire's own potential name, \
@@ -3360,10 +3360,24 @@ impl App {
                         for (label, apply) in [("Apply to wires", Some(*overwrite)), ("OK", None)] {
                             if ui.add_enabled(bad.is_none(), egui::Button::new(label)).clicked() {
                                 let specs = specs.clone();
+                                let loaded = loaded.clone();
                                 then = Some(Box::new(move |app: &mut App| {
                                     let Some(o) = app.open.as_mut() else {
                                         return;
                                     };
+                                    if o.project.meta.potential_specs != loaded {
+                                        // Opened again with the table as it is now, so nothing
+                                        // newer is put back unseen.
+                                        let mut again = potential_specs_dialog(&o.project.meta.potential_specs);
+                                        if let Dialog::PotentialSpecs { overwrite: o2, .. } = &mut again {
+                                            *o2 = apply.unwrap_or(false);
+                                        }
+                                        app.dialog = Some(again);
+                                        app.ed.message = "The table was changed by someone else while this window was open: \
+                                                          nothing was changed. It shows their table now; make your change again."
+                                            .into();
+                                        return;
+                                    }
                                     match o.set_potential_specs(specs, apply) {
                                         Err(e) => app.ed.message = e,
                                         Ok((changed, skipped)) if apply.is_some() => {
@@ -5840,14 +5854,24 @@ fn pdf_report_kinds(meta: &wc_core::project::ProjectMeta) -> Vec<wc_report::Kind
     pdf_report_choice(meta).0
 }
 
+/// The Wire values by potential dialog, opened with `specs`.
+fn potential_specs_dialog(specs: &[wc_core::potential_spec::PotentialSpec]) -> Dialog {
+    Dialog::PotentialSpecs {
+        rows: potential_rows(specs),
+        overwrite: false,
+        loaded: specs.to_vec(),
+    }
+}
+
 /// The potential table as the Wire values by potential dialog edits it.
 fn potential_rows(specs: &[wc_core::potential_spec::PotentialSpec]) -> Vec<[String; 6]> {
     specs
         .iter()
         .map(|s| {
             let mut row: [String; 6] = Default::default();
-            row[0] = s.potential.clone();
-            for (cell, v) in row[1..].iter_mut().zip(s.spec.parts()) {
+            let [name, values @ ..] = &mut row;
+            *name = s.potential.clone();
+            for (cell, v) in values.iter_mut().zip(s.spec.parts()) {
                 *cell = v.clone().unwrap_or_default();
             }
             row
@@ -5860,13 +5884,13 @@ fn potential_rows(specs: &[wc_core::potential_spec::PotentialSpec]) -> Vec<[Stri
 fn potential_specs_of(rows: &[[String; 6]]) -> Vec<wc_core::potential_spec::PotentialSpec> {
     rows.iter()
         .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
-        .map(|r| {
+        .map(|[name, values @ ..]| {
             let mut spec = wc_core::WireSpec::default();
-            for (part, cell) in spec.parts_mut().into_iter().zip(&r[1..]) {
+            for (part, cell) in spec.parts_mut().into_iter().zip(values) {
                 *part = wc_core::WireSpec::value(cell);
             }
             wc_core::potential_spec::PotentialSpec {
-                potential: r[0].trim().to_owned(),
+                potential: name.trim().to_owned(),
                 spec,
             }
         })
@@ -10469,6 +10493,73 @@ mod nudge_tests {
         o.held_by_others.clear();
         assert_eq!(o.set_potential_specs(specs, None).unwrap(), (0, vec![]));
         assert!(o.project.pages[0].wires.last().unwrap().spec.is_empty());
+    }
+
+    /// The Wire values by potential window as a person uses it: Apply to wires keeps the table
+    /// and fills the wires, OK keeps only the table, and a table someone else changed meanwhile
+    /// is not put back.
+    #[test]
+    fn the_wire_values_window_applies_and_keeps_the_table() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let o = app.open.as_mut().unwrap();
+        let at = |x: f64, y: f64| wc_core::Endpoint::Point { at: Point::new(x, y) };
+        o.add_wire(0, at(10.0, 10.0), at(50.0, 10.0), Vec::new());
+        o.project.pages[0].wires.last_mut().unwrap().potential = Some("24V".into());
+        let row = |colour: &str| {
+            [
+                "24V".to_owned(),
+                String::new(),
+                colour.into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ]
+        };
+        let open_with = |app: &mut App, colour: &str| {
+            let mut d = potential_specs_dialog(&app.open.as_ref().unwrap().project.meta.potential_specs);
+            if let Dialog::PotentialSpecs { rows, .. } = &mut d {
+                *rows = vec![row(colour)];
+            }
+            app.dialog = Some(d);
+            // The window settles its size over its first frames.
+            for _ in 0..3 {
+                app_frame(app, &ctx, Vec::new(), false);
+            }
+        };
+        let colour = |app: &App| {
+            app.open.as_ref().unwrap().project.pages[0]
+                .wires
+                .last()
+                .unwrap()
+                .spec
+                .colour
+                .clone()
+        };
+        let table = |app: &App| app.open.as_ref().unwrap().project.meta.potential_specs.clone();
+
+        open_with(&mut app, "BU");
+        click_button(&mut app, &ctx, "Apply to wires");
+        assert_eq!(colour(&app).as_deref(), Some("BU"));
+        assert_eq!(table(&app)[0].spec.colour.as_deref(), Some("BU"));
+        assert!(matches!(&app.dialog, Some(Dialog::Message(m)) if m.starts_with("1 wire(s) changed")));
+
+        // OK keeps the new table and leaves the wires.
+        open_with(&mut app, "RD");
+        click_button(&mut app, &ctx, "OK");
+        assert_eq!(table(&app)[0].spec.colour.as_deref(), Some("RD"));
+        assert_eq!(colour(&app).as_deref(), Some("BU"));
+
+        // Changed by someone else while open: nothing is put back, and the window shows theirs.
+        open_with(&mut app, "GN");
+        app.open.as_mut().unwrap().project.meta.potential_specs[0].spec.colour = Some("WH".into());
+        click_button(&mut app, &ctx, "OK");
+        assert_eq!(table(&app)[0].spec.colour.as_deref(), Some("WH"));
+        assert!(app.ed.message.contains("changed by someone else"), "{}", app.ed.message);
+        let Some(Dialog::PotentialSpecs { rows, .. }) = &app.dialog else {
+            unreachable!("the window is open again")
+        };
+        assert_eq!(rows[0][2], "WH");
     }
 
     /// Project properties' cut list reserve: typed as text, empty for none, one undo step, and
