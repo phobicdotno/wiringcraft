@@ -5267,6 +5267,24 @@ fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
     };
     assert!(one.starts_with("panel Main: duct 1 is "), "{one}");
     assert!(one.ends_with(", more than 70% (4 x 60 mm; see panel fill)"), "{one}");
+    // The duct fill report lists the duct with the same numbers.
+    let t = build_builtin(
+        Kind::DuctFill,
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+    );
+    assert_eq!(t.title, "Duct fill");
+    assert_eq!(t.rows.len(), 1, "{:?}", t.rows);
+    assert_eq!(&t.rows[0][..6], ["Main", "1", "4", "60", "3", "0"]);
+    assert!(
+        one.contains(&format!(" is {}% full", t.rows[0][6])),
+        "{one} {:?}",
+        t.rows
+    );
+    assert!(!Kind::DuctFill.printed_unnamed());
     // As deep as the project says: 4 x 500 mm holds them.
     p.meta.duct_depth = Some(500.0);
     assert!(found(&p).is_empty(), "{:?}", found(&p));

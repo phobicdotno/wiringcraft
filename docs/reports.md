@@ -117,20 +117,40 @@ One row per port link of each device on a fieldbus network (`[[network]]` in `pr
 in the order they are written there. A device with no links gets one row with empty port cells.
 In a PDF the list is followed by a topology page per network.
 
+### cut-list: Cut list
+
+Columns: `Wire`, `From`, `To`, `Section`, `Colour`, `Type`, `Length`, `From end`, `To end`.
+
+Every wire measured on a panel layout (see [Wire lengths](panel-layouts.md#wire-lengths)), its
+number, its two ends, cross-section, colour and type, its length in mm with the project's
+reserve (`panel reserve`), and its end treatments. Rows are grouped by cross-section, colour and
+type, longest first.
+
+### duct-fill: Duct fill
+
+Columns: `Panel`, `Duct`, `Width`, `Depth`, `Wires`, `No section`, `Fill %`.
+
+One row per wire duct on the panel layouts: the panel's name, the duct's number on it (as `panel
+show` numbers them), its width (the shorter side on the plate) and depth in mm (the project's
+duct depth, `panel depth`, else 60), how many measured wires run along it, how many of those
+have no cross-section that can be read (1.5 mm² is taken for them), and how full it is in %.
+See [Duct fill](panel-layouts.md#duct-fill).
+
 ## Empty reports
 
 A report with nothing to list still has its title and column headings:
 
 - `report <kind>` prints the heading lines only (text and Markdown), or the header row only (CSV).
 - An Excel workbook from `report all --format xlsx` has a sheet for every report, also the empty
-  ones, and `report all --format csv --out <folder>` writes all twelve files.
+  ones, and `report all --format csv --out <folder>` writes all thirteen files.
 - On a PDF report page an empty table says `Nothing to list.`
 
 One exception: `pdf --report all` leaves out the PLC cards report when the project has no racks,
 and the networks report when it has no networks, so the PDF does not gain an empty page. Naming
 `plc-cards` or `networks` with `--report` prints them anyway. The cut list (`cut-list`) is for
-the workshop rather than the drawings: the PDF prints it only when it is named, with `--report
-cut-list`, in `pdf-reports` or in Project properties, or on a report page.
+the workshop rather than the drawings, and the duct fill (`duct-fill`) for planning the panel:
+the PDF prints them only when they are named, with `--report cut-list`, in `pdf-reports` or in
+Project properties, or on a report page.
 
 ## Example
 

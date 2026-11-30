@@ -52,6 +52,9 @@ cut list, its report and the app's File → Cut list add the same reserve. The w
 app shows it as the wire's Length in Properties. `export cut-list` (File → Cut list in the app) writes the measured
 wires as a cut list for wire processing, grouped by cross-section, colour and type.
 
+In the app's panel view, picking a device draws the way each of its measured wires runs: into the
+duct, along the ducts and out to the other device.
+
 Only wires whose two ends are on pins of tagged symbols, with both devices placed on one plate,
 are measured; a wire with a junction end, or with a device on no plate, is counted as not
 measured. Overview pages are left out, as in the wire list. This is an estimate on the plate in
@@ -76,7 +79,8 @@ main	duct 1	40 x 60 mm	2 wire(s) (1 without a cross-section, 1.5 mm² taken)	1% 
 main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
-Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
+The same table is the `duct-fill` report (`wiringcraft-cli report duct-fill`, the Reports window, or
+a PDF report page). Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
 above that is worth a wider one: `wiringcraft-cli check` warns about a duct more than 70 % full (as deep
 as the project's depth, else 60 mm). In the app, a picked duct shows its wires and how full it is in the line at the
 bottom of the panel view.
