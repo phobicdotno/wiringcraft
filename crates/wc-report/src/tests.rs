@@ -5231,6 +5231,50 @@ fn check_warns_about_panel_rails_and_ducts_that_stick_out_of_the_plate() {
 }
 
 #[test]
+fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, parts) = fixture();
+    for w in p.pages.iter_mut().flat_map(|pg| pg.wires.iter_mut()) {
+        w.spec.section = Some("95 mm²".into());
+    }
+    let tags: Vec<DeviceTag> = p.tag_index().keys().cloned().collect();
+    let mut plate = Panel::new("p1", "Main", 4000.0, 300.0);
+    for (n, t) in tags.into_iter().enumerate() {
+        let Ok(()) = plate.place_device(t, Point::new(50.0 * n as f64, 100.0), (40.0, 80.0), Rotation::R0) else {
+            unreachable!()
+        };
+    }
+    // A thin duct over the devices: 4 x 60 mm, 240 mm², and one 95 mm² wire takes 269.
+    plate.items.push(PanelItem::Duct {
+        min: Point::new(0.0, 0.0),
+        max: Point::new(4000.0, 4.0),
+    });
+    p.panels.push(plate);
+    let found = |p: &Project| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: &s,
+            parts: &parts,
+        })
+        .into_iter()
+        .filter(|f| f.message.starts_with("panel Main: duct "))
+        .map(|f| f.message)
+        .collect()
+    };
+    let full = found(&p);
+    let [one] = &full[..] else {
+        unreachable!("one full duct: {full:?}")
+    };
+    assert!(one.starts_with("panel Main: duct 1 is "), "{one}");
+    assert!(one.ends_with(", more than 70% (4 x 60 mm; see panel fill)"), "{one}");
+    // A duct wide enough: no warning.
+    if let Some(PanelItem::Duct { max, .. }) = p.panels[0].items.last_mut() {
+        max.y = 90.0;
+    }
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+}
+
+#[test]
 fn check_keeps_panel_devices_whose_tag_is_only_drawn_as_interruption_points() {
     use wc_core::panel::Panel;
     let (mut p, mut s, parts) = fixture();

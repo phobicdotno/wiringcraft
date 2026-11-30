@@ -69,6 +69,7 @@ All start with `panel <name>: `.
 | warning | `panel <name>: duct <x1>,<y1> to <x2>,<y2> sticks out of the plate` | A wire duct is partly outside the plate. | Move or remove the duct, or make the plate larger. |
 | warning | `panel <name>: <tag> sticks out of the plate` | A device footprint is partly outside the plate. | Move the device onto the plate (`wiringcraft panel device`). |
 | warning | `panel <name>: <tag> and <other> overlap` | Two device footprints cover each other. Outlines that only touch do not overlap. | Move one of them. |
+| warning | `panel <name>: duct <n> is <p>% full with <k> wire(s), more than 70% (<w> x <d> mm; see panel fill)` | The wires routed along a duct (as `panel lengths` routes them) take more than 70 % of its cross-section, ducts taken as 60 mm deep. See [Duct fill](panel-layouts.md#duct-fill). | Use a wider duct, or another way for some of the wires. |
 | warning | `panel <name>: <tag> is on the plate but no longer in the project` | The tag is neither drawn on a page nor listed in the devices file. | Take it off the plate (`wiringcraft panel device <layout> <tag> --remove`), or fix its tag. |
 
 ## Parts
