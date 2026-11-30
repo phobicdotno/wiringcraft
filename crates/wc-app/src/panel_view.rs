@@ -589,8 +589,10 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             at.y
         ),
         PanelItem::Rail { at, length } => format!(
-            "DIN rail  ·  {length:.0} mm long at x {:.0}, y {:.0}  ·  drag to move, drag its right end to change its length (not shorter than the devices on it), Delete to take it off the plate",
-            at.x, at.y
+            "DIN rail  ·  {length:.0} mm long at x {:.0}, y {:.0}{}  ·  drag to move, drag its right end to change its length (not shorter than the devices on it), Delete to take it off the plate",
+            at.x,
+            at.y,
+            pick.map(|i| rail_fill_note(&p, i)).unwrap_or_default()
         ),
         PanelItem::Duct { .. } => {
             let (a, b) = item.bounds();
@@ -692,6 +694,33 @@ fn picked_routes(project: &wc_core::Project, panel: &wc_core::panel::Panel, pick
         Some(PanelItem::Device { tag, .. }) => wc_core::wire_length::device_routes(project, &panel.id, tag),
         _ => Vec::new(),
     }
+}
+
+/// How full the rail at item `index` of `panel` is, as `panel rails` gives it ([`Panel::rail_fill`]):
+/// "  ·  2 device(s), 90 mm used, 420 mm free (18% full)", or nothing when no device is on it.
+///
+/// [`Panel::rail_fill`]: wc_core::panel::Panel::rail_fill
+fn rail_fill_note(panel: &wc_core::panel::Panel, index: usize) -> String {
+    let number = panel
+        .items
+        .iter()
+        .take(index + 1)
+        .filter(|it| matches!(it, PanelItem::Rail { .. }))
+        .count();
+    panel
+        .rail_fill()
+        .into_iter()
+        .find(|r| r.rail == number && !r.devices.is_empty())
+        .map(|r| {
+            format!(
+                "  ·  {} device(s), {} mm used, {} mm free ({}% full)",
+                r.devices.len(),
+                r.used.round(),
+                r.free().round(),
+                (r.fill() * 100.0).round()
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// How full the duct at item `index` of `panel` is, as `panel fill` gives it (ducts as deep as
@@ -1092,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_duct_says_how_full_it_is() {
+    fn a_picked_duct_or_rail_says_how_full_it_is() {
         use wc_core::project::{Endpoint, Page, PlacedSymbol, Wire};
         let tag = |t: &str| wc_core::DeviceTag::parse(t).unwrap_or_default();
         let mut project = wc_core::Project::new("t");
@@ -1149,6 +1178,23 @@ mod tests {
         ];
         project.panels.push(panel.clone());
         assert_eq!(duct_fill_note(&project, &Default::default(), &panel, 1), "");
+        // A rail under the two devices (their middles at y 120): 40 of 400 mm taken; a picked
+        // rail says so, one with nothing on it nothing.
+        let mut railed = panel.clone();
+        railed.items.push(PanelItem::Rail {
+            at: Point::new(100.0, 120.0),
+            length: 400.0,
+        });
+        railed.items.push(PanelItem::Rail {
+            at: Point::new(100.0, 300.0),
+            length: 400.0,
+        });
+        assert_eq!(
+            rail_fill_note(&railed, 4),
+            "  ·  2 device(s), 40 mm used, 360 mm free (10% full)"
+        );
+        assert_eq!(rail_fill_note(&railed, 5), "");
+        assert_eq!(rail_fill_note(&railed, 0), "", "not a rail");
         // A picked device shows its wire's way; a duct shows none.
         let routes = picked_routes(&project, &panel, Some(0));
         assert_eq!(routes.len(), 1);
