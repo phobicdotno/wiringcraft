@@ -121,6 +121,13 @@ devices is at its right end, where no device covers it, in red beyond 90 %. The 
 In the app, a picked rail says the same in the line at the bottom of the panel view: `2 device(s),
 90 mm used, 420 mm free (18% full)`.
 
+## Mounting material
+
+The `mounting` report (`wiringcraft-cli report mounting`, the Reports window, or a PDF report page
+when named) lists each DIN rail and wire duct on the panel layouts with its length and width, then
+the total length of DIN rail and of duct per width, so the rails and ducts can be ordered and cut.
+See [Mounting material](reports.md#mounting-mounting-material).
+
 ## Power loss
 
 `panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or

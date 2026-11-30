@@ -6477,6 +6477,7 @@ fn report_title(k: wc_report::Kind) -> &'static str {
         wc_report::Kind::RailFill => "Rail fill",
         wc_report::Kind::PanelDevices => "Panel devices",
         wc_report::Kind::PowerLoss => "Power loss",
+        wc_report::Kind::Mounting => "Mounting material",
     }
 }
 
@@ -11507,17 +11508,10 @@ mod nudge_tests {
         use wc_report::Kind;
         let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
         let o = app.open.as_mut().unwrap();
-        // Every report but the cut list, the duct and rail fill and the power loss, which print only when
-        // named.
-        let unnamed: Vec<Kind> = Kind::ALL
-            .into_iter()
-            .filter(|k| {
-                !matches!(
-                    k,
-                    Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PanelDevices | Kind::PowerLoss
-                )
-            })
-            .collect();
+        // Every report but the cut list, the duct and rail fill, the panel devices, the power loss
+        // and the mounting material, which print only when named.
+        let unnamed: Vec<Kind> = Kind::ALL.into_iter().filter(|k| k.printed_unnamed()).collect();
+        assert_eq!(unnamed.len(), Kind::ALL.len() - 6);
         assert_eq!(pdf_report_kinds(&o.project.meta), unnamed);
         let before = o.project.clone();
         let name = o.project.meta.name.clone();
@@ -11550,6 +11544,7 @@ mod nudge_tests {
             "rail-fill".into(),
             "panel-devices".into(),
             "power-loss".into(),
+            "mounting".into(),
         ]);
         assert_eq!(pdf_report_kinds(&o.project.meta), Kind::ALL.to_vec());
         o.project.meta.pdf_reports = Some(Vec::new());

@@ -159,19 +159,29 @@ the heat its parts give off in W (main part and accessories, each as many times 
 needs it), empty when no part has a power loss. After each panel's devices a `Total` row adds
 them up. See [Power loss](panel-layouts.md#power-loss).
 
+### mounting: Mounting material
+
+Columns: `Panel`, `Item`, `No`, `Length`, `Width`.
+
+One row per DIN rail and wire duct on each panel layout, in the layout's order: the panel's name,
+`DIN rail` or `Duct`, its number on the panel (rails and ducts counted apart, as `panel show` and
+the duct fill number them), and its length and width in whole mm (a duct's length is its longer side,
+a rail is 35 mm wide). Then `Total` rows: the length of all DIN rails, and of all ducts of each
+width, narrowest first, to order and cut them. See [Panel layouts](panel-layouts.md).
+
 ## Empty reports
 
 A report with nothing to list still has its title and column headings:
 
 - `report <kind>` prints the heading lines only (text and Markdown), or the header row only (CSV).
 - An Excel workbook from `report all --format xlsx` has a sheet for every report, also the empty
-  ones, and `report all --format csv --out <folder>` writes all sixteen files.
+  ones, and `report all --format csv --out <folder>` writes all seventeen files.
 - On a PDF report page an empty table says `Nothing to list.`
 
 One exception: `pdf --report all` leaves out the PLC cards report when the project has no racks,
 and the networks report when it has no networks, so the PDF does not gain an empty page. Naming
 `plc-cards` or `networks` with `--report` prints them anyway. The cut list (`cut-list`) is for
-the workshop rather than the drawings, and the duct fill (`duct-fill`), rail fill (`rail-fill`), panel devices (`panel-devices`) and power loss (`power-loss`) for planning the panel:
+the workshop rather than the drawings, and the duct fill (`duct-fill`), rail fill (`rail-fill`), panel devices (`panel-devices`), power loss (`power-loss`) and mounting material (`mounting`) for planning the panel:
 the PDF prints them only when they are named, with `--report cut-list`, in `pdf-reports` or in
 Project properties, or on a report page.
 

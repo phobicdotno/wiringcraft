@@ -5998,6 +5998,74 @@ fn rail_fill_lists_each_rail_with_what_its_devices_take() {
 }
 
 #[test]
+fn mounting_material_lists_rails_and_ducts_with_totals() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, parts) = fixture();
+    let inputs = |p: &wc_core::Project| {
+        build_builtin(
+            Kind::Mounting,
+            &Inputs {
+                project: p,
+                symbols: &s,
+                parts: &parts,
+            },
+        )
+    };
+    // Nothing on a panel: the headings only.
+    let t = inputs(&p);
+    assert_eq!(t.title, "Mounting material");
+    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width"]);
+    assert!(t.rows.is_empty());
+    let mut main = Panel::new("p1", "Main", 600.0, 400.0);
+    main.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 200.0,
+    });
+    // A duct across the top and one down the side, 40 mm wide, and a narrow one.
+    main.items.push(PanelItem::Duct {
+        min: Point::new(0.0, 0.0),
+        max: Point::new(600.0, 40.0),
+    });
+    main.items.push(PanelItem::Duct {
+        min: Point::new(0.0, 40.0),
+        max: Point::new(40.0, 400.0),
+    });
+    main.items.push(PanelItem::Duct {
+        min: Point::new(100.0, 200.0),
+        max: Point::new(400.0, 225.0),
+    });
+    // 25.46 mm wide: shown and added up as 25 mm.
+    main.items.push(PanelItem::Duct {
+        min: Point::new(100.0, 300.0),
+        max: Point::new(200.0, 325.46),
+    });
+    let mut side = Panel::new("p2", "Side", 300.0, 300.0);
+    side.items.push(PanelItem::Rail {
+        at: Point::new(10.0, 100.0),
+        length: 250.4,
+    });
+    p.panels.push(main);
+    p.panels.push(side);
+    let t = inputs(&p);
+    assert_eq!(
+        t.rows,
+        [
+            ["Main", "DIN rail", "1", "200", "35"],
+            ["Main", "Duct", "1", "600", "40"],
+            ["Main", "Duct", "2", "360", "40"],
+            ["Main", "Duct", "3", "300", "25"],
+            ["Main", "Duct", "4", "100", "25"],
+            ["Side", "DIN rail", "1", "250", "35"],
+            ["Total", "DIN rail", "", "450", "35"],
+            ["Total", "Duct", "", "400", "25"],
+            ["Total", "Duct", "", "960", "40"],
+        ]
+    );
+    assert_eq!(Kind::parse("mounting"), Some(Kind::Mounting));
+    assert!(!Kind::Mounting.printed_unnamed());
+}
+
+#[test]
 fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
     use wc_core::panel::{Panel, PanelItem};
     let (mut p, s, _) = fixture();
