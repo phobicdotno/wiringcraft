@@ -1816,7 +1816,7 @@ mod tests {
         let three = [l1.clone(), DeviceTag::parse("-L2")?, DeviceTag::parse("-L3")?];
         let err = generate_fed(
             &mut project,
-            &[rail.clone()],
+            std::slice::from_ref(&rail),
             &[],
             |_| None,
             PageSize::A3,
