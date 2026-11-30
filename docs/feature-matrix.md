@@ -202,7 +202,7 @@ For the other areas, the chapter to read in each help is:
 | 3D model export (STEP) | add-on | yes | yes | done |
 | Maker 3D models (STEP) give a part's size | yes (Pro Panel) | yes | partly: `import model-step` reads a maker's STEP model (mm, m or inch) and stores its bounding box with the part, as does Attach 3D model in the app's panel layout properties (#501); a part without `Width`, `Height` or `Depth` takes them from it for layouts and the STEP export. An assembly model is measured with its parts where they are placed, nested assemblies included (#500), each part in its own length unit (#510). Not yet: the model's shape in 3D | size done (#313, #500, #501, #510); the shape in 3D later, with the SolidCraft export (phase 5) |
 | 3D cabinet design with wire routing | add-on (Pro Panel) | yes (Electrical 3D) | no | later: one-way export to SolidCraft (phase 5) |
-| Cabinet heat: power loss of the devices | yes (Pro Panel) | - | yes: `panel heat` and the `power-loss` report add up the parts' `Power loss` per plate, accessories included, and name devices without one ([docs](panel-layouts.md#power-loss)) | done (#1960) |
+| Cabinet heat: power loss of the devices | yes (Pro Panel) | - | yes: `panel heat` and the `power-loss` report add up the parts' `Power loss` per plate, accessories included, and name devices without one, and `--enclosure` gives the closed enclosure's temperature rise ([docs](panel-layouts.md#power-loss)) | done (#1960, #1962) |
 | Drilling and NC data for plates | add-on | partly | no | not planned for now: belongs to the 3D side (SolidCraft) |
 | SolidWorks cabinet layouts on import | - | - | yes: each 2D cabinet layout page becomes a panel with its plate, rails, ducts and device footprints | done (#60) |
 

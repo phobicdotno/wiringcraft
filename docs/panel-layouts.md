@@ -119,6 +119,22 @@ main	-K1	no power loss
 main	total	18.5 W (1 device(s) without a power loss)
 ```
 
+With `--enclosure WIDTHxHEIGHTxDEPTH` (outside sizes in mm) it also says how much warmer than
+the room the closed enclosure gets from that total, without a fan: the power loss over the
+enclosure's effective cooling surface times its walls' heat transfer coefficient (`--k`, 5.5
+W/(m²·K) for painted sheet steel by default). The surface counts the walls 1.8 times and the top
+and bottom 1.4 times their area, for an enclosure standing free with every side open to the air
+(the weights of IEC TR 60890). An enclosure against a wall or in a row cools less, so the figure
+is a lower bound there.
+
+```console
+$ wiringcraft-cli panel heat main --enclosure 600x800x250
+main	-T1	18.5 W
+main	-K1	no power loss
+main	total	18.5 W (1 device(s) without a power loss)
+main	enclosure	600 x 800 x 250 mm, 1.43 m², 2.3 K warmer inside
+```
+
 The same list is the `power-loss` report (`wiringcraft-cli report power-loss`, the Reports window,
 or a PDF report page when named), with a `Total` row per panel.
 
