@@ -1696,6 +1696,16 @@ pub struct WireSpec {
     pub to_end: Option<String>,
 }
 
+/// The number in a lower-case cross-section in mm² (`1.5 mm²`, `2,5mm2`, or a plain number),
+/// when it reads as one; whether it makes sense is the caller's to say.
+fn metric_number(lower: &str) -> Option<f64> {
+    let n = ["mm²", "mm2", "mm"]
+        .iter()
+        .find_map(|u| lower.strip_suffix(u))
+        .unwrap_or(lower);
+    n.trim().replace(',', ".").parse::<f64>().ok()
+}
+
 impl WireSpec {
     pub fn is_empty(&self) -> bool {
         self.parts().iter().all(|v| v.is_none())
@@ -1733,14 +1743,7 @@ impl WireSpec {
         if let Some(n) = lower.strip_suffix("awg").or_else(|| lower.strip_prefix("awg")) {
             return n.trim().starts_with('-');
         }
-        let n = ["mm²", "mm2", "mm"]
-            .iter()
-            .find_map(|u| lower.strip_suffix(u))
-            .unwrap_or(&lower);
-        n.trim()
-            .replace(',', ".")
-            .parse::<f64>()
-            .is_ok_and(|v| !(v.is_finite() && v > 0.0))
+        metric_number(&lower).is_some_and(|v| !(v.is_finite() && v > 0.0))
     }
 
     /// The cross-section in mm², when it can be read: a size in mm² (or a plain number, mm² as
@@ -1760,11 +1763,7 @@ impl WireSpec {
             let d = 0.127 * 92f64.powf((36.0 - gauge) / 39.0);
             std::f64::consts::PI / 4.0 * d * d
         } else {
-            let n = ["mm²", "mm2", "mm"]
-                .iter()
-                .find_map(|u| lower.strip_suffix(u))
-                .unwrap_or(&lower);
-            n.trim().replace(',', ".").parse::<f64>().ok()?
+            metric_number(&lower)?
         };
         Some(mm2).filter(|v| v.is_finite() && *v > 0.0)
     }
