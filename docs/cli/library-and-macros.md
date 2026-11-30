@@ -267,6 +267,12 @@ Set;kW;Section
   interruption points show where. Ends at different heights are not joined. Joined copies keep
   10 mm more free at both sides of the page for the interruption points. The output says how
   many wires were added and how many rails were carried over a break.
+- `--feed=-L1,-L2,-L3,-N,-PE` feeds the joined rails from the project (and implies `--join`): the
+  first copy's free wire ends on its left edge (not a T), top to bottom, get interruption points
+  with these tags, so they join the project's own interruption points of the same tags (on a
+  supply page, say), and each rail keeps its tag at every break in place of `-JOINn`. More tags
+  than free ends is an error; fewer leave the lower rails unfed. The output says how many rails
+  were fed.
 - An empty cell gives no value, so the value set's value or the placeholder's default applies.
 - Any other column name is an error that lists the placeholders, so a typo is not ignored.
 - Every row is checked before anything is placed. A row that cannot be filled (no value set, an

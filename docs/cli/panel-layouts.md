@@ -14,8 +14,9 @@ running down the plate.
 
 | Command | What it does |
 |---|---|
-| `panel new <ID> [--name N] [--width W] [--height H] [--location +LOC]` | A new plate, 600 x 800 mm by default (200 to 5000 mm each way), with ducts around the edge and a 35 mm DIN rail in every 125 mm row between horizontal ducts. A height below 205 mm gets no ducts or rails. The name shows on the layout's page; left out, the id is used. `--location` is the location (cabinet) the plate is mounted in, as for `panel edit` |
+| `panel new <ID> [--name N] [--width W] [--height H] [--location +LOC] [--door]` | A new plate, 600 x 800 mm by default (200 to 5000 mm each way), with ducts around the edge and a 35 mm DIN rail in every 125 mm row between horizontal ducts. A height below 205 mm gets no ducts or rails. The name shows on the layout's page; left out, the id is used. `--location` is the location (cabinet) the plate is mounted in, as for `panel edit` `--door` makes a cabinet door instead: no rails or ducts, and `panel arrange` puts the door-mounted parts on it in rows (see [Door layouts](../panel-layouts.md#door-layouts)) |
 | `panel edit <ID> [--name N] [--width W] [--height H] [--location +LOC]` | Rename the layout, change the plate size, or set the location (cabinet) the plate is mounted in (`--location ""` takes every location). Rails, ducts and devices stay where they are; a size that would leave any of them off the plate is refused. With a location, `panel arrange` takes only its devices and the check warns about a device of another location on the plate |
+| `panel copy <ID> <NEW> [--name N] [--location +LOC]` | A new layout with layout `ID`'s plate, rails, ducts, enclosure and location (or `--location`), but none of its devices, as a device is mounted on one layout only: a start for another cabinet built alike. The name defaults to the copied one's with " (copy)" |
 | `panel show <ID>` | The plate, its numbered rails and ducts, and each device with its position, size and turn |
 | `panel list` | Every layout, its plate size and how many devices are on it |
 | `panel rail <ID> --at X,Y --length L` | Add a rail. `--at` is its left end on its centre line; it runs `L` mm to the right |
@@ -90,7 +91,7 @@ rail 2       at 45,365  310 mm long
 duct 5       at 40,460  320 x 40 mm
 ```
 
-Put the devices on the rails. `-P1` is a door-mounted part, so it is left out:
+Put the devices on the rails. `-P1` is a door-mounted part, so it is left out (a door layout, `panel new door1 --door`, takes it):
 
 ```console
 $ wiringcraft-cli panel arrange plate1

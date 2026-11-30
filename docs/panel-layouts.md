@@ -215,8 +215,29 @@ location's devices, `panel show`, `panel list` and the layout's PDF sheet captio
 device of another location (or of none) on the plate. Devices already on the plate stay where they are, so you can arrange again after
 adding devices to the schematic. A device that fits on no rail is listed as not fitting.
 
+To start another cabinet built like one you have, copy its layout: `panel copy plate1 plate2
+--location +CAB2`, or Page menu → Copy panel layout in the app (also in the layout's right-click
+menu in the navigator). The copy has the same plate, rails, ducts, enclosure and location (the
+CLI's `--location` sets another), but none of the devices, since a device is mounted on one
+layout only; arrange the other cabinet's devices onto it.
+
 You can also put one device on the plate yourself, move it or turn it (`panel device`). That
 works for a device without a part too.
+
+## Door layouts
+
+Push buttons, pilot lights and other door-mounted parts (a `Mounting` property of `door` or
+`front`) go on the cabinet door, not on the mounting plate. A door layout holds them:
+`wiringcraft-cli panel new door1 --door --width 600 --height 800`, Page menu → Door layout in the
+app, or `door` true for the assistant's `panels new`. It has no rails or ducts. Arranging a
+door (`panel arrange door1`, Arrange devices in the app) puts the door-mounted devices on it in
+rows, left to right and top to bottom, 50 mm from the door's edges and 20 mm from each other
+and from the devices already on it, each in the highest, then leftmost, spot with room; a device
+too large for the door is listed as not fitting and the ones after it still get the room left. A
+mounting plate leaves them off as before. A door-mounted part
+without a `Width` and `Height` is drawn 30 x 30 mm, a 22 mm button with its collar. Location,
+one-layout-per-device and the other rules above apply to doors as to plates, and the door's PDF
+sheet says `door` where a plate's says `plate`.
 
 ## Sizes come from part data
 

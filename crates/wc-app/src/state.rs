@@ -707,6 +707,9 @@ pub struct Open {
     pub table_rules: String,
     /// Insert > Macro's "Join copies side by side" for From table…, as `macro generate --join`.
     pub table_join: bool,
+    /// Insert > Macro's "Feed rails from" for From table…: the interruption point tags the
+    /// joined rails come from, top to bottom, as `macro generate --feed` takes them.
+    pub table_feed: String,
     /// The undo mark of the assistant turn running ([`Open::start_turn`]): while its first
     /// step is the oldest, a full history folds the steps after it into it instead of
     /// dropping it, so [`Open::squash_undo`] still makes the turn one step (#641).
@@ -800,6 +803,7 @@ impl Open {
             command_translations: None,
             table_rules: String::new(),
             table_join: false,
+            table_feed: String::new(),
             marks: 0,
             turn: None,
             #[cfg(test)]
@@ -1058,16 +1062,14 @@ impl Open {
     }
 
     /// Devices of part `id` on the panel layouts, drawn at the size the part had (`before`, or
-    /// [`wc_core::panel::DEFAULT_SIZE`] when it had none), take its new size `after` (#501). A
+    /// the layout's [`wc_core::panel::Panel::default_size`] when it had none), take its new size `after` (#501). A
     /// device sized by hand keeps its size; one that would no longer fit on its plate keeps its
     /// size and is named in the returned note. No undo step of its own: this follows a part update.
     fn resize_panel_devices(&mut self, id: &str, before: Option<(f64, f64)>, after: Option<(f64, f64)>) -> String {
         use wc_core::panel::PanelItem;
         let Some(after) = after else { return String::new() };
-        let was = before.unwrap_or(wc_core::panel::DEFAULT_SIZE);
-        if was == after {
-            return String::new();
-        }
+        // Drawn at the part's size, or at the layout's size for a part without one.
+        let was = |panel: &wc_core::panel::Panel| before.unwrap_or_else(|| panel.default_size());
         let of_part = |tag: &DeviceTag| self.project.devices.get(tag).and_then(|d| d.part.as_deref()) == Some(id);
         let mut todo = Vec::new();
         for (pi, panel) in self.project.panels.iter().enumerate() {
@@ -1079,7 +1081,8 @@ impl Open {
                     height,
                     rotation,
                 } = item
-                    && (*width, *height) == was
+                    && (*width, *height) == was(panel)
+                    && was(panel) != after
                     && of_part(tag)
                 {
                     todo.push((pi, tag.clone(), *at, *rotation));
@@ -4332,6 +4335,15 @@ impl Open {
             .collect()
     }
 
+    /// [`Open::table_feed`] as tags: separated by commas or spaces, empty for none.
+    pub fn parsed_table_feed(&self) -> Result<Vec<wc_core::DeviceTag>, String> {
+        self.table_feed
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|t| !t.is_empty())
+            .map(|t| wc_core::DeviceTag::parse(t).map_err(|e| format!("Feed rails from {t:?}: {e}")))
+            .collect()
+    }
+
     pub fn insert_macro(
         &mut self,
         page: usize,
@@ -4366,7 +4378,8 @@ impl Open {
 
     /// Insert > Macro, From table…, with `rules` picking the macro of each row that names
     /// none in a `macro` column, as `macro generate --rule` does, and the copies side by side
-    /// joined when [`Open::table_join`] is set.
+    /// joined when [`Open::table_join`] is set, and fed from [`Open::table_feed`]'s
+    /// interruption points when it names some.
     pub fn generate_from_table_ruled(
         &mut self,
         page: usize,
@@ -4397,6 +4410,9 @@ impl Open {
             wc_core::macros::read_macro(&entry.path).map_err(|e| e.to_string())
         };
         let (copies, pages) = wc_import::run::macro_table(&m, &bytes, &shown, default_set, rules, other)?;
+        // Fed rails are joined rails.
+        let feed = self.parsed_table_feed()?;
+        let join = self.table_join || !feed.is_empty();
         if copies.is_empty() {
             return Ok(generate::Generated::default());
         }
@@ -4406,7 +4422,7 @@ impl Open {
             .collect();
         // Joined copies can need an interruption point at a row or page break: taken with the
         // rest when a library has it; generating refuses a break without one below.
-        if self.table_join
+        if join
             && (self.symbols.contains_key(generate::BREAK_SYMBOL)
                 || self.library.iter().any(|e| e.id == generate::BREAK_SYMBOL))
         {
@@ -4453,19 +4469,20 @@ impl Open {
         self.follow_terminals();
         let size = self.project.pages.get(page).map(|p| p.size).unwrap_or_default();
         let mut project = self.project.clone();
-        match generate::generate_joined(
+        match generate::generate_fed(
             &mut project,
             &copies,
             &pages,
             |id| self.symbols.get(id).cloned(),
             size,
             &m.name,
-            self.table_join,
+            join,
+            &feed,
         )
         .and_then(|done| {
-            if done.breaks > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
+            if done.breaks + done.feeds > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
                 Err(wc_core::Error::Invalid(format!(
-                    "a rail goes on over a row or page break, and no library has the interruption point symbol {}",
+                    "a rail is fed or goes on over a row or page break, and no library has the interruption point symbol {}",
                     generate::BREAK_SYMBOL
                 )))
             } else {
@@ -8574,6 +8591,49 @@ pub(crate) mod tests {
         assert!(o.attach_footprint(pid, &bad).is_err());
         let still: Part = store::read_json(&mine.join("parts").join(format!("{pid}.json"))).unwrap();
         assert_eq!(still, in_lib);
+    }
+
+    /// A part that gets a size resizes the devices drawn at their layout's default size: 30 x
+    /// 30 mm on a door, so also when the new size is the plate default (18 x 90 mm). A device
+    /// sized by hand keeps its size.
+    #[test]
+    fn a_new_part_size_resizes_size_less_devices_on_a_door() {
+        let (_tmp, mut o) = project();
+        let r0 = wc_core::geom::Rotation::R0;
+        let tags: Vec<DeviceTag> = ["-S1", "-S2"].iter().map(|t| DeviceTag::parse(t).unwrap()).collect();
+        for t in &tags {
+            o.project.devices.entry(t.clone()).or_default().part = Some("pb".into());
+        }
+        let door_with = || {
+            let mut door = wc_core::panel::Panel::door("door", "Door", 600.0, 800.0);
+            door.place_device(
+                tags[0].clone(),
+                Point::new(50.0, 50.0),
+                wc_core::panel::DOOR_DEFAULT_SIZE,
+                r0,
+            )
+            .unwrap();
+            door.place_device(tags[1].clone(), Point::new(200.0, 50.0), (50.0, 50.0), r0)
+                .unwrap();
+            door
+        };
+        let size_of = |o: &Open, t: &DeviceTag| match o.project.panels[0].device(t) {
+            Some(wc_core::panel::PanelItem::Device { width, height, .. }) => (*width, *height),
+            _ => unreachable!("on the door"),
+        };
+        for after in [(40.0, 40.0), wc_core::panel::DEFAULT_SIZE] {
+            o.project.panels = vec![door_with()];
+            let note = o.resize_panel_devices("pb", None, Some(after));
+            assert_eq!(size_of(&o, &tags[0]), after, "{after:?}: {note}");
+            assert_eq!(size_of(&o, &tags[1]), (50.0, 50.0), "{after:?}: sized by hand");
+        }
+        // Already at the new size: nothing to do.
+        o.project.panels = vec![door_with()];
+        assert_eq!(
+            o.resize_panel_devices("pb", None, Some(wc_core::panel::DOOR_DEFAULT_SIZE)),
+            ""
+        );
+        assert_eq!(o.project.panels[0], door_with());
     }
 
     #[test]

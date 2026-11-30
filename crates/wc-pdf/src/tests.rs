@@ -1616,6 +1616,17 @@ fn panel_layouts_print_after_the_schematic_pages() {
     assert!(text.contains(&writer::pdf_text(
         "Cabinet  ·  +CAB1  ·  plate 600 x 800 mm  ·  scale 1:5  ·  0 device(s)"
     )));
+    // A door says so in place of "plate".
+    let door = Panel::door("door", "Front", 600.0, 800.0);
+    let opts = Options {
+        panels: vec![door],
+        ..Default::default()
+    };
+    let (pdf, _) = export(&project, &BTreeMap::new(), &opts);
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains(&writer::pdf_text(
+        "Front  ·  door 600 x 800 mm  ·  scale 1:5  ·  0 device(s)"
+    )));
     // A long location is cut short, so the plate size still fits on the sheet.
     let long = "CAB".repeat(200);
     let mut located = Panel::with_rails("main", "Cabinet", 600.0, 800.0);

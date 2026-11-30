@@ -1608,6 +1608,34 @@ mod tests {
         assert_eq!(placed, 2);
         assert!(o.undo());
         assert_eq!(o.project, before);
+        // Fed from the project's -L1, the rail starts at an interruption point of that tag and
+        // keeps it at the break; a feed joins the copies even with Join left off.
+        o.table_join = false;
+        o.table_feed = " -L1 ".into();
+        let done = o
+            .generate_from_table_ruled(page, &long_path, &table, None, &[])
+            .unwrap();
+        assert_eq!((done.copies, done.feeds, done.breaks), (2, 1, 1));
+        let tags: Vec<String> = o
+            .project
+            .pages
+            .iter()
+            .flat_map(|p| &p.symbols)
+            .filter(|s| s.symbol == wc_core::generate::BREAK_SYMBOL)
+            .map(|s| s.tag.as_ref().map(ToString::to_string).unwrap_or_default())
+            .collect();
+        assert_eq!(tags, ["-L1", "-L1", "-L1"]);
+        assert!(o.undo());
+        assert_eq!(o.project, before);
+        o.table_feed = "-L1, -L2".into();
+        let err = o
+            .generate_from_table_ruled(page, &long_path, &table, None, &[])
+            .unwrap_err();
+        assert!(err.contains("2 feed tag(s)"), "{err}");
+        assert_eq!(o.project, before);
+        o.table_feed = "-L1, +".into();
+        assert!(o.parsed_table_feed().is_err());
+        o.table_feed.clear();
         o.table_join = false;
         o.table_rules = "kind=single:one coil\nkind:one coil".into();
         let err = o.parsed_table_rules().unwrap_err();

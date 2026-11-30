@@ -72,6 +72,34 @@ fn a_layout_with_a_location_arranges_only_that_location_s_devices() -> TestResul
     // `""` takes every location again.
     let out = run(&dir, &["panel", "edit", "two", "--location", ""])?;
     assert_eq!(out.trim(), "panel two: two (600 x 800 mm)");
+    // A copy of layout one keeps its plate, rails and location, but none of its devices.
+    let out = run(&dir, &["panel", "copy", "one", "three", "--location", "+CAB3"])?;
+    assert_eq!(
+        out.trim(),
+        "panel three: one (copy) (600 x 800 mm), in +CAB3, copied from one without its devices"
+    );
+    let shown = run(&dir, &["panel", "show", "three"])?;
+    let one = run(&dir, &["panel", "show", "one"])?;
+    assert!(!shown.contains("-K1"), "{shown}");
+    assert_eq!(
+        shown
+            .lines()
+            .filter(|l| l.starts_with("rail ") || l.starts_with("duct "))
+            .count(),
+        one.lines()
+            .filter(|l| l.starts_with("rail ") || l.starts_with("duct "))
+            .count()
+    );
+    assert!(
+        run(&dir, &["panel", "copy", "one", "three"]).is_err(),
+        "the id is taken"
+    );
+    assert!(
+        run(&dir, &["panel", "copy", "nothing", "four"]).is_err(),
+        "no such layout"
+    );
+    run(&dir, &["panel", "remove", "three"])?;
+
     // Every location again, but +CAB1's devices are mounted on layout one already.
     let arranged = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")

@@ -768,7 +768,7 @@ impl chrome::Status for StatusView<'_> {
             Action::Undo if self.sharing => self.share_undo,
             Action::Redo if self.sharing => self.share_redo,
             Action::DeletePage => self.open.is_some_and(|o| o.project.pages.len() > 1),
-            Action::ArrangePanel | Action::DeletePanel => has && self.ed.panel.is_some(),
+            Action::ArrangePanel | Action::DeletePanel | Action::CopyPanel => has && self.ed.panel.is_some(),
             // The panel view shows no schematic page for these to work on (#824).
             Action::SelectAll | Action::Copy | Action::Cut | Action::Paste if self.ed.panel.is_some() => false,
             Action::PageUp => has && self.ed.page > 0,
@@ -2298,17 +2298,17 @@ impl App {
                 }
             }
             Action::NewPanel => {
-                open.checkpoint();
-                let n = (1..)
-                    .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
-                    .unwrap_or(1);
-                let panel = wc_core::panel::Panel::with_rails(format!("panel{n}"), format!("Panel {n}"), 600.0, 800.0);
-                open.project.panels.push(panel);
-                open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
-                self.ed.panel = open.project.panels.iter().position(|p| p.id == format!("panel{n}"));
-                self.ed.panel_pick = None;
-                self.ed.view.fit = true;
+                add_panel(open, &mut self.ed, |id, n| {
+                    wc_core::panel::Panel::with_rails(id, format!("Panel {n}"), 600.0, 800.0)
+                });
                 self.ed.message = "New panel layout. Page menu → Arrange devices puts the devices on its rails.".into();
+            }
+            Action::NewDoorPanel => {
+                add_panel(open, &mut self.ed, |id, n| {
+                    wc_core::panel::Panel::door(id, format!("Door {n}"), 600.0, 800.0)
+                });
+                self.ed.message =
+                    "New door layout. Page menu → Arrange devices puts the door-mounted devices on it.".into();
             }
             Action::ArrangePanel => {
                 if let Some(pi) = self.ed.panel
@@ -2318,7 +2318,9 @@ impl App {
                     // Arranged on a copy, so the project still has its other layouts and a
                     // device on one of them is left off.
                     let mut done = wc_core::panel::Arranged::default();
+                    let (mut door, mut size) = (false, wc_core::panel::DEFAULT_SIZE);
                     if let Some(mut panel) = open.project.panels.get(pi).cloned() {
+                        (door, size) = (panel.door, panel.default_size());
                         let reserve = open.project.meta.rail_reserve();
                         done =
                             wc_core::panel::arrange_with_reserve(&mut panel, &open.project, &open.parts, None, reserve);
@@ -2326,16 +2328,23 @@ impl App {
                             *slot = panel;
                         }
                     }
-                    let mut m = format!("Placed {} device(s) on the rails.", done.placed.len());
+                    let mut m = format!(
+                        "Placed {} device(s) {}.",
+                        done.placed.len(),
+                        if door { "on the door" } else { "on the rails" }
+                    );
                     if !done.estimated.is_empty() {
                         m.push_str(&format!(
-                            "\n\nNo Width/Height on the part, drawn 18 x 90 mm:\n{}",
+                            "\n\nNo Width/Height on the part, drawn {} x {} mm:\n{}",
+                            size.0,
+                            size.1,
                             done.estimated.join(", ")
                         ));
                     }
                     if !done.did_not_fit.is_empty() {
                         m.push_str(&format!(
-                            "\n\nNo room left on the rails for:\n{}",
+                            "\n\nNo room left {} for:\n{}",
+                            if door { "on the door" } else { "on the rails" },
                             done.did_not_fit.join(", ")
                         ));
                     }
@@ -2346,6 +2355,17 @@ impl App {
                         ));
                     }
                     self.dialog = Some(Dialog::Message(m));
+                }
+            }
+            Action::CopyPanel => {
+                if let Some(from) = self.ed.panel.and_then(|pi| open.project.panels.get(pi)).cloned() {
+                    add_panel(open, &mut self.ed, |id, _| {
+                        from.copy_as(id, format!("{} (copy)", from.name))
+                    });
+                    self.ed.message = format!(
+                        "Copied {} without its devices. Page menu → Arrange devices puts devices on its rails.",
+                        from.name
+                    );
                 }
             }
             Action::DeletePanel => {
@@ -3128,6 +3148,22 @@ impl App {
                              through the row. Where the next copy starts a new row or page, each rail goes on \
                              through a pair of interruption points with one tag per rail.",
                         );
+                        ui.horizontal(|ui| {
+                            ui.label("Feed rails from").on_hover_text(
+                                "The tags of the project's interruption points the joined rails come from, top to \
+                                 bottom (a supply page's -L1, -L2, -L3, say): the first copy's free wire ends on \
+                                 its left edge get interruption points with them, and the rails keep them at every \
+                                 break. Joins the copies too.",
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut open.table_feed)
+                                    .desired_width(200.0)
+                                    .hint_text("-L1, -L2, -L3, -N, -PE"),
+                            );
+                        });
+                        if let Err(e) = open.parsed_table_feed() {
+                            ui.colored_label(theme::Theme::of(ui.ctx()).error, e);
+                        }
                     }
                     if list.is_empty() {
                         ui.label(
@@ -6513,15 +6549,35 @@ fn saves_project(a: Action) -> bool {
     matches!(a, Action::Save | Action::SaveAs | Action::NewProject)
 }
 
+/// Add the panel layout `make` builds from a free id (`panel<n>`) and its `n`, as one undo
+/// step, and show it: New panel layout and Copy panel layout.
+fn add_panel(open: &mut Open, ed: &mut Editor, make: impl FnOnce(String, usize) -> wc_core::panel::Panel) {
+    open.checkpoint();
+    let n = (1..)
+        .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
+        .unwrap_or(1);
+    let id = format!("panel{n}");
+    open.project.panels.push(make(id.clone(), n));
+    open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
+    ed.panel = open.project.panels.iter().position(|p| p.id == id);
+    ed.panel_pick = None;
+    ed.view.fit = true;
+}
+
 /// A value typed in a field (a Properties field, say) is entered when the field is left or on
-/// Enter. When this frame's actions save the project, or open another one (which asks about
-/// unsaved changes, #1019), while a field still has the keyboard (Ctrl+S typed in it), that
+/// Enter. When this frame's actions save the project, open another one (which asks about
+/// unsaved changes, #1019) or copy the panel layout shown, while a field still has the keyboard (Ctrl+S typed in it), that
 /// action and those after it are taken out of `actions` and returned, to wait one frame: the
 /// field keeps the keyboard for this frame, so text typed in the same frame as Ctrl+S still
 /// reaches it. `App::update` takes them up in the next frame
 /// with [`enter_typed_value`] (#932).
 fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>) -> Vec<Action> {
-    let Some(at) = actions.iter().position(|a| saves_project(*a) || *a == Action::Open) else {
+    // Copy panel layout copies the layout as the project has it, so a value typed in its
+    // fields is entered first.
+    let Some(at) = actions
+        .iter()
+        .position(|a| saves_project(*a) || matches!(*a, Action::Open | Action::CopyPanel))
+    else {
         return Vec::new();
     };
     if ctx.memory(|m| m.focused()).is_none() {
@@ -11279,6 +11335,109 @@ mod nudge_tests {
         assert_eq!(o.project, before);
     }
 
+    /// Door layout adds an empty door and shows it; Arrange devices puts the door-mounted
+    /// devices on it and says so, leaving the others to a mounting plate.
+    #[test]
+    fn a_door_layout_takes_the_door_mounted_devices() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let Some(o) = app.open.as_mut() else { unreachable!() };
+        o.project.panels.clear();
+        for (id, mounting) in [("pb", Some("Door")), ("c", None)] {
+            let mut part = wc_core::part::Part {
+                id: id.into(),
+                ..Default::default()
+            };
+            if let Some(m) = mounting {
+                part.properties.insert("Mounting".into(), m.into());
+            }
+            o.parts.insert(id.into(), part);
+        }
+        for (t, part) in [("-S1", "pb"), ("-K9", "c")] {
+            let Ok(tag) = wc_core::tag::DeviceTag::parse(t) else {
+                unreachable!()
+            };
+            o.project.devices.insert(
+                tag,
+                wc_core::project::Device {
+                    part: Some(part.into()),
+                    ..Default::default()
+                },
+            );
+        }
+        app.run(Action::NewDoorPanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        let Some(door) = o.project.panels.first() else {
+            unreachable!()
+        };
+        assert!(door.door && door.items.is_empty(), "{door:?}");
+        assert_eq!(door.name, "Door 1");
+        assert_eq!(app.ed.panel, Some(0));
+        app.run(Action::ArrangePanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        let tags: Vec<String> = o.project.panels[0]
+            .device_tags()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(tags, ["-S1"]);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("Arrange devices says what it did")
+        };
+        assert!(m.starts_with("Placed 1 device(s) on the door."), "{m}");
+        assert!(m.contains("drawn 30 x 30 mm"), "{m}");
+    }
+
+    /// Copy panel layout waits a frame while a field has the keyboard, so a location typed in
+    /// the layout's properties is entered before the copy takes it.
+    #[test]
+    fn copy_panel_layout_waits_for_a_typed_value() {
+        let ctx = egui::Context::default();
+        let mut actions = vec![Action::ZoomIn, Action::CopyPanel];
+        assert!(
+            wait_for_typed_value(&ctx, &mut actions).is_empty(),
+            "no field has the keyboard"
+        );
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("location")));
+        let waits = wait_for_typed_value(&ctx, &mut actions);
+        assert_eq!(waits, [Action::CopyPanel]);
+        assert_eq!(actions, [Action::ZoomIn]);
+    }
+
+    /// Copy panel layout adds a layout with the shown one's plate and location but none of its
+    /// devices, shows it, and is one undo step.
+    #[test]
+    fn copy_panel_layout_leaves_the_devices_off_the_copy() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let Some(o) = app.open.as_mut() else { unreachable!() };
+        let mut from = wc_core::panel::Panel::with_rails("panel1", "Main", 600.0, 800.0);
+        from.location = Some("CAB1".into());
+        let Ok(tag) = wc_core::DeviceTag::parse("-K1") else {
+            unreachable!()
+        };
+        let Ok(()) = from.place_device(
+            tag,
+            wc_core::geom::Point::new(50.0, 100.0),
+            (20.0, 80.0),
+            Default::default(),
+        ) else {
+            unreachable!()
+        };
+        o.project.panels = vec![from];
+        let mark = o.undo_mark();
+        app.ed.panel = Some(0);
+        app.run(Action::CopyPanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        assert_eq!(o.project.panels.len(), 2);
+        let Some(copy) = o.project.panels.get(1) else {
+            unreachable!()
+        };
+        assert_eq!((copy.id.as_str(), copy.name.as_str()), ("panel2", "Main (copy)"));
+        assert_eq!(copy.location.as_deref(), Some("CAB1"));
+        assert!(copy.device_tags().is_empty());
+        assert_eq!(app.ed.panel, Some(1), "the copy is shown");
+        assert_eq!(o.undo_mark(), mark + 1);
+    }
+
     /// Project properties' rail reserve: empty for none, 0 to below 100 %, and Arrange devices
     /// keeps that share of each rail free.
     #[test]
@@ -11729,6 +11888,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11768,6 +11928,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11815,6 +11976,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11884,6 +12046,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: devices
                 .iter()
                 .map(|at| PanelItem::Device {
