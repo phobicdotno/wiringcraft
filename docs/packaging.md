@@ -62,7 +62,7 @@ Build it locally on Windows (Rust stable, Inno Setup 6), from Git Bash for the f
 ```sh
 cargo build --release -p wc-cli -p wc-app
 mkdir -p stage dist
-cp target/release/wiringcraft.exe target/release/wiringcraft-app.exe stage/
+cp target/release/wiringcraft-cli.exe target/release/wiringcraft-app.exe stage/
 cp README.md LICENSE-MIT LICENSE-APACHE DISCLAIMER.md stage/
 cp -r library stage/
 cp assets/icon/wiringcraft.ico stage/

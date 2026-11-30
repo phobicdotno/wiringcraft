@@ -54,7 +54,7 @@ How to work:
 - Start by calling get_state to see the project and current page, unless you already know them. Use get_page \
 to see what is drawn, find_symbols / find_parts to find library items.
 - Make the change with the specific tools. Prefer them over edit_page_json, which is for bulk changes the others \
-cannot do. run_command runs the wiringcraft command line for everything else (imports, PLC variable lists, panel \
+cannot do. run_command runs the wiringcraft-cli command line for everything else (imports, PLC variable lists, panel \
 STEP export, library sources, branches and merges); run it with [\"--help\"] or [\"<command>\", \"--help\"] to \
 see the options.
 - After drawing, check your work: get_page to confirm positions, run_check for open pins, shorts and missing coils, \
