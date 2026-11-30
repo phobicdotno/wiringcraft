@@ -710,6 +710,9 @@ pub struct Open {
     /// Insert > Macro's "Feed rails from" for From table…: the interruption point tags the
     /// joined rails come from, top to bottom, as `macro generate --feed` takes them.
     pub table_feed: String,
+    /// Insert > Macro's "Join copies down a column" for From table…, as
+    /// `macro generate --join-down`.
+    pub table_join_down: bool,
     /// The undo mark of the assistant turn running ([`Open::start_turn`]): while its first
     /// step is the oldest, a full history folds the steps after it into it instead of
     /// dropping it, so [`Open::squash_undo`] still makes the turn one step (#641).
@@ -804,6 +807,7 @@ impl Open {
             table_rules: String::new(),
             table_join: false,
             table_feed: String::new(),
+            table_join_down: false,
             marks: 0,
             turn: None,
             #[cfg(test)]
@@ -4379,7 +4383,8 @@ impl Open {
     /// Insert > Macro, From table…, with `rules` picking the macro of each row that names
     /// none in a `macro` column, as `macro generate --rule` does, and the copies side by side
     /// joined when [`Open::table_join`] is set, and fed from [`Open::table_feed`]'s
-    /// interruption points when it names some.
+    /// interruption points when it names some, and the copies down a page column joined when
+    /// [`Open::table_join_down`] is set.
     pub fn generate_from_table_ruled(
         &mut self,
         page: usize,
@@ -4469,15 +4474,19 @@ impl Open {
         self.follow_terminals();
         let size = self.project.pages.get(page).map(|p| p.size).unwrap_or_default();
         let mut project = self.project.clone();
-        match generate::generate_fed(
+        let links = generate::Join {
+            across: join,
+            down: self.table_join_down,
+            feed: &feed,
+        };
+        match generate::generate_with(
             &mut project,
             &copies,
             &pages,
             |id| self.symbols.get(id).cloned(),
             size,
             &m.name,
-            join,
-            &feed,
+            &links,
         )
         .and_then(|done| {
             if done.breaks + done.feeds > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {

@@ -601,6 +601,24 @@ pub struct Generated {
     /// How many rails [`generate_fed`] fed from the project's own interruption points, each
     /// with one at the first copy's left edge.
     pub feeds: usize,
+    /// How many wires [`generate_with`] drew down from a copy to the copy below it on a page
+    /// ([`Join::down`]).
+    pub downs: usize,
+}
+
+/// How [`generate_with`] connects the copies it places.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Join<'a> {
+    /// Join copies side by side on a page row, as [`generate_joined`] does.
+    pub across: bool,
+    /// Draw a wire from each free wire end on a copy's bottom edge (its free ends lowest on
+    /// the page) to the free end straight below it on the top edge of the copy below on the
+    /// same page: rails a macro draws down (L+ and M of a control rung, say) run on through
+    /// the column. Copies on another page are not joined this way.
+    pub down: bool,
+    /// The interruption point tags the rails joined across come from, as [`generate_fed`]
+    /// takes them.
+    pub feed: &'a [crate::DeviceTag],
 }
 
 /// The library symbol [`generate_joined`] places where a rail goes on over a row or page
@@ -692,6 +710,33 @@ fn open_ends(m: &Macro) -> (Vec<Point>, Vec<Point>) {
         out
     };
     (at(left), at(right))
+}
+
+/// The free wire ends of `m` on its top edge (the free ends highest on the page, least `y`)
+/// and on its bottom edge (most `y`), each row left to right.
+fn end_rows(m: &Macro) -> (Vec<Point>, Vec<Point>) {
+    let ends: Vec<Point> = m
+        .wires
+        .iter()
+        .flat_map(|w| [&w.from, &w.to])
+        .filter_map(|e| match e {
+            Endpoint::Point { at } => Some(*at),
+            _ => None,
+        })
+        .collect();
+    let (Some(top), Some(bottom)) = (
+        ends.iter().map(|p| p.y).reduce(f64::min),
+        ends.iter().map(|p| p.y).reduce(f64::max),
+    ) else {
+        return (Vec::new(), Vec::new());
+    };
+    let at = |y: f64| {
+        let mut out: Vec<Point> = ends.iter().copied().filter(|p| (p.y - y).abs() < 1e-6).collect();
+        out.sort_by(|a, b| a.x.total_cmp(&b.x));
+        out.dedup_by(|a, b| (a.x - b.x).abs() < 1e-6);
+        out
+    };
+    (at(top), at(bottom))
 }
 
 /// The free ends of `m` that lie on another wire's segment or bend where that wire has no
@@ -935,6 +980,26 @@ pub fn generate_fed(
     join: bool,
     feed: &[crate::DeviceTag],
 ) -> Result<Generated> {
+    let join = Join {
+        across: join,
+        down: false,
+        feed,
+    };
+    generate_with(project, copies, pages, symbol, size, title, &join)
+}
+
+/// [`generate_titled`], with the copies connected as `join` says: side by side
+/// ([`Join::across`], fed as [`Join::feed`] says) and down a page column ([`Join::down`]).
+pub fn generate_with(
+    project: &mut Project,
+    copies: &[Macro],
+    pages: &[Option<String>],
+    symbol: impl Fn(&str) -> Option<Symbol>,
+    size: PageSize,
+    title: &str,
+    links: &Join,
+) -> Result<Generated> {
+    let (join, feed) = (links.across, links.feed);
     let Some(first) = copies.first() else {
         return Ok(Generated::default());
     };
@@ -1020,6 +1085,9 @@ pub fn generate_fed(
     // The last break tag number tried: each rail that breaks for the first time takes the
     // next one the project does not use.
     let mut next_tag = 0usize;
+    // The free ends on the bottom edge (on the page) of the last copy placed in each column
+    // of this page, for `links.down`.
+    let mut above: Vec<Vec<Point>> = Vec::new();
     for (i, (m, &(dx, dy, step_x, step_y))) in copies.iter().zip(&offsets).enumerate() {
         if let Some(Some(asked)) = pages.get(i)
             && asked.as_str() != page_title
@@ -1050,11 +1118,45 @@ pub fn generate_fed(
             page.size = size;
             work.pages.push(page);
             out.pages.push(page_id.clone());
+            above.clear();
         }
         let (col, row) = (slot % across, slot / across);
         let at = Point::new(x0 + dx + col as f64 * step_x, y0 + dy + row as f64 * step_y);
         crate::macros::place(&mut work, &page_id, m, at)
             .map_err(|err| Error::Invalid(format!("copy {}: {err}", i + 1)))?;
+        if links.down {
+            let on_page = |p: Point| Point::new(p.x - m.anchor.x + at.x, p.y - m.anchor.y + at.y);
+            let (top, bottom) = end_rows(m);
+            let top: Vec<Point> = top.into_iter().map(on_page).collect();
+            if let Some(ends) = above.get(col)
+                && let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id)
+            {
+                for from in ends {
+                    let Some(to) = top.iter().find(|p| (p.x - from.x).abs() < 1e-6 && p.y > from.y) else {
+                        continue;
+                    };
+                    let id = sheet.next_id("w");
+                    sheet.wires.push(crate::project::Wire {
+                        id,
+                        from: Endpoint::Point { at: *from },
+                        to: Endpoint::Point { at: *to },
+                        via: Vec::new(),
+                        number: None,
+                        potential: None,
+                        cable: None,
+                        route: Default::default(),
+                        spec: Default::default(),
+                    });
+                    out.downs += 1;
+                }
+            }
+            if above.len() <= col {
+                above.resize(col + 1, Vec::new());
+            }
+            if let Some(ends) = above.get_mut(col) {
+                *ends = bottom.into_iter().map(on_page).collect();
+            }
+        }
         if join {
             let on_page = |p: Point| Point::new(p.x - m.anchor.x + at.x, p.y - m.anchor.y + at.y);
             let (left, right) = open_ends(m);
@@ -1658,6 +1760,114 @@ mod tests {
             (rule.column.as_str(), rule.value.as_str(), rule.r#macro.as_str()),
             ("ratio", "1:2=a", "valve")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn copies_joined_down_run_their_rails_on_through_a_page_column() -> Result<()> {
+        let free = |x: f64, y: f64| Endpoint::Point { at: Point::new(x, y) };
+        let wire = |id: &str, from: Endpoint, to: Endpoint| Wire {
+            id: id.into(),
+            from,
+            to,
+            via: Vec::new(),
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        };
+        // A control rung: L+ and M down both sides, a rung between them.
+        let rung = Macro {
+            name: "Rung".into(),
+            wires: vec![
+                wire("w1", free(0.0, 0.0), free(0.0, 40.0)),
+                wire("w2", free(300.0, 0.0), free(300.0, 40.0)),
+                wire("w3", free(0.0, 20.0), free(300.0, 20.0)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            end_rows(&rung),
+            (
+                vec![Point::new(0.0, 0.0), Point::new(300.0, 0.0)],
+                vec![Point::new(0.0, 40.0), Point::new(300.0, 40.0)]
+            )
+        );
+        let down = Join {
+            down: true,
+            ..Default::default()
+        };
+        let mut project = Project::new("x");
+        let done = generate_with(
+            &mut project,
+            &vec![rung.clone(); 3],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rungs",
+            &down,
+        )?;
+        assert_eq!(
+            (done.pages.len(), done.downs, done.joins),
+            (1, 4, 0),
+            "two wires down between each two copies"
+        );
+        let page = project
+            .page(&done.pages[0])
+            .ok_or_else(|| Error::Invalid("page".into()))?;
+        // The wires down are 30 mm, from a copy's bottom to the next copy's top: the rung's
+        // own wires are 40 and 300 mm.
+        let length = |w: &Wire| match (&w.from, &w.to) {
+            (Endpoint::Point { at: a }, Endpoint::Point { at: b }) => Some((b.x - a.x).abs() + (b.y - a.y).abs()),
+            _ => None,
+        };
+        let downs: Vec<&Wire> = page
+            .wires
+            .iter()
+            .filter(|w| length(w).is_some_and(|l| (l - 40.0).abs() > 1e-9 && (l - 300.0).abs() > 1e-9))
+            .collect();
+        assert_eq!(downs.len(), 4);
+        for w in &downs {
+            let (Endpoint::Point { at: a }, Endpoint::Point { at: b }) = (&w.from, &w.to) else {
+                unreachable!("wires down join free ends");
+            };
+            assert!((a.x - b.x).abs() < 1e-9 && b.y > a.y, "{a:?} {b:?}");
+        }
+        // Without `down` nothing is joined.
+        let mut plain = Project::new("x");
+        let done = generate_with(
+            &mut plain,
+            &vec![rung.clone(); 3],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rungs",
+            &Join::default(),
+        )?;
+        assert_eq!(done.downs, 0);
+        // A copy on a new page is not joined to the one above on the page before.
+        let mut long = Project::new("x");
+        let done = generate_with(
+            &mut long,
+            &vec![rung.clone(); 12],
+            &[],
+            |_| None,
+            PageSize::A3,
+            "Rungs",
+            &down,
+        )?;
+        assert!(done.pages.len() > 1, "{:?}", done.pages);
+        assert_eq!(done.downs, 2 * (12 - done.pages.len()));
+        // Narrow copies side by side are joined only to the copy below in their column.
+        let narrow = Macro {
+            name: "Narrow".into(),
+            wires: vec![wire("w1", free(0.0, 0.0), free(0.0, 40.0))],
+            ..Default::default()
+        };
+        let mut side = Project::new("x");
+        let done = generate_with(&mut side, &vec![narrow; 4], &[], |_| None, PageSize::A3, "Rungs", &down)?;
+        assert_eq!((done.pages.len(), done.downs), (1, 0), "four copies fit one page row");
         Ok(())
     }
 

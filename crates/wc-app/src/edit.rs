@@ -1637,6 +1637,16 @@ mod tests {
         assert!(o.parsed_table_feed().is_err());
         o.table_feed.clear();
         o.table_join = false;
+        // Joined down, the two long rails one below the other get a wire from each end of the
+        // upper one down to the lower one.
+        o.table_join_down = true;
+        let done = o
+            .generate_from_table_ruled(page, &long_path, &table, None, &[])
+            .unwrap();
+        assert_eq!((done.copies, done.downs, done.joins, done.breaks), (2, 2, 0, 0));
+        assert!(o.undo());
+        assert_eq!(o.project, before);
+        o.table_join_down = false;
         o.table_rules = "kind=single:one coil\nkind:one coil".into();
         let err = o.parsed_table_rules().unwrap_err();
         assert!(

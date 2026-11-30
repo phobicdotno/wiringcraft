@@ -3164,6 +3164,12 @@ impl App {
                         if let Err(e) = open.parsed_table_feed() {
                             ui.colored_label(theme::Theme::of(ui.ctx()).error, e);
                         }
+                        ui.checkbox(&mut open.table_join_down, "Join copies down a column").on_hover_text(
+                            "From table… draws a wire from each free wire end on a copy's bottom edge to the \
+                             free end straight below it on the top edge of the copy below on the same page, so \
+                             the rails a control rung draws down its sides run on. Copies on the next page are \
+                             not joined this way.",
+                        );
                     }
                     if list.is_empty() {
                         ui.label(
