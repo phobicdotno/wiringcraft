@@ -789,6 +789,21 @@ enum PanelCmd {
         #[arg(long)]
         location: Option<String>,
     },
+    /// A new layout with another one's plate, rails, ducts, enclosure and location, but none of
+    /// its devices (a device is mounted on one layout only): a start for a cabinet built alike.
+    Copy {
+        /// The layout to copy.
+        id: String,
+        /// The new layout's id.
+        new_id: String,
+        /// The new layout's name; left out, the copied one's name with " (copy)".
+        #[arg(long)]
+        name: Option<String>,
+        /// The new layout's location, e.g. `+CAB2`; `""` takes every location. Left out, the
+        /// copied one's.
+        #[arg(long)]
+        location: Option<String>,
+    },
     /// Put devices that have a part and are not on the plate yet onto its rails, sized by the
     /// part's `Width` and `Height` properties.
     Arrange {
@@ -3377,6 +3392,39 @@ fn run(mut cli: Cli) -> Res<()> {
                         panel.height,
                         panel_location_text(panel)
                     );
+                }
+                PanelCmd::Copy {
+                    id,
+                    new_id,
+                    name,
+                    location,
+                } => {
+                    store::check_id(&new_id).map_err(e)?;
+                    if p.panels.iter().any(|x| x.id == new_id) {
+                        return Err(format!("panel {new_id:?} exists; pick another id"));
+                    }
+                    let Some(from) = p.panels.iter().find(|x| x.id == id) else {
+                        return Err(format!("no panel {id:?}"));
+                    };
+                    let name = match name {
+                        Some(n) if n.is_empty() => new_id.clone(),
+                        Some(n) => n,
+                        None => format!("{} (copy)", from.name),
+                    };
+                    let mut panel = from.copy_as(new_id, name);
+                    if let Some(location) = location {
+                        panel.location = wc_core::panel::location_text(&location);
+                    }
+                    println!(
+                        "panel {}: {} ({} x {} mm){}, copied from {id} without its devices",
+                        panel.id,
+                        escape_field(&panel.name),
+                        panel.width,
+                        panel.height,
+                        panel_location_text(&panel)
+                    );
+                    p.panels.push(panel);
+                    p.panels.sort_by(|a, b| a.id.cmp(&b.id));
                 }
                 PanelCmd::Arrange { id, location, reserve } => {
                     let reserve = match reserve {

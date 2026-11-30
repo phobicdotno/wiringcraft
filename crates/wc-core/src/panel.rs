@@ -319,6 +319,23 @@ impl Panel {
         }
     }
 
+    /// A copy of this layout under another id and name: the same plate, rails, ducts, enclosure
+    /// and location, but no devices, as a device is mounted on one layout only. A start for
+    /// another cabinet built like this one.
+    pub fn copy_as(&self, id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            items: self
+                .items
+                .iter()
+                .filter(|i| !matches!(i, PanelItem::Device { .. }))
+                .cloned()
+                .collect(),
+            ..self.clone()
+        }
+    }
+
     /// Whether a device belongs on this plate by its location: always when the plate has no
     /// [`Panel::location`], else when the tag's location is that one.
     pub fn takes(&self, tag: &DeviceTag) -> bool {
@@ -1083,6 +1100,35 @@ mod tests {
             let done = arrange_with_reserve(&mut plain, &project, &parts, Some("+CAB1"), bad);
             assert_eq!(done.placed.len(), 3, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_copied_layout_keeps_the_plate_and_leaves_the_devices() -> Result<(), crate::Error> {
+        let mut from = Panel::with_rails("one", "One", 600.0, 400.0);
+        from.location = Some("CAB1".into());
+        from.enclosure = Enclosure::new(600.0, 400.0, 250.0).ok();
+        from.place_device(
+            DeviceTag::parse("-K1")?,
+            Point::new(50.0, 50.0),
+            (20.0, 80.0),
+            Rotation::R0,
+        )
+        .map_err(crate::Error::Invalid)?;
+        let copy = from.copy_as("two", "Two");
+        assert_eq!((copy.id.as_str(), copy.name.as_str()), ("two", "Two"));
+        assert_eq!(
+            (copy.width, copy.height, copy.enclosure, copy.location.clone()),
+            (600.0, 400.0, from.enclosure, from.location.clone())
+        );
+        assert!(copy.device_tags().is_empty());
+        let without: Vec<_> = from
+            .items
+            .iter()
+            .filter(|i| !matches!(i, PanelItem::Device { .. }))
+            .collect();
+        assert_eq!(copy.items.iter().collect::<Vec<_>>(), without);
+        assert!(!without.is_empty(), "rails and ducts are copied");
+        Ok(())
     }
 
     #[test]

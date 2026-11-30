@@ -482,7 +482,7 @@ pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<
                 ed.view.fit = true;
             }
             r.context_menu(|ui| {
-                for a in [Action::ArrangePanel, Action::DeletePanel] {
+                for a in [Action::ArrangePanel, Action::CopyPanel, Action::DeletePanel] {
                     if ui.button(a.info().label).clicked() {
                         ed.panel = Some(i);
                         out.push(a);

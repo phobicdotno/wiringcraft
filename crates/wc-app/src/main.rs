@@ -768,7 +768,7 @@ impl chrome::Status for StatusView<'_> {
             Action::Undo if self.sharing => self.share_undo,
             Action::Redo if self.sharing => self.share_redo,
             Action::DeletePage => self.open.is_some_and(|o| o.project.pages.len() > 1),
-            Action::ArrangePanel | Action::DeletePanel => has && self.ed.panel.is_some(),
+            Action::ArrangePanel | Action::DeletePanel | Action::CopyPanel => has && self.ed.panel.is_some(),
             // The panel view shows no schematic page for these to work on (#824).
             Action::SelectAll | Action::Copy | Action::Cut | Action::Paste if self.ed.panel.is_some() => false,
             Action::PageUp => has && self.ed.page > 0,
@@ -2346,6 +2346,26 @@ impl App {
                         ));
                     }
                     self.dialog = Some(Dialog::Message(m));
+                }
+            }
+            Action::CopyPanel => {
+                if let Some(from) = self.ed.panel.and_then(|pi| open.project.panels.get(pi)).cloned() {
+                    open.checkpoint();
+                    let n = (1..)
+                        .find(|n| !open.project.panels.iter().any(|p| p.id == format!("panel{n}")))
+                        .unwrap_or(1);
+                    let id = format!("panel{n}");
+                    open.project
+                        .panels
+                        .push(from.copy_as(id.clone(), format!("{} (copy)", from.name)));
+                    open.project.panels.sort_by(|a, b| a.id.cmp(&b.id));
+                    self.ed.panel = open.project.panels.iter().position(|p| p.id == id);
+                    self.ed.panel_pick = None;
+                    self.ed.view.fit = true;
+                    self.ed.message = format!(
+                        "Copied {} without its devices. Page menu → Arrange devices puts devices on its rails.",
+                        from.name
+                    );
                 }
             }
             Action::DeletePanel => {
@@ -11277,6 +11297,41 @@ mod nudge_tests {
         assert!(o.undo());
         assert!(o.undo());
         assert_eq!(o.project, before);
+    }
+
+    /// Copy panel layout adds a layout with the shown one's plate and location but none of its
+    /// devices, shows it, and is one undo step.
+    #[test]
+    fn copy_panel_layout_leaves_the_devices_off_the_copy() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let Some(o) = app.open.as_mut() else { unreachable!() };
+        let mut from = wc_core::panel::Panel::with_rails("panel1", "Main", 600.0, 800.0);
+        from.location = Some("CAB1".into());
+        let Ok(tag) = wc_core::DeviceTag::parse("-K1") else {
+            unreachable!()
+        };
+        let Ok(()) = from.place_device(
+            tag,
+            wc_core::geom::Point::new(50.0, 100.0),
+            (20.0, 80.0),
+            Default::default(),
+        ) else {
+            unreachable!()
+        };
+        o.project.panels = vec![from];
+        let mark = o.undo_mark();
+        app.ed.panel = Some(0);
+        app.run(Action::CopyPanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        assert_eq!(o.project.panels.len(), 2);
+        let Some(copy) = o.project.panels.get(1) else {
+            unreachable!()
+        };
+        assert_eq!((copy.id.as_str(), copy.name.as_str()), ("panel2", "Main (copy)"));
+        assert_eq!(copy.location.as_deref(), Some("CAB1"));
+        assert!(copy.device_tags().is_empty());
+        assert_eq!(app.ed.panel, Some(1), "the copy is shown");
+        assert_eq!(o.undo_mark(), mark + 1);
     }
 
     /// Project properties' rail reserve: empty for none, 0 to below 100 %, and Arrange devices
