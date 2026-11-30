@@ -280,8 +280,9 @@ Set;kW;Section
   pair of ends gets a pair of interruption points (`wc.interruption`, from a library then),
   arrows pointing out of the copies, with one `-JOIN` tag per rail as `--join` gives; a rail
   running straight down a copy keeps its tag. Copies joined down keep 10 mm more free above and
-  below for them. It works with or without `--join`, and the output says how many wires it
-  added and how many rails it carried over a page break.
+  below for them. It works with or without `--join`; with both, an end at a copy's corner takes
+  only the interruption point joining it down. The output says how many wires it added and how
+  many rails it carried over a page break.
 - An empty cell gives no value, so the value set's value or the placeholder's default applies.
 - Any other column name is an error that lists the placeholders, so a typo is not ignored.
 - Every row is checked before anything is placed. A row that cannot be filled (no value set, an

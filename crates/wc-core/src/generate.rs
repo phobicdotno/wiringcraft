@@ -620,7 +620,9 @@ pub struct Join<'a> {
     /// the column. Where the copy below starts a new page, each such pair of ends (at the same
     /// place across their copies, no T) gets a pair of interruption points ([`BREAK_SYMBOL`])
     /// with one `-JOIN` tag per rail, as across; a rail running straight down a copy keeps its
-    /// tag. Copies joined down keep [`BREAK_ROOM`] more free above and below.
+    /// tag. Copies joined down keep [`BREAK_ROOM`] more free above and below. With
+    /// [`Join::across`] too, an end at a copy's corner takes one interruption point: the one
+    /// joining it down, placed first, and no break across.
     pub down: bool,
     /// The interruption point tags the rails joined across come from, as [`generate_fed`]
     /// takes them.
