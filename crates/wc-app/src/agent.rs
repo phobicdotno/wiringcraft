@@ -4759,7 +4759,10 @@ mod tests {
 
         // Cancel in the options dialog.
         a.open_archive(&good);
-        assert!(matches!(&a.dialog, Some(Dialog::ImportOptions { new_project: true, .. })));
+        assert!(matches!(
+            &a.dialog,
+            Some(Dialog::ImportOptions { new_project: true, .. })
+        ));
         escape_in_dialogs(&mut a);
         untouched(&a);
 
@@ -4819,7 +4822,11 @@ mod tests {
             dir: stuck.clone(),
             before: Some(before.clone()),
         };
-        a.fail_made(made, Some(Dialog::Message("Could not open it.".into())), &tmp.path().join("Made.tewzip"));
+        a.fail_made(
+            made,
+            Some(Dialog::Message("Could not open it.".into())),
+            &tmp.path().join("Made.tewzip"),
+        );
         let msg = said(&a);
         assert!(msg.starts_with("Could not open it.\n"), "{msg}");
         assert!(msg.contains("could not be removed"), "{msg}");
@@ -4832,7 +4839,11 @@ mod tests {
             dir: gone.clone(),
             before: Some(before),
         };
-        a.fail_made(made, Some(Dialog::Message("Could not open it.".into())), &tmp.path().join("Gone.tewzip"));
+        a.fail_made(
+            made,
+            Some(Dialog::Message("Could not open it.".into())),
+            &tmp.path().join("Gone.tewzip"),
+        );
         assert_eq!(said(&a), "Could not open it.");
         assert!(!gone.exists());
     }
