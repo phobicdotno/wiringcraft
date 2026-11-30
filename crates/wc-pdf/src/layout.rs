@@ -1780,7 +1780,7 @@ pub fn draw_panel_page(
             continue;
         }
         let size = 2.0;
-        let label = format!("{}%", (r.fill() * 100.0).ceil());
+        let label = format!("{}%", r.percent_shown());
         // The label's room on the plate, in mm of the plate.
         let room = (text_width_mm(&label, size) + 1.0) / k;
         let half = size / k;
