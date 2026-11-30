@@ -5846,6 +5846,13 @@ fn check_notes_a_rail_with_almost_no_room_left() {
     };
     // 180 of 200 mm: 90 %, not more.
     assert!(found(&p).is_empty(), "{:?}", found(&p));
+    // 180.2 of 200 mm: 90.1 %, shown rounded up.
+    p.panels[0].items.push(device("-K3", 280.0, 0.2));
+    let [(_, just)] = &found(&p)[..] else {
+        unreachable!("one note: {:?}", found(&p))
+    };
+    assert!(just.contains("rail 1 is 91% full"), "{just}");
+    p.panels[0].items.pop();
     // 190 of 200 mm: 95 %.
     p.panels[0].items.push(device("-K3", 280.0, 10.0));
     assert_eq!(
