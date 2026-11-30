@@ -116,6 +116,9 @@ is over the rail's length, as when a rail is shortened. Only the part of a devic
 counts, and devices overlapping each other count once where they overlap. Cabinets are usually
 planned with 20 to 30 % of each rail left free for later changes.
 
+In the app, a picked rail says the same in the line at the bottom of the panel view: `2 device(s),
+90 mm used, 420 mm free (18% full)`.
+
 ## Power loss
 
 `panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or
