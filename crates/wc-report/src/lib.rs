@@ -502,12 +502,14 @@ pub enum Kind {
     /// How full each wire duct on the panel layouts is ([`duct_fill_list`], with the project's
     /// duct depth, [`wc_core::project::ProjectMeta::duct_depth`]).
     DuctFill,
+    /// How full each DIN rail on the panel layouts is ([`rail_fill_list`]).
+    RailFill,
     /// How much heat the devices on each panel layout give off ([`power_loss_list`]).
     PowerLoss,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -521,14 +523,15 @@ impl Kind {
         Kind::Networks,
         Kind::CutList,
         Kind::DuctFill,
+        Kind::RailFill,
         Kind::PowerLoss,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
-    /// which is for the workshop rather than the drawings, and the duct fill and power loss,
-    /// which are for planning the panel.
+    /// which is for the workshop rather than the drawings, and the duct fill, rail fill and
+    /// power loss, which are for planning the panel.
     pub fn printed_unnamed(self) -> bool {
-        !matches!(self, Kind::CutList | Kind::DuctFill | Kind::PowerLoss)
+        !matches!(self, Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PowerLoss)
     }
 
     pub fn name(self) -> &'static str {
@@ -546,6 +549,7 @@ impl Kind {
             Kind::Networks => "networks",
             Kind::CutList => "cut-list",
             Kind::DuctFill => "duct-fill",
+            Kind::RailFill => "rail-fill",
             Kind::PowerLoss => "power-loss",
         }
     }
@@ -566,6 +570,7 @@ impl Kind {
             Kind::Networks => "Networks",
             Kind::CutList => "Cut list",
             Kind::DuctFill => "Duct fill",
+            Kind::RailFill => "Rail fill",
             Kind::PowerLoss => "Power loss",
         }
     }
@@ -773,6 +778,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::Networks => network_list(i),
         Kind::CutList => cut_list(i, i.project.meta.reserve()).0,
         Kind::DuctFill => duct_fill_list(i, i.project.meta.duct_depth()),
+        Kind::RailFill => rail_fill_list(i),
         Kind::PowerLoss => power_loss_list(i),
     }
 }
@@ -1247,6 +1253,31 @@ pub fn duct_fill_list(i: &Inputs<'_>, depth: f64) -> Table {
             f.cables.to_string(),
             format!("{:.0}", f.fill() * 100.0),
         ]);
+    }
+    t
+}
+
+/// Rail fill: each DIN rail on the panel layouts, numbered per panel as `panel show` numbers
+/// them, with its length, the mm its devices cover and leave free, how full it is and the
+/// devices on it, as `panel rails` gives them ([`wc_core::panel::Panel::rail_fill`]).
+pub fn rail_fill_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new(
+        "Rail fill",
+        &["Panel", "Rail", "Length", "Used", "Free", "Fill %", "Devices"],
+    );
+    for panel in &i.project.panels {
+        for r in panel.rail_fill() {
+            let devices: Vec<String> = r.devices.iter().map(ToString::to_string).collect();
+            t.rows.push(vec![
+                panel.name.clone(),
+                r.rail.to_string(),
+                format!("{:.0}", r.length),
+                format!("{:.0}", r.used),
+                format!("{:.0}", r.free()),
+                format!("{:.0}", r.fill() * 100.0),
+                devices.join(" "),
+            ]);
+        }
     }
     t
 }

@@ -5863,3 +5863,53 @@ fn check_notes_a_rail_with_almost_no_room_left() {
         )]
     );
 }
+
+#[test]
+fn rail_fill_lists_each_rail_with_what_its_devices_take() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, parts) = fixture();
+    let mut plate = Panel::new("p1", "Main", 600.0, 400.0);
+    plate.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 200.0,
+    });
+    plate.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 300.0),
+        length: 400.0,
+    });
+    for (t, x) in [("-K1", 100.0), ("-K2", 150.0)] {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        plate.items.push(PanelItem::Device {
+            tag,
+            at: Point::new(x, 55.0),
+            width: 45.0,
+            height: 90.0,
+            rotation: Rotation::R0,
+        });
+    }
+    p.panels.push(plate);
+    let t = build_builtin(
+        Kind::RailFill,
+        &Inputs {
+            project: &p,
+            symbols: &s,
+            parts: &parts,
+        },
+    );
+    assert_eq!(t.title, "Rail fill");
+    assert_eq!(
+        t.columns,
+        ["Panel", "Rail", "Length", "Used", "Free", "Fill %", "Devices"]
+    );
+    assert_eq!(
+        t.rows,
+        [
+            ["Main", "1", "200", "90", "110", "45", "-K1 -K2"],
+            ["Main", "2", "400", "0", "400", "0", ""],
+        ]
+    );
+    assert_eq!(Kind::parse("rail-fill"), Some(Kind::RailFill));
+    assert!(!Kind::RailFill.printed_unnamed());
+}
