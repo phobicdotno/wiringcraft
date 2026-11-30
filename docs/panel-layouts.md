@@ -98,13 +98,13 @@ listed as `no power loss`, and the total says how many there were, since it is t
 share.
 
 ```console
-$ wiringcraft panel heat main
+$ wiringcraft-cli panel heat main
 main	-T1	18.5 W
 main	-K1	no power loss
 main	total	18.5 W (1 device(s) without a power loss)
 ```
 
-The same list is the `power-loss` report (`wiringcraft report power-loss`, the Reports window,
+The same list is the `power-loss` report (`wiringcraft-cli report power-loss`, the Reports window,
 or a PDF report page when named), with a `Total` row per panel.
 
 ## Devices come from the schematic
