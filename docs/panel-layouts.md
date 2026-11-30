@@ -199,6 +199,11 @@ with 1 mm between neighbours. It takes a device when:
 
 `--reserve 20` keeps the last 20 % of each rail's length free for later changes: a device that
 would reach into it goes on the next rail, as when a rail is full (see [Rail fill](#rail-fill)).
+To keep the same share free every time, set it for the project: `wiringcraft-cli panel
+rail-reserve 20` keeps it in `project.toml` as `rail_reserve`, `panel rail-reserve` prints it and
+`panel rail-reserve --clear` removes it. `panel arrange` without `--reserve`, and the app's Page
+menu → Arrange devices, then keep that share free; in the app it is set in Project properties →
+Rail reserve (%).
 
 `--location +CAB1` keeps only the devices of one location, so each cabinet can have its own
 layout. Devices already on the plate stay where they are, so you can arrange again after

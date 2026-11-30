@@ -97,5 +97,29 @@ fn arrange_keeps_a_reserve_on_each_rail() -> TestResult {
     run(&dir, &["panel", "new", "other", "--width", "600", "--height", "400"])?;
     let out = run(&dir, &["panel", "arrange", "other"])?;
     assert!(out.starts_with("placed 8 device(s)"), "{out}");
+
+    // The project's rail reserve is what arrange keeps free when `--reserve` is not given;
+    // `--reserve` still wins.
+    assert_eq!(run(&dir, &["panel", "rail-reserve"])?.trim(), "no rail reserve: 0 %");
+    assert_eq!(run(&dir, &["panel", "rail-reserve", "30"])?.trim(), "30 %");
+    assert_eq!(run(&dir, &["panel", "rail-reserve"])?.trim(), "30 %");
+    for bad in [&["100"][..], &["--", "-1"], &["NaN"]] {
+        let args: Vec<&str> = ["panel", "rail-reserve"].iter().chain(bad).copied().collect();
+        let err = run(&dir, &args).err().ok_or("a bad rail reserve taken")?;
+        assert!(err.to_string().contains("below 100"), "{bad:?}: {err}");
+    }
+    run(&dir, &["panel", "new", "kept", "--width", "600", "--height", "400"])?;
+    let out = run(&dir, &["panel", "arrange", "kept"])?;
+    assert!(out.starts_with("placed 6 device(s)"), "{out}");
+    run(&dir, &["panel", "new", "full", "--width", "600", "--height", "400"])?;
+    let out = run(&dir, &["panel", "arrange", "full", "--reserve", "0"])?;
+    assert!(out.starts_with("placed 8 device(s)"), "{out}");
+    assert_eq!(
+        run(&dir, &["panel", "rail-reserve", "--clear"])?.trim(),
+        "no rail reserve: 0 %"
+    );
+    run(&dir, &["panel", "new", "again", "--width", "600", "--height", "400"])?;
+    let out = run(&dir, &["panel", "arrange", "again"])?;
+    assert!(out.starts_with("placed 8 device(s)"), "{out}");
     Ok(())
 }
