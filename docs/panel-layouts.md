@@ -159,7 +159,8 @@ file as `"enclosure": {"width": 600.0, "height": 800.0, "depth": 250.0}`), so `p
 the rise without `--enclosure`; `panel enclosure main` prints it and `--clear` removes it.
 `--enclosure` still wins, for trying another size. In the app, the panel layout's properties have
 an Enclosure field next to the plate size: type `600x800x250`, or empty it to take the enclosure
-away (one undo step).
+away (one undo step). The project check warns about a device on the plate whose part is deeper than the
+enclosure (its `Depth` property, else its 3D model; door parts left out).
 
 ```console
 $ wiringcraft-cli panel heat main --enclosure 600x800x250
