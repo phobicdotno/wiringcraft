@@ -7,9 +7,14 @@ Read and follow `AGENTS.md` and `CONTRIBUTING.md`. The points below come first a
 Commit as the account you push with, never under another name:
 
 ```sh
-git config user.name "$(gh api user --jq .login)"
-git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+who=$(gh api user --jq '"\(.login) \(.id)"') && [ -n "$who" ] &&
+  git config user.name "${who% *}" &&
+  git config user.email "${who#* }+${who% *}@users.noreply.github.com"
 ```
+
+If `gh` cannot answer, nothing is changed: find out why before committing. `gh` must be signed in
+as the account that pushes; if git pushes with another account (an SSH key, say), sign `gh` in as
+that one first.
 
 Check it after the first commit with `git log -1 --format='%an <%ae>'`. A commit with another author
 puts that author on `main` as a co-author when the pull request is squashed.
