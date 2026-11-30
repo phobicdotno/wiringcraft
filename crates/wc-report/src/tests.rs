@@ -5244,7 +5244,7 @@ fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
             unreachable!()
         };
     }
-    // A thin duct over the devices: 4 x 60 mm, 240 mm², and one 95 mm² wire takes 269.
+    // A thin duct over the devices: 4 x 60 mm, 240 mm², and each 95 mm² wire takes 269.
     plate.items.push(PanelItem::Duct {
         min: Point::new(0.0, 0.0),
         max: Point::new(4000.0, 4.0),
@@ -5267,6 +5267,11 @@ fn check_warns_about_a_duct_its_wires_fill_beyond_the_limit() {
     };
     assert!(one.starts_with("panel Main: duct 1 is "), "{one}");
     assert!(one.ends_with(", more than 70% (4 x 60 mm; see panel fill)"), "{one}");
+    // As deep as the project says: 4 x 500 mm holds them.
+    p.meta.duct_depth = Some(500.0);
+    assert!(found(&p).is_empty(), "{:?}", found(&p));
+    p.meta.duct_depth = None;
+    assert_eq!(found(&p).len(), 1);
     // A duct wide enough: no warning.
     if let Some(PanelItem::Duct { max, .. }) = p.panels[0].items.last_mut() {
         max.y = 90.0;
