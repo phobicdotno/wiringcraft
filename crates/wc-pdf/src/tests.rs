@@ -4804,3 +4804,49 @@ fn a_panel_sheet_says_the_heat_its_devices_give_off_above_its_caption() {
         "the whole note, smaller, on a narrow sheet"
     );
 }
+
+#[test]
+fn a_panel_sheet_marks_how_full_each_rail_with_devices_is() {
+    use wc_core::panel::{Panel, PanelItem};
+    let mut panel = Panel::new("main", "Cabinet", 600.0, 400.0);
+    panel.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 400.0,
+    });
+    // A second rail with nothing on it gets no mark.
+    panel.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 300.0),
+        length: 400.0,
+    });
+    let device = |t: &str, x: f64, width: f64| -> PanelItem {
+        let Ok(tag) = DeviceTag::parse(t) else {
+            unreachable!("a valid tag")
+        };
+        PanelItem::Device {
+            tag,
+            at: Point::new(x, 55.0),
+            width,
+            height: 90.0,
+            rotation: wc_core::geom::Rotation::R0,
+        }
+    };
+    panel.items.push(device("-K1", 100.0, 90.0));
+    panel.items.push(device("-K2", 190.0, 90.5));
+    let project = Project::new("x");
+    let page = Page::new("panel-main", "P1", "Cabinet");
+    let marks = |panel: &Panel| -> Vec<String> {
+        layout::draw_panel_page(&project, &page, 0, 1, panel, &BTreeMap::new(), &BTreeMap::new(), "", "")
+            .prims
+            .iter()
+            .filter_map(|p| match p {
+                writer::Prim::Text { text, .. } if text.ends_with('%') => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // 180.5 of 400 mm: 45.1 %, rounded up as the check rounds it.
+    assert_eq!(marks(&panel), ["46%"]);
+    // A device over the rail's right end leaves no room for the mark.
+    panel.items.push(device("-K3", 480.0, 20.0));
+    assert!(marks(&panel).is_empty(), "{:?}", marks(&panel));
+}

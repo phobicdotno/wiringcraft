@@ -114,7 +114,8 @@ main	rail 2	510 mm	45 mm used	465 mm free	9% full	-K3
 A device is on a rail when its middle is within 20 mm of the rail's centre line and its outline
 is over the rail's length, as when a rail is shortened. Only the part of a device over the rail
 counts, and devices overlapping each other count once where they overlap. Cabinets are usually
-planned with 20 to 30 % of each rail left free for later changes. The project check notes a rail more than 90 % full. The same list is the `rail-fill` report
+planned with 20 to 30 % of each rail left free for later changes. The project check notes a rail more than 90 % full. The layout's PDF sheet (and its SVG and DXF drawing) marks how full each rail with
+devices is at its right end, where no device covers it, in red beyond 90 %. The same list is the `rail-fill` report
 (`wiringcraft-cli report rail-fill`, the Reports window, or a PDF report page when named).
 
 In the app, a picked rail says the same in the line at the bottom of the panel view: `2 device(s),
