@@ -279,6 +279,20 @@ INSERT INTO tew_blockpt VALUES (1, 0, 0), (2, 0, 0);
 }
 
 #[test]
+fn a_block_named_by_file_beside_another_table_s_name_column_takes_the_stem() {
+    let c = db(r"
+CREATE TABLE tew_block (blo_id INTEGER, blo_filename TEXT, lib_name TEXT);
+CREATE TABLE tew_blockpt (bpt_blo_id INTEGER, bpt_dx REAL, bpt_dy REAL);
+INSERT INTO tew_block VALUES (1, 'Block\Coil A.DWG', 'Library A');
+INSERT INTO tew_blockpt VALUES (1, 0, 0);
+");
+    let (mut report, mut warnings) = (LibraryReport::default(), Vec::new());
+    let named = read_named_blocks(&c, None, &mut report, &mut warnings).unwrap();
+    let names: Vec<&str> = named.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["Coil A"], "{warnings:?}");
+}
+
+#[test]
 fn uids_stored_as_blobs_join_by_their_hex() {
     // Bytes that are no UTF-8 text: only read as hex do they name a row at all. One terminal
     // names its part by that hex as text, in upper case.

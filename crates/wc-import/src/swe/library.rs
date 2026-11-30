@@ -890,7 +890,9 @@ fn read_named_blocks(
         // #1952), whose stem is also the name its drawing `Block/<name>.dwg` and the project's
         // symbols (`sym_blockname`) carry (see `block_file_stem`).
         let name = blocks.need(&["name", "blockname", "filename"])?.to_owned();
-        let by_file = blocks.field(&["name", "blockname"]).is_none();
+        // Decided by the column taken, not by a second lookup: a `lib_name` beside `blo_filename`
+        // is no block name.
+        let by_file = name.to_ascii_lowercase().ends_with("filename");
         let link = points
             .link(&blocks)
             .ok_or_else(|| points.missing_link(&blocks))?
