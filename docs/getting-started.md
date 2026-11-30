@@ -162,7 +162,7 @@ Pos  Qty  Manufacturer  Order number   Description                              
 ```
 
 Other reports are `contents`, `devices`, `wires`, `nets`, `terminals`, `cables`, `plc`,
-`plc-cards`, `locations`, `networks`, `cut-list`, `duct-fill`, `rail-fill`, `panel-devices`, `power-loss` and `all`. `--format csv`, `md` or `xlsx` (with
+`plc-cards`, `locations`, `networks`, `cut-list`, `duct-fill`, `rail-fill`, `panel-devices`, `power-loss`, `mounting` and `all`. `--format csv`, `md` or `xlsx` (with
 `--out <file>`) change the output.
 
 In the app: Reports (Ctrl+R).
