@@ -12600,6 +12600,41 @@ mod tests {
         ));
     }
 
+    /// The assistant's arrange keeps the project's rail reserve free: eight 100 mm drives on
+    /// two 510 mm rails go four to a rail without it, three with 30 % kept free.
+    #[test]
+    fn panels_arrange_keeps_the_project_s_rail_reserve_free() {
+        let (_tmp, mut a) = app(vec![]);
+        let open = a.open.as_mut().unwrap();
+        let mut drive = wc_core::part::Part {
+            id: "drive".into(),
+            ..Default::default()
+        };
+        drive.properties.insert("Width".into(), "100".into());
+        drive.properties.insert("Height".into(), "90".into());
+        open.parts.insert("drive".into(), drive);
+        for n in 1..=8 {
+            open.project.devices.insert(
+                wc_core::tag::DeviceTag::parse(&format!("-T{n}")).unwrap(),
+                wc_core::project::Device {
+                    part: Some("drive".into()),
+                    ..Default::default()
+                },
+            );
+        }
+        let placed = |a: &mut App, reserve: Option<f64>| {
+            let open = a.open.as_mut().unwrap();
+            open.project.meta.rail_reserve = reserve;
+            open.project.panels = vec![wc_core::panel::Panel::with_rails("main", "Main", 600.0, 400.0)];
+            let r = call(a, "panels", json!({"action": "arrange", "panel": "main"})).unwrap();
+            (r, a.open.as_ref().unwrap().project.panels[0].device_tags().len())
+        };
+        let (said, n) = placed(&mut a, Some(30.0));
+        assert_eq!(n, 6, "{said}");
+        assert!(said.starts_with("Placed 6 device(s)."), "{said}");
+        assert_eq!(placed(&mut a, None).1, 8);
+    }
+
     #[test]
     fn panels_new_and_replace_refuse_a_plate_size_or_item_off_the_plate() {
         let (_tmp, mut a) = app(vec![]);
