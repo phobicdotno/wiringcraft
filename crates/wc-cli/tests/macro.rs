@@ -1626,7 +1626,7 @@ fn copies_joined_down_get_a_wire_to_the_copy_below() -> TestResult {
     let table = table.to_str().ok_or("path")?;
     let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table, "--join-down"])?;
     assert!(
-        out.ends_with("3 copies of Rung on 1 page\njoined down by 4 wires\n"),
+        out.ends_with("3 copies of Rung on 1 page\njoined down by 4 wires, 0 rails carried over a page break\n"),
         "{out}"
     );
     let p = wc_core::store::load(&dir)?;

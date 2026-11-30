@@ -4489,7 +4489,7 @@ impl Open {
             &links,
         )
         .and_then(|done| {
-            if done.breaks + done.feeds > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
+            if done.breaks + done.feeds + done.down_breaks > 0 && !self.symbols.contains_key(generate::BREAK_SYMBOL) {
                 Err(wc_core::Error::Invalid(format!(
                     "a rail is fed or goes on over a row or page break, and no library has the interruption point symbol {}",
                     generate::BREAK_SYMBOL

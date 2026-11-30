@@ -604,6 +604,9 @@ pub struct Generated {
     /// How many wires [`generate_with`] drew down from a copy to the copy below it on a page
     /// ([`Join::down`]).
     pub downs: usize,
+    /// How many rails [`generate_with`] carried down over a page break ([`Join::down`]), each
+    /// with a pair of interruption points ([`BREAK_SYMBOL`]).
+    pub down_breaks: usize,
 }
 
 /// How [`generate_with`] connects the copies it places.
@@ -614,7 +617,10 @@ pub struct Join<'a> {
     /// Draw a wire from each free wire end on a copy's bottom edge (its free ends lowest on
     /// the page) to the free end straight below it on the top edge of the copy below on the
     /// same page: rails a macro draws down (L+ and M of a control rung, say) run on through
-    /// the column. Copies on another page are not joined this way.
+    /// the column. Where the copy below starts a new page, each such pair of ends (at the same
+    /// place across their copies, no T) gets a pair of interruption points ([`BREAK_SYMBOL`])
+    /// with one `-JOIN` tag per rail, as across; a rail running straight down a copy keeps its
+    /// tag. Copies joined down keep [`BREAK_ROOM`] more free above and below.
     pub down: bool,
     /// The interruption point tags the rails joined across come from, as [`generate_fed`]
     /// takes them.
@@ -650,6 +656,18 @@ pub fn break_macro() -> Macro {
 /// its arrow points `right` (away from a copy's right edge) or left, and end the wires there
 /// on its pin.
 fn put_break(sheet: &mut Page, at: Point, tag: &crate::DeviceTag, right: bool) {
+    // The symbol's arrow hangs down from its pin: a quarter turn the other way points it right.
+    let rotation = if right {
+        crate::geom::Rotation::R270
+    } else {
+        crate::geom::Rotation::R90
+    };
+    put_break_turned(sheet, at, tag, rotation);
+}
+
+/// [`put_break`], with the interruption point turned by `rotation`: unturned its arrow points
+/// down (away from a copy's bottom edge), a half turn points it up.
+fn put_break_turned(sheet: &mut Page, at: Point, tag: &crate::DeviceTag, rotation: crate::geom::Rotation) {
     let id = sheet.next_id("s");
     for w in &mut sheet.wires {
         for e in [&mut w.from, &mut w.to] {
@@ -663,12 +681,6 @@ fn put_break(sheet: &mut Page, at: Point, tag: &crate::DeviceTag, right: bool) {
             }
         }
     }
-    // The symbol's arrow hangs down from its pin: a quarter turn the other way points it right.
-    let rotation = if right {
-        crate::geom::Rotation::R270
-    } else {
-        crate::geom::Rotation::R90
-    };
     sheet.symbols.push(crate::project::PlacedSymbol {
         id,
         symbol: BREAK_SYMBOL.into(),
@@ -683,6 +695,10 @@ fn put_break(sheet: &mut Page, at: Point, tag: &crate::DeviceTag, right: bool) {
 /// copy's place, the break tag its rail carries (from a break before it), if any, and whether
 /// it is a T ([`tee_ends`]), which a break leaves alone.
 type RailEnd = (Point, f64, Option<crate::DeviceTag>, bool);
+
+/// A free end on a copy's bottom edge, for joining down: its place on the page, how far right
+/// of the copy's place it lies, the break tag its rail took and whether it is a T.
+type DownEnd = (Point, f64, Option<crate::DeviceTag>, bool);
 
 /// The free wire ends of `m` on its left and on its right edge: the ends on no pin that lie
 /// furthest left and furthest right of them all, where a rail a copy draws runs on into the
@@ -992,8 +1008,10 @@ pub fn generate_with(
     let band = project.meta.template.band_height();
     // Joined copies keep room at the sides for the interruption points and their tags.
     let side = if join { INSET + BREAK_ROOM } else { INSET };
-    let (x0, y0) = (FRAME_MARGIN + side, FRAME_MARGIN + INSET);
-    let (x1, y1) = (w - FRAME_MARGIN - side, h - FRAME_MARGIN - band - INSET);
+    // Copies joined down keep room above and below for the interruption points at a page break.
+    let top = if links.down { INSET + BREAK_ROOM } else { INSET };
+    let (x0, y0) = (FRAME_MARGIN + side, FRAME_MARGIN + top);
+    let (x1, y1) = (w - FRAME_MARGIN - side, h - FRAME_MARGIN - band - top);
     let area = (x1 - x0, y1 - y0);
     let too_large = |(min, max): (Point, Point), name: &str, which: String| {
         Error::Invalid(format!(
@@ -1070,9 +1088,10 @@ pub fn generate_with(
     // The last break tag number tried: each rail that breaks for the first time takes the
     // next one the project does not use.
     let mut next_tag = 0usize;
-    // The free ends on the bottom edge (on the page) of the last copy placed in each column
-    // of this page, for `links.down`.
-    let mut above: Vec<Vec<Point>> = Vec::new();
+    // For `links.down`, the last copy placed in each page column: its page, and the free ends
+    // on its bottom edge (on the page, how far right of the copy's place, the break tag the
+    // rail took and whether the end is a T).
+    let mut above: Vec<Option<(String, Vec<DownEnd>)>> = Vec::new();
     for (i, (m, &(dx, dy, step_x, step_y))) in copies.iter().zip(&offsets).enumerate() {
         if let Some(Some(asked)) = pages.get(i)
             && asked.as_str() != page_title
@@ -1103,7 +1122,6 @@ pub fn generate_with(
             page.size = size;
             work.pages.push(page);
             out.pages.push(page_id.clone());
-            above.clear();
         }
         let (col, row) = (slot % across, slot / across);
         let at = Point::new(x0 + dx + col as f64 * step_x, y0 + dy + row as f64 * step_y);
@@ -1112,34 +1130,93 @@ pub fn generate_with(
         if links.down {
             let on_page = |p: Point| Point::new(p.x - m.anchor.x + at.x, p.y - m.anchor.y + at.y);
             let (top, bottom) = end_rows(m);
-            let top: Vec<Point> = top.into_iter().map(on_page).collect();
-            if let Some(ends) = above.get(col)
-                && let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id)
-            {
-                for from in ends {
-                    let Some(to) = top.iter().find(|p| (p.x - from.x).abs() < 1e-6 && p.y > from.y) else {
-                        continue;
-                    };
-                    let id = sheet.next_id("w");
-                    sheet.wires.push(crate::project::Wire {
-                        id,
-                        from: Endpoint::Point { at: *from },
-                        to: Endpoint::Point { at: *to },
-                        via: Vec::new(),
-                        number: None,
-                        potential: None,
-                        cable: None,
-                        route: Default::default(),
-                        spec: Default::default(),
-                    });
-                    out.downs += 1;
+            let tees = tee_ends(m);
+            let is_tee = |p: &Point| tees.iter().any(|t| t.distance(*p) < 1e-6);
+            // Each top end on the page, whether it is a T, and the break tag its rail brings in.
+            let mut entering: Vec<(Point, bool, Option<crate::DeviceTag>)> =
+                top.iter().map(|p| (on_page(*p), is_tee(p), None)).collect();
+            match above.get(col) {
+                Some(Some((page, ends))) if *page == page_id => {
+                    if let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id) {
+                        for (from, _, carried, _) in ends {
+                            let Some(to) = entering
+                                .iter_mut()
+                                .find(|(p, _, _)| (p.x - from.x).abs() < 1e-6 && p.y > from.y)
+                            else {
+                                continue;
+                            };
+                            // A joined rail keeps the tag it took at a break before.
+                            to.2 = carried.clone();
+                            let id = sheet.next_id("w");
+                            sheet.wires.push(crate::project::Wire {
+                                id,
+                                from: Endpoint::Point { at: *from },
+                                to: Endpoint::Point { at: to.0 },
+                                via: Vec::new(),
+                                number: None,
+                                potential: None,
+                                cable: None,
+                                route: Default::default(),
+                                spec: Default::default(),
+                            });
+                            out.downs += 1;
+                        }
+                    }
                 }
+                Some(Some((page, ends))) => {
+                    // A page break: each rail that goes on gets an interruption point at the
+                    // bottom of the copy above and at the top of this one, with the tag the
+                    // rail took at its first break.
+                    for (from, right_of, carried, tee) in ends {
+                        let Some(to) = entering
+                            .iter_mut()
+                            .find(|(p, t, _)| (p.x - at.x - right_of).abs() < 1e-6 && !*t && !*tee)
+                        else {
+                            continue;
+                        };
+                        let tag = match carried {
+                            Some(tag) => tag.clone(),
+                            None => {
+                                let used = crate::placement::used_tags(&work);
+                                loop {
+                                    next_tag += 1;
+                                    let tag = crate::DeviceTag::parse(&format!("-JOIN{next_tag}"))?;
+                                    if !used.contains(&tag) {
+                                        break tag;
+                                    }
+                                }
+                            }
+                        };
+                        to.2 = Some(tag.clone());
+                        let up = crate::geom::Rotation::R180;
+                        let down = crate::geom::Rotation::R0;
+                        for (sheet_id, end, turn) in [(page.as_str(), *from, down), (page_id.as_str(), to.0, up)] {
+                            if let Some(sheet) = work.pages.iter_mut().find(|p| p.id == sheet_id) {
+                                put_break_turned(sheet, end, &tag, turn);
+                            }
+                        }
+                        out.down_breaks += 1;
+                    }
+                }
+                _ => {}
             }
             if above.len() <= col {
-                above.resize(col + 1, Vec::new());
+                above.resize(col + 1, None);
             }
-            if let Some(ends) = above.get_mut(col) {
-                *ends = bottom.into_iter().map(on_page).collect();
+            if let Some(slot) = above.get_mut(col) {
+                // A rail running straight down through the copy keeps the tag it came in with.
+                let ends = bottom
+                    .iter()
+                    .map(|p| {
+                        let q = on_page(*p);
+                        let tag = entering
+                            .iter()
+                            .find(|(t, _, _)| (t.x - q.x).abs() < 1e-6)
+                            .and_then(|(_, _, tag)| tag.clone());
+                        (q, q.x - at.x, tag, is_tee(p))
+                    })
+                    .collect();
+                *slot = Some((page_id.clone(), ends));
             }
         }
         if join {
@@ -1831,7 +1908,8 @@ mod tests {
             &Join::default(),
         )?;
         assert_eq!(done.downs, 0);
-        // A copy on a new page is not joined to the one above on the page before.
+        // A copy on a new page is joined to the one above on the page before through a pair of
+        // interruption points for each rail, one tag per rail on every page.
         let mut long = Project::new("x");
         let done = generate_with(
             &mut long,
@@ -1842,8 +1920,53 @@ mod tests {
             "Rungs",
             &down,
         )?;
-        assert!(done.pages.len() > 1, "{:?}", done.pages);
-        assert_eq!(done.downs, 2 * (12 - done.pages.len()));
+        let pages = done.pages.len();
+        assert!(pages > 1, "{:?}", done.pages);
+        assert_eq!(done.downs, 2 * (12 - pages));
+        assert_eq!((done.breaks, done.down_breaks), (0, 2 * (pages - 1)));
+        let points: Vec<(String, String, crate::geom::Rotation)> = done
+            .pages
+            .iter()
+            .filter_map(|id| long.page(id))
+            .flat_map(|p| p.symbols.iter().map(move |s| (p.id.clone(), s)))
+            .filter(|(_, s)| s.symbol == BREAK_SYMBOL)
+            .map(|(page, s)| {
+                (
+                    page,
+                    s.tag.as_ref().map(ToString::to_string).unwrap_or_default(),
+                    s.rotation,
+                )
+            })
+            .collect();
+        for tag in ["-JOIN1", "-JOIN2"] {
+            let of: Vec<_> = points.iter().filter(|(_, t, _)| t == tag).collect();
+            assert_eq!(of.len(), 2 * (pages - 1), "{points:?}");
+        }
+        // On the first page the arrows point down out of the last copy, on the next up out of
+        // the first.
+        let first = &done.pages[0];
+        assert!(
+            points
+                .iter()
+                .filter(|(p, _, _)| p == first)
+                .all(|(_, _, r)| *r == crate::geom::Rotation::R0),
+            "{points:?}"
+        );
+        assert!(
+            points
+                .iter()
+                .any(|(p, _, r)| p != first && *r == crate::geom::Rotation::R180),
+            "{points:?}"
+        );
+        // The wire ends there are on the interruption points' pins.
+        let page = long.page(first).ok_or_else(|| Error::Invalid("page".into()))?;
+        let on_pins = page
+            .wires
+            .iter()
+            .flat_map(|w| [&w.from, &w.to])
+            .filter(|e| matches!(e, Endpoint::Pin { .. }))
+            .count();
+        assert_eq!(on_pins, 2);
         // Narrow copies side by side are joined only to the copy below in their column.
         let narrow = Macro {
             name: "Narrow".into(),
