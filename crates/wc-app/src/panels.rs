@@ -68,10 +68,10 @@ pub struct PanelState {
     /// The form for the selected black box's size and points: the page, item and symbol
     /// version it was read from (another version, after an Undo say, reads it again).
     black_box: Option<((usize, String, String), crate::black_box_tool::BoxEdit)>,
-    /// Edit buffers for the shown panel layout's name, plate width and plate height, and the
-    /// id of the panel they belong to.
+    /// Edit buffers for the shown panel layout's name, plate width, plate height and enclosure
+    /// size, and the id of the panel they belong to.
     panel_for: Option<String>,
-    panel_fields: [PanelField; 3],
+    panel_fields: [PanelField; 4],
     /// Why the last name or size entered for the panel layout was refused.
     panel_error: Option<String>,
 }
@@ -2171,7 +2171,7 @@ pub(crate) fn check_plate_size(width: f64, height: f64) -> Result<(), String> {
 }
 
 /// The panel layout fields, in order: name, plate width, plate height.
-const PANEL_FIELDS: [&str; 3] = ["Name", "Plate width", "Plate height"];
+const PANEL_FIELDS: [&str; 4] = ["Name", "Plate width", "Plate height", "Enclosure"];
 
 /// One panel layout field: what it shows, and whether it was typed in since it was last read
 /// from the project or entered.
@@ -2193,6 +2193,13 @@ fn enter_panel_field(open: &mut Open, id: &str, field: usize, text: &str) -> Res
             return Err("A panel layout needs a name.".into());
         }
         changed.name = text.to_owned();
+    } else if field == 3 {
+        // The enclosure, `600x800x250`; empty takes it away.
+        changed.enclosure = if text.is_empty() {
+            None
+        } else {
+            Some(wc_core::panel::Enclosure::parse(text).map_err(|why| format!("Enclosure: {why}."))?)
+        };
     } else {
         let side = if field == 1 { "width" } else { "height" };
         let v = parse_number(text).filter(|v| PLATE_SIDE.contains(v)).ok_or_else(|| {
@@ -2267,7 +2274,12 @@ fn panel_fields(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut Pa
     let Some(panel) = open.project.panels.get(pi) else {
         return;
     };
-    let values = [panel.name.clone(), panel.width.to_string(), panel.height.to_string()];
+    let values = [
+        panel.name.clone(),
+        panel.width.to_string(),
+        panel.height.to_string(),
+        panel.enclosure.map(|e| e.text()).unwrap_or_default(),
+    ];
     for (field, value) in ps.panel_fields.iter_mut().zip(values) {
         if !field.edited {
             field.text = value;
@@ -2282,10 +2294,23 @@ fn panel_fields(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut Pa
                 ui.label(RichText::new(label).color(t.muted));
                 let r = ui
                     .horizontal(|ui| {
-                        let width = if i == 0 { 160.0 } else { 70.0 };
-                        let r = ui.add(egui::TextEdit::singleline(&mut field.text).desired_width(width));
+                        let width = match i {
+                            0 => 160.0,
+                            3 => 110.0,
+                            _ => 70.0,
+                        };
+                        let mut edit = egui::TextEdit::singleline(&mut field.text).desired_width(width);
+                        if i == 3 {
+                            edit = edit.hint_text("600x800x250");
+                        }
+                        let r = ui.add(edit);
                         if i > 0 {
                             ui.label("mm");
+                        }
+                        if i == 3 {
+                            r.clone().on_hover_text(
+                                "The enclosure's outside width x height x depth, for how warm it gets inside from the plate's power loss; empty for none",
+                            );
                         }
                         r
                     })
@@ -2832,7 +2857,7 @@ mod tests {
     fn a_panel_layouts_name_and_plate_size_are_typed_in_its_properties() {
         let mut h = PanelHarness::new();
         h.frame(Vec::new());
-        assert_eq!(h.texts(), ["Panel 1", "600", "800"]);
+        assert_eq!(h.texts(), ["Panel 1", "600", "800", ""]);
         let mark = h.o.undo_mark();
 
         // Type in the name field, then Tab on to the width field and type there.
@@ -2871,7 +2896,7 @@ mod tests {
         assert!(h.o.undo());
         h.frame(Vec::new());
         assert_eq!(h.o.project.panels[0].name, "Panel 1");
-        assert_eq!(h.texts(), ["Panel 1", "600", "800"]);
+        assert_eq!(h.texts(), ["Panel 1", "600", "800", ""]);
     }
 
     #[test]
@@ -2905,7 +2930,7 @@ mod tests {
         assert_eq!(h.o.project.panels[0].name, "Panel 1A");
         assert_eq!(h.o.project.panels[1].name, "Panel 2");
         assert_eq!(h.o.undo_mark(), mark + 1);
-        assert_eq!(h.texts(), ["Panel 2", "600", "800"]);
+        assert_eq!(h.texts(), ["Panel 2", "600", "800", ""]);
         // The same when a page is shown instead.
         assert!(h.type_in_name("B"), "the name field never took the typing");
         h.ed.panel = None;
@@ -2973,6 +2998,33 @@ mod tests {
         let mark = h.o.undo_mark();
         assert_eq!(enter_panel_field(&mut h.o, "panel1", 2, "10000"), Ok(()));
         assert_eq!(h.o.undo_mark(), mark);
+    }
+
+    /// The Enclosure field takes `WxHxD` in mm as one undo step, empty takes it away, and a size
+    /// that cannot be read is refused with its reason and changes nothing.
+    #[test]
+    fn the_enclosure_field_sets_and_clears_the_layout_s_enclosure() {
+        let mut h = PanelHarness::new();
+        let mark = h.o.undo_mark();
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 3, " 600 x 800 x 250 "), Ok(()));
+        assert_eq!(
+            h.o.project.panels[0].enclosure,
+            wc_core::panel::Enclosure::new(600.0, 800.0, 250.0).ok()
+        );
+        assert_eq!(h.o.undo_mark(), mark + 1);
+        for text in ["600x800", "600x0x250", "big"] {
+            let (before, mark) = (h.o.project.clone(), h.o.undo_mark());
+            let r = enter_panel_field(&mut h.o, "panel1", 3, text);
+            assert!(
+                r.as_ref().is_err_and(|e| e.starts_with("Enclosure: ")),
+                "{text:?}: {r:?}"
+            );
+            assert_eq!(h.o.project, before, "{text:?}");
+            assert_eq!(h.o.undo_mark(), mark, "{text:?}");
+        }
+        assert!(enter_panel_field(&mut h.o, "panel1", 3, "600x0x250").is_err_and(|e| e.contains("the height is 0")));
+        assert_eq!(enter_panel_field(&mut h.o, "panel1", 3, "  "), Ok(()));
+        assert_eq!(h.o.project.panels[0].enclosure, None);
     }
 
     #[test]

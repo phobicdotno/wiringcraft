@@ -7477,15 +7477,7 @@ fn check_reserve(mm: f64) -> Res<f64> {
 /// A duct depth from the command line: above 0 mm.
 /// An enclosure size `WIDTHxHEIGHTxDEPTH` in mm (`600x800x250`, also with `X` or `×`).
 fn parse_enclosure(text: &str) -> Res<wc_core::panel::Enclosure> {
-    let bad = || format!("--enclosure {text:?}: give width x height x depth in mm, like 600x800x250");
-    let sizes: Vec<f64> = text
-        .split(['x', 'X', '×'])
-        .map(|s| s.trim().parse::<f64>().map_err(|_| bad()))
-        .collect::<Res<_>>()?;
-    let [w, h, d] = sizes[..] else {
-        return Err(bad());
-    };
-    wc_core::panel::Enclosure::new(w, h, d).map_err(|why| format!("--enclosure {text:?}: {why}"))
+    wc_core::panel::Enclosure::parse(text).map_err(|why| format!("--enclosure {text:?}: {why}"))
 }
 
 fn check_depth(mm: f64) -> Res<f64> {
