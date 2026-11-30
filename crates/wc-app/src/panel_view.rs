@@ -604,10 +604,14 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             )
         }
     });
-    let hint = info.unwrap_or_else(|| {
-        let n = p.device_tags().len();
-        format!("{n} device(s) on the plate  ·  Page menu → Arrange devices puts the rest on the rails")
-    });
+    let hint = match info {
+        Some(info) => info,
+        None => {
+            let n = p.device_tags().len();
+            let heat = cached_heat_note(open, ed, &p);
+            format!("{n} device(s) on the plate{heat}  ·  Page menu → Arrange devices puts the rest on the rails")
+        }
+    };
     painter.text(
         rect.center_bottom() + Vec2::new(0.0, -12.0),
         Align2::CENTER_BOTTOM,
@@ -615,6 +619,60 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+}
+
+/// [`heat_note`] for `panel`, worked out again only when the project edit revision or the panel
+/// changed.
+fn cached_heat_note(open: &Open, ed: &mut Editor, panel: &wc_core::panel::Panel) -> String {
+    let revision = open.revision();
+    if let Some((rev, cached, note)) = &ed.heat_note
+        && *rev == revision
+        && cached == panel
+    {
+        return note.clone();
+    }
+    let note = heat_note(&open.project, &open.symbols, &open.parts, panel);
+    ed.heat_note = Some((revision, panel.clone(), note.clone()));
+    note
+}
+
+/// The heat the devices on `panel` give off, as `panel heat` adds it up: "  ·  21.5 W power
+/// loss (2 without one)", with "  ·  +3.1 K inside its 600 x 800 x 250 mm enclosure" when the
+/// layout has a usable enclosure; nothing when no device's parts give a power loss.
+fn heat_note(
+    project: &wc_core::Project,
+    symbols: &std::collections::BTreeMap<String, wc_core::Symbol>,
+    parts: &std::collections::BTreeMap<String, wc_core::Part>,
+    panel: &wc_core::panel::Panel,
+) -> String {
+    let terminals = wc_report::strip_terminal_counts(&wc_report::Inputs {
+        project,
+        symbols,
+        parts,
+    });
+    let h = wc_core::heat::plate_heat(project, parts, panel, &terminals);
+    if h.devices.iter().all(|d| d.unknown) {
+        return String::new();
+    }
+    let total = h.total();
+    let mut note = format!("  ·  {} W power loss", (total * 10.0).round() / 10.0);
+    if h.unknown() > 0 {
+        note.push_str(&format!(" ({} without one)", h.unknown()));
+    }
+    if let Some(e) = panel.enclosure
+        && let Some(rise) = e
+            .surface()
+            .and_then(|a| wc_core::heat::temperature_rise(total, a, wc_core::heat::STEEL_K))
+    {
+        note.push_str(&format!(
+            "  ·  +{} K inside its {} x {} x {} mm enclosure",
+            (rise * 10.0).round() / 10.0,
+            e.width,
+            e.height,
+            e.depth
+        ));
+    }
+    note
 }
 
 /// How full the ducts of `panel` are ([`wc_core::wire_length::duct_fill`] with the project's
@@ -1147,6 +1205,49 @@ mod tests {
         assert_eq!(
             duct_fill_note(&project, &parts, &panel, 2),
             "  ·  1 wire(s), 1 cable(s) by outer diameter, 42% full"
+        );
+    }
+
+    /// With nothing picked the line at the bottom says how much heat the plate gives off, and
+    /// how warm its enclosure gets.
+    #[test]
+    fn the_plate_line_says_its_power_loss_and_enclosure_rise() {
+        let tag = |t: &str| wc_core::DeviceTag::parse(t).unwrap_or_default();
+        let mut project = wc_core::Project::new("x");
+        let mut panel = wc_core::panel::Panel::new("panel1", "Main", 600.0, 400.0);
+        for (n, t) in ["-T1", "-K1", "-K2"].into_iter().enumerate() {
+            let placed = panel.place_device(
+                tag(t),
+                Point::new(100.0 * n as f64, 100.0),
+                (40.0, 80.0),
+                wc_core::geom::Rotation::R0,
+            );
+            assert!(placed.is_ok(), "{placed:?}");
+        }
+        let symbols = std::collections::BTreeMap::new();
+        let mut parts = std::collections::BTreeMap::new();
+        // No device says its power loss yet: nothing to tell.
+        assert_eq!(heat_note(&project, &symbols, &parts, &panel), "");
+        let mut psu = wc_core::Part {
+            id: "acme.psu".into(),
+            ..Default::default()
+        };
+        psu.properties.insert("Power loss".into(), "18.5 W".into());
+        parts.insert(psu.id.clone(), psu);
+        project.devices.entry(tag("-T1")).or_default().part = Some("acme.psu".into());
+        assert_eq!(
+            heat_note(&project, &symbols, &parts, &panel),
+            "  ·  18.5 W power loss (2 without one)"
+        );
+        // 600 x 800 x 250 mm: 1.434 m², 18.5 / (5.5 x 1.434) = 2.3 K.
+        panel.enclosure = Some(wc_core::panel::Enclosure {
+            width: 600.0,
+            height: 800.0,
+            depth: 250.0,
+        });
+        assert_eq!(
+            heat_note(&project, &symbols, &parts, &panel),
+            "  ·  18.5 W power loss (2 without one)  ·  +2.3 K inside its 600 x 800 x 250 mm enclosure"
         );
     }
 

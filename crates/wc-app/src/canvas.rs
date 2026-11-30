@@ -121,6 +121,9 @@ pub struct Editor {
     /// How full the shown panel's ducts are, worked out for the project edit and the panel as
     /// they were then: kept so the panel view does not route every wire each frame.
     pub duct_fill: Option<(u64, wc_core::panel::Panel, Vec<wc_core::wire_length::DuctFill>)>,
+    /// The panel view's power loss note (`panel_view::heat_note`), with the project revision
+    /// and the panel it was worked out for, so it is not worked out again each frame.
+    pub heat_note: Option<(u64, wc_core::panel::Panel, String)>,
     /// Wire pins that line up when a symbol is placed or moved (the app sets it from the
     /// preferences). Holding Alt skips it once.
     pub auto_wire: bool,
@@ -174,6 +177,7 @@ impl Default for Editor {
             panel_pick: None,
             panel_drag: None,
             duct_fill: None,
+            heat_note: None,
             panel_resize: false,
             auto_wire: false,
             held_by: Default::default(),
