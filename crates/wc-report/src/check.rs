@@ -703,6 +703,39 @@ pub fn check_with_unreadable(
         }
     }
 
+    // Enclosures the power loss of their plate's devices warms beyond the usual limit (`panel
+    // heat`), without fans.
+    if p.panels.iter().any(|x| x.enclosure.is_some()) {
+        let terminals = crate::strip_terminal_counts(i);
+        for panel in &p.panels {
+            let Some(e) = &panel.enclosure else { continue };
+            let heat = wc_core::heat::plate_heat(p, i.parts, panel, &terminals);
+            let Some(rise) = e
+                .surface()
+                .and_then(|a| wc_core::heat::temperature_rise(heat.total(), a, wc_core::heat::STEEL_K))
+            else {
+                continue;
+            };
+            if rise > wc_core::heat::MAX_RISE {
+                out.push(Finding {
+                    severity: Severity::Warning,
+                    page_id: None,
+                    item: None,
+                    message: format!(
+                        "panel {}: its {} x {} x {} mm enclosure gets {:.1} K warmer inside from {:.1} W power loss, more than {} K; use a larger enclosure or a fan (see panel heat)",
+                        panel.name,
+                        e.width,
+                        e.height,
+                        e.depth,
+                        rise,
+                        heat.total(),
+                        wc_core::heat::MAX_RISE
+                    ),
+                });
+            }
+        }
+    }
+
     // Devices without a part, and parts (main, accessory or a jumper's) that the project's
     // library copy does not have: the parts list shows those without a maker, and their
     // contacts cannot be checked.

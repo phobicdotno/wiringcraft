@@ -136,6 +136,10 @@ pub fn plate_heat(
 /// metre of enclosure wall gives off for each kelvin it is warmer inside than outside.
 pub const STEEL_K: f64 = 5.5;
 
+/// The temperature rise (K) above which a closed enclosure counts as too warm: 20 K over the
+/// usual 35 °C room gives 55 °C inside, what most devices are rated for.
+pub const MAX_RISE: f64 = 20.0;
+
 /// The effective cooling surface (m²) of a free-standing enclosure `width` x `height` x
 /// `depth` mm with every side open to the air: `1.8·H·(W + D) + 1.4·W·D` with the sizes in m
 /// (the formula IEC TR 60890 gives for a single free-standing enclosure). `None` unless all
