@@ -7436,6 +7436,13 @@ fn parse_enclosure(text: &str) -> Res<(f64, f64, f64, f64)> {
     let [w, h, d] = sizes[..] else {
         return Err(bad());
     };
+    for (name, v) in [("width", w), ("height", h), ("depth", d)] {
+        if !(v.is_finite() && v > 0.0) {
+            return Err(format!(
+                "--enclosure {text:?}: the {name} is {v}; each size must be above 0 mm"
+            ));
+        }
+    }
     let surface = wc_core::heat::enclosure_surface(w, h, d).ok_or_else(bad)?;
     Ok((w, h, d, surface))
 }

@@ -57,6 +57,14 @@ fn each_plate_adds_up_its_devices_power_loss() -> TestResult {
     );
     let out = run(&dir, &["panel", "heat", "--enclosure", "600 X 800 X 250", "--k", "3.7"])?;
     assert!(out.ends_with(", 3.5 K warmer inside\n"), "{out}");
+    let err = run(&dir, &["panel", "heat", "--enclosure", "600x0x250"])
+        .err()
+        .ok_or("height 0 taken")?;
+    assert!(
+        err.to_string()
+            .contains("the height is 0; each size must be above 0 mm"),
+        "{err}"
+    );
     for bad in [
         &["--enclosure", "600x800"][..],
         &["--enclosure", "600x0x250"],

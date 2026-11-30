@@ -128,8 +128,8 @@ pub fn panel_heat(
 pub const STEEL_K: f64 = 5.5;
 
 /// The effective cooling surface (m²) of a free-standing enclosure `width` x `height` x
-/// `depth` mm with every side open to the air: the walls count 1.8 times their area and the
-/// top and bottom 1.4 times (IEC TR 60890's weights for a single enclosure). `None` unless all
+/// `depth` mm with every side open to the air: `1.8·H·(W + D) + 1.4·W·D` with the sizes in m
+/// (the formula IEC TR 60890 gives for a single free-standing enclosure). `None` unless all
 /// three sizes are above 0.
 pub fn enclosure_surface(width: f64, height: f64, depth: f64) -> Option<f64> {
     if !(width.is_finite() && height.is_finite() && depth.is_finite()) || width <= 0.0 || height <= 0.0 || depth <= 0.0

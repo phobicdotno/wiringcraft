@@ -122,9 +122,9 @@ main	total	18.5 W (1 device(s) without a power loss)
 With `--enclosure WIDTHxHEIGHTxDEPTH` (outside sizes in mm) it also says how much warmer than
 the room the closed enclosure gets from that total, without a fan: the power loss over the
 enclosure's effective cooling surface times its walls' heat transfer coefficient (`--k`, 5.5
-W/(m²·K) for painted sheet steel by default). The surface counts the walls 1.8 times and the top
-and bottom 1.4 times their area, for an enclosure standing free with every side open to the air
-(the weights of IEC TR 60890). An enclosure against a wall or in a row cools less, so the figure
+W/(m²·K) for painted sheet steel by default). The surface is `1.8·H·(W + D) + 1.4·W·D` with the
+sizes in m (the formula IEC TR 60890 gives for an enclosure standing free with every side open to
+the air). An enclosure against a wall or in a row cools less, so the figure
 is a lower bound there.
 
 ```console
