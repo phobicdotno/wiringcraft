@@ -2303,6 +2303,13 @@ impl App {
                 });
                 self.ed.message = "New panel layout. Page menu → Arrange devices puts the devices on its rails.".into();
             }
+            Action::NewDoorPanel => {
+                add_panel(open, &mut self.ed, |id, n| {
+                    wc_core::panel::Panel::door(id, format!("Door {n}"), 600.0, 800.0)
+                });
+                self.ed.message =
+                    "New door layout. Page menu → Arrange devices puts the door-mounted devices on it.".into();
+            }
             Action::ArrangePanel => {
                 if let Some(pi) = self.ed.panel
                     && pi < open.project.panels.len()
@@ -2311,7 +2318,9 @@ impl App {
                     // Arranged on a copy, so the project still has its other layouts and a
                     // device on one of them is left off.
                     let mut done = wc_core::panel::Arranged::default();
+                    let (mut door, mut size) = (false, wc_core::panel::DEFAULT_SIZE);
                     if let Some(mut panel) = open.project.panels.get(pi).cloned() {
+                        (door, size) = (panel.door, panel.default_size());
                         let reserve = open.project.meta.rail_reserve();
                         done =
                             wc_core::panel::arrange_with_reserve(&mut panel, &open.project, &open.parts, None, reserve);
@@ -2319,16 +2328,23 @@ impl App {
                             *slot = panel;
                         }
                     }
-                    let mut m = format!("Placed {} device(s) on the rails.", done.placed.len());
+                    let mut m = format!(
+                        "Placed {} device(s) {}.",
+                        done.placed.len(),
+                        if door { "on the door" } else { "on the rails" }
+                    );
                     if !done.estimated.is_empty() {
                         m.push_str(&format!(
-                            "\n\nNo Width/Height on the part, drawn 18 x 90 mm:\n{}",
+                            "\n\nNo Width/Height on the part, drawn {} x {} mm:\n{}",
+                            size.0,
+                            size.1,
                             done.estimated.join(", ")
                         ));
                     }
                     if !done.did_not_fit.is_empty() {
                         m.push_str(&format!(
-                            "\n\nNo room left on the rails for:\n{}",
+                            "\n\nNo room left {} for:\n{}",
+                            if door { "on the door" } else { "on the rails" },
                             done.did_not_fit.join(", ")
                         ));
                     }
@@ -11303,6 +11319,58 @@ mod nudge_tests {
         assert_eq!(o.project, before);
     }
 
+    /// Door layout adds an empty door and shows it; Arrange devices puts the door-mounted
+    /// devices on it and says so, leaving the others to a mounting plate.
+    #[test]
+    fn a_door_layout_takes_the_door_mounted_devices() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let Some(o) = app.open.as_mut() else { unreachable!() };
+        o.project.panels.clear();
+        for (id, mounting) in [("pb", Some("Door")), ("c", None)] {
+            let mut part = wc_core::part::Part {
+                id: id.into(),
+                ..Default::default()
+            };
+            if let Some(m) = mounting {
+                part.properties.insert("Mounting".into(), m.into());
+            }
+            o.parts.insert(id.into(), part);
+        }
+        for (t, part) in [("-S1", "pb"), ("-K9", "c")] {
+            let Ok(tag) = wc_core::tag::DeviceTag::parse(t) else {
+                unreachable!()
+            };
+            o.project.devices.insert(
+                tag,
+                wc_core::project::Device {
+                    part: Some(part.into()),
+                    ..Default::default()
+                },
+            );
+        }
+        app.run(Action::NewDoorPanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        let Some(door) = o.project.panels.first() else {
+            unreachable!()
+        };
+        assert!(door.door && door.items.is_empty(), "{door:?}");
+        assert_eq!(door.name, "Door 1");
+        assert_eq!(app.ed.panel, Some(0));
+        app.run(Action::ArrangePanel);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        let tags: Vec<String> = o.project.panels[0]
+            .device_tags()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(tags, ["-S1"]);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("Arrange devices says what it did")
+        };
+        assert!(m.starts_with("Placed 1 device(s) on the door."), "{m}");
+        assert!(m.contains("drawn 30 x 30 mm"), "{m}");
+    }
+
     /// Copy panel layout waits a frame while a field has the keyboard, so a location typed in
     /// the layout's properties is entered before the copy takes it.
     #[test]
@@ -11804,6 +11872,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11843,6 +11912,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11890,6 +11960,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: vec![PanelItem::Device {
                 tag: wc_core::DeviceTag::parse("-K1").unwrap(),
                 at: Point::new(100.0, 100.0),
@@ -11959,6 +12030,7 @@ mod nudge_tests {
             height: 300.0,
             enclosure: None,
             location: None,
+            door: false,
             items: devices
                 .iter()
                 .map(|at| PanelItem::Device {

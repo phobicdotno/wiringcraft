@@ -769,6 +769,10 @@ enum PanelCmd {
         /// takes only its devices.
         #[arg(long)]
         location: Option<String>,
+        /// A cabinet door instead of a mounting plate: no rails or ducts, and `panel arrange`
+        /// puts the door-mounted parts (push buttons, pilot lights) on it in rows.
+        #[arg(long)]
+        door: bool,
     },
     /// Change a layout's name or plate size. Rails, ducts and devices stay where they are; a
     /// size that would leave any of them sticking out of the plate is refused.
@@ -3341,6 +3345,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     width,
                     height,
                     location,
+                    door,
                 } => {
                     store::check_id(&id).map_err(e)?;
                     if p.panels.iter().any(|x| x.id == id) {
@@ -3348,7 +3353,11 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     check_plate_size(width, height)?;
                     let name = if name.is_empty() { id.clone() } else { name };
-                    let mut panel = wc_core::panel::Panel::with_rails(id, name, width, height);
+                    let mut panel = if door {
+                        wc_core::panel::Panel::door(id, name, width, height)
+                    } else {
+                        wc_core::panel::Panel::with_rails(id, name, width, height)
+                    };
                     panel.location = location.as_deref().and_then(wc_core::panel::location_text);
                     let rails = panel
                         .items
@@ -3446,10 +3455,11 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     println!("placed {} device(s): {}", done.placed.len(), done.placed.join(", "));
                     if !done.estimated.is_empty() {
-                        eprintln!(
-                            "warning: no Width/Height on the part, drawn 18 x 90 mm: {}",
+                        let (w, h) = panel_default_size(&p, &id);
+                        warn([format!(
+                            "no Width/Height on the part, drawn {w} x {h} mm: {}",
                             done.estimated.join(", ")
-                        );
+                        )]);
                     }
                     if !done.did_not_fit.is_empty() {
                         eprintln!("warning: no room on the rails for: {}", done.did_not_fit.join(", "));
@@ -3540,7 +3550,7 @@ fn run(mut cli: Cli) -> Res<()> {
                             None => here.map(|h| h.2).unwrap_or_default(),
                         };
                         let estimated = size.is_none() && here.is_none();
-                        let size = size.or(here.map(|h| h.1)).unwrap_or(wc_core::panel::DEFAULT_SIZE);
+                        let size = size.or(here.map(|h| h.1)).unwrap_or(panel.default_size());
                         panel.place_device(tag.clone(), at, size, rotation)?;
                         println!(
                             "{tag} on {id} at {},{} ({} x {} mm, turned {})",
@@ -3551,7 +3561,10 @@ fn run(mut cli: Cli) -> Res<()> {
                             rotation.degrees()
                         );
                         if estimated {
-                            eprintln!("warning: no Width/Height on the part, drawn 18 x 90 mm: {tag}");
+                            warn([format!(
+                                "no Width/Height on the part, drawn {} x {} mm: {tag}",
+                                size.0, size.1
+                            )]);
                         }
                     }
                 }
@@ -8284,6 +8297,14 @@ fn remove_rail_or_duct(panel: &mut wc_core::panel::Panel, rail: bool, n: usize) 
 
 /// `panel show`: the plate, its numbered rails and ducts, then each device with its place,
 /// size and turn, one per line.
+/// The size layout `id` draws a device without a size at ([`wc_core::panel::Panel::default_size`]).
+fn panel_default_size(p: &wc_core::Project, id: &str) -> (f64, f64) {
+    p.panels
+        .iter()
+        .find(|x| x.id == id)
+        .map_or(wc_core::panel::DEFAULT_SIZE, wc_core::panel::Panel::default_size)
+}
+
 /// `, in +CAB1` for a layout with a location, else nothing.
 fn panel_location_text(panel: &wc_core::panel::Panel) -> String {
     panel
@@ -8296,9 +8317,10 @@ fn panel_location_text(panel: &wc_core::panel::Panel) -> String {
 
 fn panel_show(panel: &wc_core::panel::Panel) -> String {
     let mut out = format!(
-        "{} {} ({} x {} mm{})\n",
+        "{} {} ({}{} x {} mm{})\n",
         panel.id,
         escape_field(&panel.name),
+        if panel.door { "door, " } else { "" },
         panel.width,
         panel.height,
         panel_location_text(panel)

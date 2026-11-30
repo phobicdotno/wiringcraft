@@ -15,6 +15,9 @@ use crate::{Part, Project};
 
 /// Footprint used for a device whose part has no size: one 18 mm DIN module, 90 mm high.
 pub const DEFAULT_SIZE: (f64, f64) = (18.0, 90.0);
+/// The size, in mm, a door-mounted part without a size is drawn with on a door: a 22 mm
+/// push button or pilot light with its collar.
+pub const DOOR_DEFAULT_SIZE: (f64, f64) = (30.0, 30.0);
 /// Space left between neighbouring devices on a rail.
 pub const GAP: f64 = 1.0;
 /// Width of the wire ducts that [`Panel::with_rails`] draws.
@@ -43,6 +46,10 @@ pub struct Panel {
     /// another location on the plate. `None` takes every location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<String>,
+    /// A cabinet door rather than a mounting plate: arranging puts the door-mounted parts
+    /// ([`on_door`]: push buttons, pilot lights) on it in rows, and leaves the others off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub door: bool,
 }
 
 /// A location as typed (`+CAB1`, ` CAB1 `) as [`Panel::location`] keeps it: without the `+`
@@ -316,6 +323,7 @@ impl Panel {
             items: Vec::new(),
             enclosure: None,
             location: None,
+            door: false,
         }
     }
 
@@ -334,6 +342,20 @@ impl Panel {
                 .collect(),
             ..self.clone()
         }
+    }
+
+    /// An empty cabinet door: no rails or ducts, door-mounted devices arranged in rows on it.
+    pub fn door(id: impl Into<String>, name: impl Into<String>, width: f64, height: f64) -> Self {
+        Self {
+            door: true,
+            ..Self::new(id, name, width, height)
+        }
+    }
+
+    /// The size a device whose part has no size is drawn with here: [`DOOR_DEFAULT_SIZE`] on a
+    /// door, else [`DEFAULT_SIZE`].
+    pub fn default_size(&self) -> (f64, f64) {
+        if self.door { DOOR_DEFAULT_SIZE } else { DEFAULT_SIZE }
     }
 
     /// Whether a device belongs on this plate by its location: always when the plate has no
@@ -723,6 +745,59 @@ pub(crate) fn leading_number(v: &str) -> Option<f64> {
     s.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
+/// How far door-mounted devices stay from a door's edges, in mm.
+pub const DOOR_MARGIN: f64 = 50.0;
+/// The room between door-mounted devices, in mm, for fingers and labels.
+pub const DOOR_GAP: f64 = 20.0;
+
+/// Put `todo`'s devices on a door in rows, left to right and top to bottom, [`DOOR_MARGIN`]
+/// from its edges and [`DOOR_GAP`] from each other and from the devices already on it: each
+/// goes in the highest, then leftmost, free spot. The spots tried are the margin and the right
+/// and bottom edges of the devices on the door, past their gap. A device that fits in no spot
+/// is listed as not fitting, and the ones after it still get the spots left.
+fn arrange_on_door(panel: &mut Panel, todo: Vec<(DeviceTag, (f64, f64), bool)>, out: &mut Arranged) {
+    let (right, bottom) = (panel.width - DOOR_MARGIN, panel.height - DOOR_MARGIN);
+    for (tag, (w, h), estimated) in todo {
+        let name = tag.to_string();
+        let taken: Vec<(Point, Point)> = panel.items.iter().filter_map(PanelItem::device_bounds).collect();
+        let free = |x: f64, y: f64| {
+            x + w <= right + 1e-9
+                && y + h <= bottom + 1e-9
+                && !taken.iter().any(|(min, max)| {
+                    min.x < x + w + DOOR_GAP && max.x + DOOR_GAP > x && min.y < y + h + DOOR_GAP && max.y + DOOR_GAP > y
+                })
+        };
+        let spots = |edge: fn(&(Point, Point)) -> f64| {
+            let mut v: Vec<f64> = std::iter::once(DOOR_MARGIN)
+                .chain(taken.iter().map(|b| edge(b) + DOOR_GAP).filter(|v| *v >= DOOR_MARGIN))
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v.dedup();
+            v
+        };
+        let (xs, ys) = (spots(|b| b.1.x), spots(|b| b.1.y));
+        let spot = ys
+            .iter()
+            .find_map(|&y| xs.iter().find(|&&x| free(x, y)).map(|&x| Point::new(x, y)));
+        match spot {
+            Some(at) => {
+                panel.items.push(PanelItem::Device {
+                    tag,
+                    at,
+                    width: w,
+                    height: h,
+                    rotation: Rotation::R0,
+                });
+                if estimated {
+                    out.estimated.push(name.clone());
+                }
+                out.placed.push(name);
+            }
+            None => out.did_not_fit.push(name),
+        }
+    }
+}
+
 /// What [`arrange`] did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arranged {
@@ -740,7 +815,8 @@ pub struct Arranged {
 /// Put the project's devices that have a part and are not on the plate yet onto its rails, in
 /// tag order, left to right and then rail by rail, each centred on its rail. A device that would
 /// stick out over the plate's top or bottom edge on a rail goes on a later rail where it does not,
-/// or is listed as not fitting; only the part of a rail on the plate is used. Door-mounted parts ([`on_door`]) are left out. `location` (such as `CAB1`, with or without
+/// or is listed as not fitting; only the part of a rail on the plate is used. Door-mounted parts ([`on_door`]) are left out, and
+/// on a door ([`Panel::door`]) only they are arranged, in rows. `location` (such as `CAB1`, with or without
 /// the `+`) keeps only devices in that location. Devices already placed stay where they are, and
 /// a device on another of the project's layouts (`project.panels`, by id) is left off.
 pub fn arrange(
@@ -804,7 +880,8 @@ pub fn arrange_with_reserve(
         else {
             continue;
         };
-        if on_door(part) {
+        // A door takes the door-mounted parts, a mounting plate the others.
+        if on_door(part) != panel.door {
             continue;
         }
         if elsewhere.contains(&tag) {
@@ -813,8 +890,16 @@ pub fn arrange_with_reserve(
         }
         match part_size(part) {
             Some(size) => todo.push((tag, size, false)),
-            None => todo.push((tag, DEFAULT_SIZE, true)),
+            None => todo.push((tag, panel.default_size(), true)),
         }
+    }
+    if panel.door {
+        let mut out = Arranged {
+            on_other_plates,
+            ..Default::default()
+        };
+        arrange_on_door(panel, todo, &mut out);
+        return out;
     }
     // Free space on each rail starts after the devices already standing on it.
     let mut rails: Vec<(Point, f64, f64)> = panel
@@ -1100,6 +1185,112 @@ mod tests {
             let done = arrange_with_reserve(&mut plain, &project, &parts, Some("+CAB1"), bad);
             assert_eq!(done.placed.len(), 3, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_door_takes_the_door_mounted_parts_in_rows() -> Result<(), crate::Error> {
+        let mut project = Project::new("t");
+        let mut parts = BTreeMap::new();
+        let mut button = Part {
+            id: "pb".into(),
+            ..Default::default()
+        };
+        button.properties.insert("Mounting".into(), "Door".into());
+        button.properties.insert("Width".into(), "100".into());
+        button.properties.insert("Height".into(), "40".into());
+        parts.insert("pb".to_string(), button);
+        let mut lamp = Part {
+            id: "lamp".into(),
+            ..Default::default()
+        };
+        lamp.properties.insert("Mounting".into(), "front".into());
+        parts.insert("lamp".to_string(), lamp);
+        parts.insert(
+            "c".to_string(),
+            Part {
+                id: "c".into(),
+                ..Default::default()
+            },
+        );
+        for (t, part) in [
+            ("-S1", "pb"),
+            ("-S2", "pb"),
+            ("-S3", "pb"),
+            ("-H1", "lamp"),
+            ("-K1", "c"),
+        ] {
+            project.devices.insert(
+                DeviceTag::parse(t)?,
+                crate::project::Device {
+                    part: Some(part.into()),
+                    ..Default::default()
+                },
+            );
+        }
+        // 400 mm wide: 300 mm between the margins takes the 30 mm lamp and two 100 mm buttons,
+        // 20 mm apart; the third button starts the next row, 40 + 20 mm lower.
+        let mut door = Panel::door("door", "Door", 400.0, 300.0);
+        assert!(door.items.is_empty(), "no rails or ducts");
+        let done = arrange(&mut door, &project, &parts, None);
+        assert_eq!(done.placed, vec!["-H1", "-S1", "-S2", "-S3"]);
+        assert_eq!(done.estimated, vec!["-H1"], "drawn at the door's default size");
+        let at = |t: &str| {
+            door.items.iter().find_map(|i| match i {
+                PanelItem::Device {
+                    tag, at, width, height, ..
+                } if tag.to_string() == t => Some((*at, (*width, *height))),
+                _ => None,
+            })
+        };
+        assert_eq!(at("-H1"), Some((Point::new(50.0, 50.0), DOOR_DEFAULT_SIZE)));
+        assert_eq!(at("-S1"), Some((Point::new(100.0, 50.0), (100.0, 40.0))));
+        assert_eq!(at("-S2"), Some((Point::new(220.0, 50.0), (100.0, 40.0))));
+        assert_eq!(at("-S3"), Some((Point::new(50.0, 110.0), (100.0, 40.0))));
+        // The contactor is left to the mounting plate, which in turn leaves the buttons.
+        let mut plate = Panel::with_rails("plate", "Plate", 600.0, 400.0);
+        assert_eq!(arrange(&mut plate, &project, &parts, None).placed, vec!["-K1"]);
+        // A full door lists the rest as not fitting.
+        let mut small = Panel::door("small", "Small", 200.0, 150.0);
+        let done = arrange(&mut small, &project, &parts, None);
+        assert_eq!(done.placed, vec!["-H1"]);
+        assert_eq!(done.did_not_fit, vec!["-S1", "-S2", "-S3"]);
+        Ok(())
+    }
+
+    /// A device too large for the door leaves the spots for the ones after it, and a device
+    /// arranged later keeps the gap from those already on the door, below as beside.
+    #[test]
+    fn door_spots_survive_a_device_that_does_not_fit_and_keep_their_gaps() {
+        let size = |tag: &str, w: f64, h: f64| -> (DeviceTag, (f64, f64), bool) {
+            let Ok(t) = DeviceTag::parse(tag) else { unreachable!() };
+            (t, (w, h), false)
+        };
+        let at = |door: &Panel, t: &str| {
+            door.items.iter().find_map(|i| match i {
+                PanelItem::Device { tag, at, .. } if tag.to_string() == t => Some(*at),
+                _ => None,
+            })
+        };
+        let mut door = Panel::door("d", "D", 300.0, 180.0);
+        let mut out = Arranged::default();
+        arrange_on_door(
+            &mut door,
+            vec![
+                size("-S1", 100.0, 40.0),
+                size("-S2", 250.0, 40.0),
+                size("-S3", 30.0, 30.0),
+            ],
+            &mut out,
+        );
+        assert_eq!(out.placed, vec!["-S1", "-S3"]);
+        assert_eq!(out.did_not_fit, vec!["-S2"]);
+        assert_eq!(at(&door, "-S3"), Some(Point::new(170.0, 50.0)));
+
+        let mut door = Panel::door("d", "D", 200.0, 250.0);
+        arrange_on_door(&mut door, vec![size("-S1", 100.0, 40.0)], &mut Arranged::default());
+        arrange_on_door(&mut door, vec![size("-S2", 100.0, 40.0)], &mut Arranged::default());
+        assert_eq!(at(&door, "-S1"), Some(Point::new(50.0, 50.0)));
+        assert_eq!(at(&door, "-S2"), Some(Point::new(50.0, 110.0)), "20 mm below -S1");
     }
 
     #[test]

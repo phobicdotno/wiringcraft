@@ -1058,16 +1058,14 @@ impl Open {
     }
 
     /// Devices of part `id` on the panel layouts, drawn at the size the part had (`before`, or
-    /// [`wc_core::panel::DEFAULT_SIZE`] when it had none), take its new size `after` (#501). A
+    /// the layout's [`wc_core::panel::Panel::default_size`] when it had none), take its new size `after` (#501). A
     /// device sized by hand keeps its size; one that would no longer fit on its plate keeps its
     /// size and is named in the returned note. No undo step of its own: this follows a part update.
     fn resize_panel_devices(&mut self, id: &str, before: Option<(f64, f64)>, after: Option<(f64, f64)>) -> String {
         use wc_core::panel::PanelItem;
         let Some(after) = after else { return String::new() };
-        let was = before.unwrap_or(wc_core::panel::DEFAULT_SIZE);
-        if was == after {
-            return String::new();
-        }
+        // Drawn at the part's size, or at the layout's size for a part without one.
+        let was = |panel: &wc_core::panel::Panel| before.unwrap_or_else(|| panel.default_size());
         let of_part = |tag: &DeviceTag| self.project.devices.get(tag).and_then(|d| d.part.as_deref()) == Some(id);
         let mut todo = Vec::new();
         for (pi, panel) in self.project.panels.iter().enumerate() {
@@ -1079,7 +1077,8 @@ impl Open {
                     height,
                     rotation,
                 } = item
-                    && (*width, *height) == was
+                    && (*width, *height) == was(panel)
+                    && was(panel) != after
                     && of_part(tag)
                 {
                     todo.push((pi, tag.clone(), *at, *rotation));
@@ -8574,6 +8573,49 @@ pub(crate) mod tests {
         assert!(o.attach_footprint(pid, &bad).is_err());
         let still: Part = store::read_json(&mine.join("parts").join(format!("{pid}.json"))).unwrap();
         assert_eq!(still, in_lib);
+    }
+
+    /// A part that gets a size resizes the devices drawn at their layout's default size: 30 x
+    /// 30 mm on a door, so also when the new size is the plate default (18 x 90 mm). A device
+    /// sized by hand keeps its size.
+    #[test]
+    fn a_new_part_size_resizes_size_less_devices_on_a_door() {
+        let (_tmp, mut o) = project();
+        let r0 = wc_core::geom::Rotation::R0;
+        let tags: Vec<DeviceTag> = ["-S1", "-S2"].iter().map(|t| DeviceTag::parse(t).unwrap()).collect();
+        for t in &tags {
+            o.project.devices.entry(t.clone()).or_default().part = Some("pb".into());
+        }
+        let door_with = || {
+            let mut door = wc_core::panel::Panel::door("door", "Door", 600.0, 800.0);
+            door.place_device(
+                tags[0].clone(),
+                Point::new(50.0, 50.0),
+                wc_core::panel::DOOR_DEFAULT_SIZE,
+                r0,
+            )
+            .unwrap();
+            door.place_device(tags[1].clone(), Point::new(200.0, 50.0), (50.0, 50.0), r0)
+                .unwrap();
+            door
+        };
+        let size_of = |o: &Open, t: &DeviceTag| match o.project.panels[0].device(t) {
+            Some(wc_core::panel::PanelItem::Device { width, height, .. }) => (*width, *height),
+            _ => unreachable!("on the door"),
+        };
+        for after in [(40.0, 40.0), wc_core::panel::DEFAULT_SIZE] {
+            o.project.panels = vec![door_with()];
+            let note = o.resize_panel_devices("pb", None, Some(after));
+            assert_eq!(size_of(&o, &tags[0]), after, "{after:?}: {note}");
+            assert_eq!(size_of(&o, &tags[1]), (50.0, 50.0), "{after:?}: sized by hand");
+        }
+        // Already at the new size: nothing to do.
+        o.project.panels = vec![door_with()];
+        assert_eq!(
+            o.resize_panel_devices("pb", None, Some(wc_core::panel::DOOR_DEFAULT_SIZE)),
+            ""
+        );
+        assert_eq!(o.project.panels[0], door_with());
     }
 
     #[test]

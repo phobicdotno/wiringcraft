@@ -1866,8 +1866,12 @@ pub fn draw_panel_page(
     let devices = panel.device_tags().len();
     // A long panel name is cut short so the plate size and scale stay on the sheet.
     let size_facts = format!(
-        "  ·  plate {} x {} mm  ·  scale 1:{}  ·  {} device(s)",
-        panel.width, panel.height, scale, devices
+        "  ·  {} {} x {} mm  ·  scale 1:{}  ·  {} device(s)",
+        if panel.door { "door" } else { "plate" },
+        panel.width,
+        panel.height,
+        scale,
+        devices
     );
     // The location the plate is mounted in, when it has one, before its size: a long one is
     // cut short to at most half the room the size leaves, so it stays on the sheet too.
