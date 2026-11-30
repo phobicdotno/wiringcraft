@@ -5205,7 +5205,7 @@ impl App {
             Picked::Cancelled => return,
             Picked::Failed(e) | Picked::Unsure(e) => {
                 self.dialog = Some(Dialog::Message(format!(
-                    "{e}\nThe command line does the same: wiringcraft macro generate <macro> --table <file>"
+                    "{e}\nThe command line does the same: wiringcraft-cli macro generate <macro> --table <file>"
                 )));
                 return;
             }
@@ -5489,7 +5489,7 @@ fn export_whole(open: &Open, kind: Export, pick: PickSave<'_>) -> Option<String>
 }
 
 /// A report's CSV text: plain comma CSV, or for Excel (`excel`) `;`-separated with a leading
-/// UTF-8 byte order mark, as `wiringcraft report --sep ";"` writes it, so Excel in a
+/// UTF-8 byte order mark, as `wiringcraft-cli report --sep ";"` writes it, so Excel in a
 /// comma-decimal locale splits the columns and reads æ ø å right.
 fn report_csv(table: &wc_report::Table, excel: bool) -> String {
     if excel {
@@ -5867,7 +5867,7 @@ fn run_check(open: &Open) -> Vec<wc_report::Finding> {
 }
 
 /// The reports Export PDF prints: the project's choice (Project properties, or
-/// `wiringcraft pdf-reports`) in its order, else every report. A name the app does not know is
+/// `wiringcraft-cli pdf-reports`) in its order, else every report. A name the app does not know is
 /// passed over. Only reports with rows are printed.
 fn pdf_report_kinds(meta: &wc_core::project::ProjectMeta) -> Vec<wc_report::Kind> {
     pdf_report_choice(meta).0
@@ -6283,7 +6283,7 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
             .map(|k| wc_report::build(*k, &inputs))
             .filter(|t| !t.rows.is_empty()),
     );
-    // Topology pages follow the network list, as `wiringcraft pdf` prints them.
+    // Topology pages follow the network list, as `wiringcraft-cli pdf` prints them.
     let networks = if kinds.contains(&wc_report::Kind::Networks) || on_pages.contains(&wc_report::Kind::Networks) {
         project.meta.networks.clone()
     } else {
@@ -6427,7 +6427,7 @@ fn export_wago_configurator(open: &Open) -> String {
     export_wago_configurator_to(open, &open.dir.join("export").join("wago-configurator.csv"))
 }
 
-/// The cut list into the project's export folder, as `wiringcraft export cut-list` writes it.
+/// The cut list into the project's export folder, as `wiringcraft-cli export cut-list` writes it.
 fn export_cut_list(open: &Open) -> String {
     export_cut_list_to(open, &open.dir.join("export").join("cut-list.csv"))
 }
@@ -6474,7 +6474,7 @@ fn export_cut_list_to(open: &Open, path: &Path) -> String {
                 ));
             } else {
                 msg.push_str(
-                    "\n\nThe lengths have no reserve added; Project properties (or `wiringcraft panel reserve MM`) sets one for the project.",
+                    "\n\nThe lengths have no reserve added; Project properties (or `wiringcraft-cli panel reserve MM`) sets one for the project.",
                 );
             }
             msg

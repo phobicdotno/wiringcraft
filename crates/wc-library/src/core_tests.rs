@@ -174,7 +174,7 @@ fn an_unknown_id_error_lists_at_most_twenty_known_ids() {
     .to_string();
     assert_eq!(
         msg,
-        "the project does not use or pin \"x\", \"y\"; it uses or pins no symbols or parts (see `wiringcraft lib status`)"
+        "the project does not use or pin \"x\", \"y\"; it uses or pins no symbols or parts (see `wiringcraft-cli lib status`)"
     );
 }
 

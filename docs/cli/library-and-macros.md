@@ -1,8 +1,8 @@
 # CLI: library, macros, template, logo and translations
 
-A short reference for `wiringcraft lib`, `macro`, `template`, `logo` and `translations`, with
+A short reference for `wiringcraft-cli lib`, `macro`, `template`, `logo` and `translations`, with
 examples. Every command takes `-C <dir>` (or `--project <dir>`) for the project folder; the
-default is the current folder. `wiringcraft <command> --help` gives the full option list.
+default is the current folder. `wiringcraft-cli <command> --help` gives the full option list.
 
 The examples start from a new project with the repository's `library/` folder as its source.
 Run them from the folder that holds your `wiringcraft` checkout, so that `demo` is made beside it
@@ -10,12 +10,12 @@ and `../wiringcraft/library` points at the library from inside `demo`. From anyw
 `lib add` the path to the checkout's `library/` folder instead:
 
 ```sh
-wiringcraft new demo
+wiringcraft-cli new demo
 cd demo
-wiringcraft lib add std folder ../wiringcraft/library
-wiringcraft page add power --number 2 --title Power
-wiringcraft place power wc.breaker.1p --at 50,50 --tag -F1
-wiringcraft device -F1 --part example.ex-mcb-1p-c10
+wiringcraft-cli lib add std folder ../wiringcraft/library
+wiringcraft-cli page add power --number 2 --title Power
+wiringcraft-cli place power wc.breaker.1p --at 50,50 --tag -F1
+wiringcraft-cli device -F1 --part example.ex-mcb-1p-c10
 ```
 
 ## How the library reaches a project
@@ -63,8 +63,8 @@ There is no command to remove or reorder sources: edit the `[[library]]` tables 
 ### Sources
 
 ```sh
-wiringcraft lib add shared git https://example.com/our-library.git --reference v2
-wiringcraft lib sync
+wiringcraft-cli lib add shared git https://example.com/our-library.git --reference v2
+wiringcraft-cli lib sync
 ```
 
 ```text
@@ -78,7 +78,7 @@ Git sources are cloned into a cache folder, `<cache>/git/<name>`, where `<cache>
 with an error when any source could not be synced.
 
 ```sh
-wiringcraft lib search "button no"
+wiringcraft-cli lib search "button no"
 ```
 
 ```text
@@ -92,7 +92,7 @@ one argument, so quote it when it has more than one word.
 ### Status and update
 
 ```sh
-wiringcraft lib status
+wiringcraft-cli lib status
 ```
 
 ```text
@@ -117,7 +117,7 @@ states are:
 `lib status` only reports; it always exits without an error.
 
 ```sh
-wiringcraft lib update wc.breaker.1p
+wiringcraft-cli lib update wc.breaker.1p
 ```
 
 ```text
@@ -131,7 +131,7 @@ error, and nothing is updated.
 
 ```sh
 rm vendor/parts/example.ex-mcb-1p-c10.json
-wiringcraft lib lock
+wiringcraft-cli lib lock
 ```
 
 ```text
@@ -146,8 +146,8 @@ it only pins new items. An item it cannot pin or restore is printed as a warning
 ### Propose
 
 ```sh
-wiringcraft lib propose std wc.breaker.1p
-wiringcraft lib propose std example.ex-mcb-1p-c10 --part
+wiringcraft-cli lib propose std wc.breaker.1p
+wiringcraft-cli lib propose std example.ex-mcb-1p-c10 --part
 ```
 
 ```text
@@ -191,10 +191,10 @@ use "Save as macro" and name it `feeder`. The commands then change that macro's
 description, placeholders and value sets.
 
 ```sh
-wiringcraft macro edit feeder --description "Breaker feeder" \
+wiringcraft-cli macro edit feeder --description "Breaker feeder" \
   --placeholder "circuit:L1:Circuit name" --placeholder breaker \
   --set c10:breaker=example.ex-mcb-1p-c10 --set c16:breaker=example.ex-mcb-1p-c16
-wiringcraft macro list
+wiringcraft-cli macro list
 ```
 
 ```text
@@ -202,7 +202,7 @@ project	feeder	Feeder  [c10, c16]
 ```
 
 ```sh
-wiringcraft macro place power feeder --at 100,50 --set c10 --value circuit=Pump
+wiringcraft-cli macro place power feeder --at 100,50 --set c10 --value circuit=Pump
 ```
 
 ```text
@@ -222,7 +222,7 @@ app like `feeder` above) with the placeholders `kW` and `Section` (default `2.5 
 value sets `0.75 kW` (`kW` = `0.75`) and `3 kW` (`kW` = `3`):
 
 ```sh
-wiringcraft macro generate starter --table motors.csv --set "3 kW" --title Motors --size A3
+wiringcraft-cli macro generate starter --table motors.csv --set "3 kW" --title Motors --size A3
 ```
 
 ```text
@@ -295,9 +295,9 @@ block. It is stored as `[template]` in `project.toml`; a project without one use
 layout.
 
 ```sh
-wiringcraft template show        # print the template as TOML
-wiringcraft template columns 12  # 1 to 40 reference columns
-wiringcraft template reset       # remove [template], back to the built-in layout
+wiringcraft-cli template show        # print the template as TOML
+wiringcraft-cli template columns 12  # 1 to 40 reference columns
+wiringcraft-cli template reset       # remove [template], back to the built-in layout
 ```
 
 `template columns` writes the whole template (columns and boxes) into `project.toml`. The boxes
@@ -309,8 +309,8 @@ have no command of their own: edit the `[[template.box]]` tables there, starting
 The project logo, shown on the cover page and in every title block.
 
 ```sh
-wiringcraft logo set ~/Pictures/company.png
-wiringcraft logo show
+wiringcraft-cli logo set ~/Pictures/company.png
+wiringcraft-cli logo show
 ```
 
 ```text
@@ -330,7 +330,7 @@ numbers, part numbers and title-block fields are not translated. `--lang` is nee
 form of the command.
 
 ```sh
-wiringcraft translations --lang nb
+wiringcraft-cli translations --lang nb
 ```
 
 ```text
@@ -345,8 +345,8 @@ is used, and exits with an error when any is missing, so it can guard a release 
 When none is missing it prints `every text has a translation into nb`.
 
 ```sh
-wiringcraft translations --lang nb set "Power" "Kraft"
-wiringcraft translations --lang nb remove "Power"
+wiringcraft-cli translations --lang nb set "Power" "Kraft"
+wiringcraft-cli translations --lang nb remove "Power"
 ```
 
 The text is given as drawn, in the source language. `set` refuses an empty translation, and

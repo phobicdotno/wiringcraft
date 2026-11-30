@@ -2,15 +2,15 @@
 
 These commands make a project, manage its pages and draw on them: symbols, black boxes and
 wires. Apart from `new`, they work on the project in the current folder; give another one with
-`-C <dir>` (or `--project <dir>`) before the command, e.g. `wiringcraft -C pump place ...`.
-Positions and sizes are in millimetres. `wiringcraft <command> --help` shows every option.
+`-C <dir>` (or `--project <dir>`) before the command, e.g. `wiringcraft-cli -C pump place ...`.
+Positions and sizes are in millimetres. `wiringcraft-cli <command> --help` shows every option.
 
-The commands change the project's files but do not commit them; use `wiringcraft vcs` for that.
+The commands change the project's files but do not commit them; use `wiringcraft-cli vcs` for that.
 
 ## new
 
 ```sh
-wiringcraft new pump --name "Pump station"
+wiringcraft-cli new pump --name "Pump station"
 cd pump
 ```
 
@@ -25,7 +25,7 @@ pictures, macros (`macros/`), device data (`devices.json`) and the vendored libr
 name and today's date.
 
 A new project has no library sources, so `place` finds no symbols until one is added, e.g.
-`wiringcraft lib add builtin folder <path to the library folder>`.
+`wiringcraft-cli lib add builtin folder <path to the library folder>`.
 
 ## page
 
@@ -52,10 +52,10 @@ A size is `A4`, `A3`, `A2`, `A1` or `A0`, landscape unless followed by `-portrai
 (`A4-portrait`), or `WIDTHxHEIGHT` in millimetres (`500x700`). Pages are kept sorted by number.
 
 ```sh
-wiringcraft page add p2 --number 2 --title "Control"
-wiringcraft page add p3 --number 3 --title "Spare" --size 500x700
-wiringcraft page edit 3 --number 2.1
-wiringcraft page list
+wiringcraft-cli page add p2 --number 2 --title "Control"
+wiringcraft-cli page add p3 --number 3 --title "Spare" --size 500x700
+wiringcraft-cli page edit 3 --number 2.1
+wiringcraft-cli page list
 ```
 
 ```
@@ -69,16 +69,16 @@ p3         2.1    Spare (0 symbols, 0 wires)
 project's value shows again.
 
 ```sh
-wiringcraft page fields p2 revision=B drawn_by=JS
-wiringcraft page fields p2 revision=
+wiringcraft-cli page fields p2 revision=B drawn_by=JS
+wiringcraft-cli page fields p2 revision=
 ```
 
 ## place
 
 ```sh
-wiringcraft place p2 wc.button.no --at 50,40 --tag -S1
-wiringcraft place p2 wc.coil --at 50,80 --tag -K1
-wiringcraft place p2 wc.contact.no --at 90,40 --tag -K1 --rotate 90 --mirror
+wiringcraft-cli place p2 wc.button.no --at 50,40 --tag -S1
+wiringcraft-cli place p2 wc.coil --at 50,80 --tag -K1
+wiringcraft-cli place p2 wc.contact.no --at 90,40 --tag -K1 --rotate 90 --mirror
 ```
 
 Places a library symbol (by its id, as `lib search` lists it) with its origin at `--at` and
@@ -89,7 +89,7 @@ tag are one device (here the coil and the contact of `-K1`).
 ## box
 
 ```sh
-wiringcraft box p2 --at 150,40 --size 40,30 --tag -A1 \
+wiringcraft-cli box p2 --at 150,40 --size 40,30 --tag -A1 \
   --pin L:left:10 --pin N:left:20 --pin OUT:right:15
 ```
 
@@ -102,10 +102,10 @@ the project (`box.<page>.<id>`), so it has a device tag and part like any symbol
 ## box-edit
 
 ```sh
-wiringcraft box-edit p2 s4 --size 50,30
-wiringcraft box-edit p2 s4 --rename L=L1
-wiringcraft box-edit p2 s4 --pin L1:left:10 --pin PE:bottom:25
-wiringcraft box-edit p2 s4 --clear-pins
+wiringcraft-cli box-edit p2 s4 --size 50,30
+wiringcraft-cli box-edit p2 s4 --rename L=L1
+wiringcraft-cli box-edit p2 s4 --pin L1:left:10 --pin PE:bottom:25
+wiringcraft-cli box-edit p2 s4 --clear-pins
 ```
 
 Changes a box drawn with `box`, named by page id and item id. Sizes, sides and offsets are in
@@ -123,10 +123,10 @@ Every box placing the same symbol changes.
 ## wire
 
 ```sh
-wiringcraft wire p2 s1:14 s2:A1 --potential 24V
-wiringcraft wire p2 50,20 s1:13 --potential 24V --section "0.75 mm²" --colour BU
-wiringcraft wire p2 s2:A2 90,100 --via 50,100
-wiringcraft wire p2 s3:14 120,40 --potential 24V
+wiringcraft-cli wire p2 s1:14 s2:A1 --potential 24V
+wiringcraft-cli wire p2 50,20 s1:13 --potential 24V --section "0.75 mm²" --colour BU
+wiringcraft-cli wire p2 s2:A2 90,100 --via 50,100
+wiringcraft-cli wire p2 s3:14 120,40 --potential 24V
 ```
 
 Draws a wire and prints its id (`w1`, ...). Each end is `item:pin` (a symbol's or a box's
@@ -138,9 +138,9 @@ wire's data: `--number`, `--potential`, `--section` (with its unit), `--colour`,
 ## wire-set
 
 ```sh
-wiringcraft wire-set p2 w1 w4 --section "1.5 mm²" --colour BU
-wiringcraft wire-set p2 w2 --to-end "ring lug M5" --number ""
-wiringcraft wire-set p2 w5 w6 --cable -W1 --core BN
+wiringcraft-cli wire-set p2 w1 w4 --section "1.5 mm²" --colour BU
+wiringcraft-cli wire-set p2 w2 --to-end "ring lug M5" --number ""
+wiringcraft-cli wire-set p2 w5 w6 --cable -W1 --core BN
 ```
 
 Changes wires drawn before, by their ids on one page: the same options as `wire` for the
@@ -152,7 +152,7 @@ error and nothing changes. Prints `changed N of M wire(s)`.
 ## delete
 
 ```sh
-wiringcraft delete p2 s3 w2
+wiringcraft-cli delete p2 s3 w2
 ```
 
 ```
@@ -168,8 +168,8 @@ is not on the page is an error, and then nothing is deleted.
 ## number-wires
 
 ```sh
-wiringcraft number-wires
-wiringcraft number-wires --rule sequential --overwrite
+wiringcraft-cli number-wires
+wiringcraft-cli number-wires --rule sequential --overwrite
 ```
 
 ```
@@ -191,8 +191,8 @@ no pin, and the wires of overview pages, are left alone. `report wires` lists th
 ## find
 
 ```sh
-wiringcraft find 24v
-wiringcraft find -K1 --replace -K2
+wiringcraft-cli find 24v
+wiringcraft-cli find -K1 --replace -K2
 ```
 
 ```

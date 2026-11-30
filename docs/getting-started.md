@@ -1,6 +1,6 @@
 # Getting started on the command line
 
-This walk-through builds a small project with the `wiringcraft` command: a start button that
+This walk-through builds a small project with the `wiringcraft-cli` command: a start button that
 pulls in a relay, and a relay contact that lights a lamp. It takes about ten commands. The
 output below is real, cut down where it is long.
 
@@ -17,10 +17,10 @@ Lines starting with "In the app" name the desktop app command that does the same
 ## 1. Create a project
 
 ```console
-$ wiringcraft new lamp-test --name "Lamp test"
+$ wiringcraft-cli new lamp-test --name "Lamp test"
 created lamp-test
 $ cd lamp-test
-$ wiringcraft page list
+$ wiringcraft-cli page list
 p0001      1      Cover (0 symbols, 0 wires), cover
 ```
 
@@ -31,13 +31,13 @@ In the app: New project (Ctrl+Shift+N).
 ## 2. Add a library source
 
 The repository's own `library/` folder holds a starter set of symbols (`wc.*`) and example
-parts (`example.*`). A project made with `wiringcraft new` has no library source, so until you
+parts (`example.*`). A project made with `wiringcraft-cli new` has no library source, so until you
 add one, `place` stops with `Symbol "wc.lamp" is not in any library source`. (The app adds the
 starter library to a blank new project by itself.) Add it as a folder source, giving its full path:
 
 ```console
-$ wiringcraft lib add starter folder /path/to/wiringcraft/library
-$ wiringcraft lib search lamp
+$ wiringcraft-cli lib add starter folder /path/to/wiringcraft/library
+$ wiringcraft-cli lib search lamp
 symbol  wc.lamp                          starter      Indicator lamp
 part    example.ex-lamp-24-gn            starter      Example EX-LAMP-24-GN Indicator lamp green 24 V (example data)
 ...
@@ -48,7 +48,7 @@ part    example.ex-lamp-24-gn            starter      Example EX-LAMP-24-GN Indi
 ## 3. Add a page
 
 ```console
-$ wiringcraft page add p0002 --number 2 --title "Control circuit"
+$ wiringcraft-cli page add p0002 --number 2 --title "Control circuit"
 ```
 
 `p0002` is the page's id, which the next commands use. The sheet is A3 landscape unless you
@@ -63,13 +63,13 @@ symbol's id on the page (`s1`, `s2`, ...). A contact and a coil with the same ta
 device.
 
 ```console
-$ wiringcraft place p0002 wc.button.no --at 60,80 --tag=-S1
+$ wiringcraft-cli place p0002 wc.button.no --at 60,80 --tag=-S1
 s1
-$ wiringcraft place p0002 wc.coil --at 60,120 --tag=-K1
+$ wiringcraft-cli place p0002 wc.coil --at 60,120 --tag=-K1
 s2
-$ wiringcraft place p0002 wc.contact.no --at 120,80 --tag=-K1
+$ wiringcraft-cli place p0002 wc.contact.no --at 120,80 --tag=-K1
 s3
-$ wiringcraft place p0002 wc.lamp --at 120,120 --tag=-P1
+$ wiringcraft-cli place p0002 wc.lamp --at 120,120 --tag=-P1
 s4
 ```
 
@@ -83,19 +83,19 @@ A wire end is either `symbol:pin` or a point `x,y`. A wire from a point is a sup
 a potential name.
 
 ```console
-$ wiringcraft wire p0002 60,50 s1:13 --potential 24V
+$ wiringcraft-cli wire p0002 60,50 s1:13 --potential 24V
 w1
-$ wiringcraft wire p0002 s1:14 s2:A1 --number 1
+$ wiringcraft-cli wire p0002 s1:14 s2:A1 --number 1
 w2
-$ wiringcraft wire p0002 s2:A2 60,160 --potential 0V
+$ wiringcraft-cli wire p0002 s2:A2 60,160 --potential 0V
 w3
-$ wiringcraft wire p0002 120,50 s3:13 --potential 24V
+$ wiringcraft-cli wire p0002 120,50 s3:13 --potential 24V
 w4
-$ wiringcraft wire p0002 s3:14 s4:X1 --number 2
+$ wiringcraft-cli wire p0002 s3:14 s4:X1 --number 2
 w5
-$ wiringcraft wire p0002 s4:X2 120,160 --potential 0V
+$ wiringcraft-cli wire p0002 s4:X2 120,160 --potential 0V
 w6
-$ wiringcraft nets
+$ wiringcraft-cli nets
 net1: -S1:14 -K1:A1
 24V: -S1:13 -K1:13
 net3: -K1:14 -P1:X1
@@ -111,7 +111,7 @@ as for the wires to 0V and 24V above. Esc cancels.
 ## 6. Run the check
 
 ```console
-$ wiringcraft check --all
+$ wiringcraft-cli check --all
 note    -K1 has no part
 note    -P1 has no part
 note    -S1 has no part
@@ -128,13 +128,13 @@ In the app: Check (Ctrl+E).
 Give each device a part from the library and a short description:
 
 ```console
-$ wiringcraft device -S1 --part example.ex-pb-grn-no --description "Start"
-$ wiringcraft device -K1 --part example.ex-ct-9-24dc --description "Lamp relay"
-$ wiringcraft device -P1 --part example.ex-lamp-24-gn --description "Running"
-$ wiringcraft device -P1
+$ wiringcraft-cli device -S1 --part example.ex-pb-grn-no --description "Start"
+$ wiringcraft-cli device -K1 --part example.ex-ct-9-24dc --description "Lamp relay"
+$ wiringcraft-cli device -P1 --part example.ex-lamp-24-gn --description "Running"
+$ wiringcraft-cli device -P1
 part         example.ex-lamp-24-gn
 description  Running
-$ wiringcraft check --all
+$ wiringcraft-cli check --all
 0 errors, 0 warnings, 0 notes
 ```
 
@@ -146,7 +146,7 @@ In the app: select the symbol and pick the part under Part in the properties on 
 ## 8. Print a report
 
 ```console
-$ wiringcraft report parts
+$ wiringcraft-cli report parts
 Parts list
 Pos  Qty  Manufacturer  Order number   Description                                                        Devices
 ---  ---  ------------  -------------  -----------------------------------------------------------------  -------
@@ -168,7 +168,7 @@ of the next version. The folder must exist.
 
 ```console
 $ mkdir -p export
-$ wiringcraft pdf export/lamp-test.pdf --report parts
+$ wiringcraft-cli pdf export/lamp-test.pdf --report parts
 wrote export/lamp-test.pdf (3 pages)
 ```
 
@@ -180,7 +180,7 @@ In the app: PDF (Ctrl+P).
 ## 10. Commit a version
 
 ```console
-$ wiringcraft vcs changes
+$ wiringcraft-cli vcs changes
 devices.json changed
 library.lock changed
 project.toml changed
@@ -188,9 +188,9 @@ page 2 added (Control circuit)
 vendor/parts/example.ex-ct-9-24dc.json added
 ...
 vendor/symbols/wc.lamp.json added
-$ wiringcraft vcs commit -m "Control circuit with start button, relay and lamp"
+$ wiringcraft-cli vcs commit -m "Control circuit with start button, relay and lamp"
 673a2bbd5f
-$ wiringcraft vcs log
+$ wiringcraft-cli vcs log
 ◉  673a2bb [main] Control circuit with start button, relay and lamp
 ●  530eb20 New project
 ```
@@ -202,6 +202,6 @@ In the app: Commit (Ctrl+K).
 
 ## Next steps
 
-- `wiringcraft --help` lists every command, and `wiringcraft <command> --help` its options.
+- `wiringcraft-cli --help` lists every command, and `wiringcraft-cli <command> --help` its options.
 - `examples/demo.sh` builds a larger motor starter over two pages, with terminals and a cable.
 - To open the project in the desktop app: `cargo run -p wc-app -- path/to/lamp-test`.

@@ -1,4 +1,4 @@
-//! `wiringcraft macro`: listing, showing and editing macros and placing one with a chosen value set,
+//! `wiringcraft-cli macro`: listing, showing and editing macros and placing one with a chosen value set,
 //! run as a program.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -37,7 +37,7 @@ const STARTER: &str = r#"{
 fn a_macro_is_placed_with_the_chosen_value_set() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -192,7 +192,7 @@ fn a_macro_is_placed_with_the_chosen_value_set() -> TestResult {
 fn a_retry_after_a_failed_placement_pins_every_symbol() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -246,7 +246,7 @@ fn a_retry_after_a_failed_placement_pins_every_symbol() -> TestResult {
 fn placing_a_macro_copies_and_pins_the_parts_its_devices_name() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -332,7 +332,7 @@ fn placing_a_macro_copies_and_pins_the_parts_its_devices_name() -> TestResult {
 fn a_part_id_that_differs_only_in_case_from_a_pinned_one_is_refused() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -410,7 +410,7 @@ fn a_part_id_that_differs_only_in_case_from_a_pinned_one_is_refused() -> TestRes
 fn a_project_macro_is_shown_and_edited_and_a_library_one_is_not() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -564,7 +564,7 @@ fn an_unreadable_macro_file_is_named_escaped() -> TestResult {
     let tmp = tempfile::tempdir()?;
     // Linux allows control characters in a folder name.
     let dir = tmp.path().join("p\u{1b}[2J");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -585,7 +585,7 @@ fn an_unreadable_macro_file_is_named_escaped() -> TestResult {
 fn a_table_generates_pages_with_one_macro_copy_per_row() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -831,7 +831,7 @@ fn a_table_whose_rows_share_parts_takes_them_as_row_by_row() -> TestResult {
     use wc_core::lock::ItemKind;
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -937,7 +937,7 @@ fn a_table_whose_rows_share_parts_takes_them_as_row_by_row() -> TestResult {
 fn a_generation_whose_save_fails_leaves_the_project_as_it_was() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1005,7 +1005,7 @@ fn a_generation_keeps_a_part_name_that_is_no_file_name() -> TestResult {
     // the device's part name instead of refusing the whole table.
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1041,7 +1041,7 @@ fn a_generation_whose_save_fails_takes_back_a_new_black_box_symbol_copy() -> Tes
     // after a failed save it must end as it was before the run, absent.
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1082,7 +1082,7 @@ fn a_generation_whose_save_fails_takes_back_a_new_black_box_symbol_copy() -> Tes
 fn a_generation_refuses_project_files_that_are_links() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1123,7 +1123,7 @@ fn a_generation_refuses_project_files_that_are_links() -> TestResult {
 fn a_generation_refuses_a_pages_folder_that_is_a_link() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1193,7 +1193,7 @@ fn a_generation_refuses_a_pages_folder_that_is_a_link() -> TestResult {
 fn a_generation_refuses_a_symbol_copy_that_is_a_dangling_link() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1232,7 +1232,7 @@ fn a_generation_refuses_a_symbol_copy_that_is_a_dangling_link() -> TestResult {
 fn a_table_cut_short_inside_a_quoted_cell_places_nothing() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1292,7 +1292,7 @@ fn project_with_a_pair_macro(
     second: &str,
 ) -> Result<(std::path::PathBuf, std::path::PathBuf), Box<dyn std::error::Error>> {
     let dir = tmp.join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1428,7 +1428,7 @@ fn a_placement_refuses_project_files_that_are_links() -> TestResult {
 
 /// How many times one run of `args` opened the library, as the program reports it.
 fn library_opens(dir: &Path, args: &[&str]) -> Result<usize, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -1450,7 +1450,7 @@ fn library_opens(dir: &Path, args: &[&str]) -> Result<usize, String> {
 fn a_macro_run_opens_the_library_once() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1501,7 +1501,7 @@ fn a_macro_run_opens_the_library_once() -> TestResult {
 fn joined_copies_get_a_wire_between_their_rails() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -1581,7 +1581,7 @@ fn joined_copies_get_a_wire_between_their_rails() -> TestResult {
 fn a_page_is_saved_as_a_macro_and_placed_again() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

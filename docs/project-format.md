@@ -1,7 +1,7 @@
 # Project folder format
 
 A WiringCraft project is a plain folder of text files: TOML for settings and JSON for drawings.
-It is made to live in git. `wiringcraft new` creates the folder and makes it a git repository
+It is made to live in git. `wiringcraft-cli new` creates the folder and makes it a git repository
 (`--no-git` leaves that out).
 
 ## Layout
@@ -19,17 +19,17 @@ my-project/
   macros/<id>.json                  the project's own macros
   translations.toml                 translation dictionary
   pictures/                         the logo and other pictures
-  .gitattributes, .gitignore        written by `wiringcraft new` unless --no-git
+  .gitattributes, .gitignore        written by `wiringcraft-cli new` unless --no-git
 ```
 
 Only `project.toml` is needed. A missing `devices.json` or `library.lock` reads as empty, and a
 missing folder as one with nothing in it. A new project made without `--template` has `project.toml`, `devices.json`,
 `library.lock` and the cover page `pages/p0001.page.json`, plus the two git files when
-`wiringcraft new` sets up git (not with `--no-git`; a later plain `git init` does not add them). The other files
+`wiringcraft-cli new` sets up git (not with `--no-git`; a later plain `git init` does not add them). The other files
 and folders appear when something is first put in them. A project made with `--template` instead
 starts with a copy of everything in the base project except its `.git` and `comments/` folders:
 its pages rather than `p0001`, and its own `.gitignore` and `.gitattributes` if it has them, even
-with `--no-git`. `wiringcraft new` then adds either git file only where the copy has none.
+with `--no-git`. `wiringcraft-cli new` then adds either git file only where the copy has none.
 
 ## project.toml
 
@@ -229,7 +229,7 @@ such as `pictures/logo.png`. A different picture of the same name gets a new nam
 
 ## Files that are not part of the project
 
-- `.wiringcraft.lock`: locked while a `wiringcraft` command works on the project, so commands
+- `.wiringcraft.lock`: locked while a `wiringcraft-cli` command works on the project, so commands
   take turns. The lock is best effort: when it cannot be opened or taken, the command prints a
   warning and runs without it, so do not run another command on the project until it is done.
   The new project's `.gitignore` lists it, and in a repository whose `.gitignore` does not, the
@@ -240,7 +240,7 @@ such as `pictures/logo.png`. A different picture of the same name gets a new nam
 - `*.tmp`: staging files of a write in progress.
 - `export/`: listed in `.gitignore` as generated output.
 - `.box-edit.journal`: kept while `box-edit` writes. One left behind means a run stopped half
-  way, and the next `wiringcraft` command in the project puts the files back from it.
+  way, and the next `wiringcraft-cli` command in the project puts the files back from it.
 
 The `.gitignore` of a new project:
 

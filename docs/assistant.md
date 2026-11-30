@@ -93,7 +93,7 @@ With your Claude login:
 
 With an API key, WiringCraft talks to the Anthropic API itself and runs the tools in the app;
 Claude Code and its connector are not started. The `run_command` tool still starts the
-`wiringcraft` command-line program for the command it runs.
+`wiringcraft-cli` command-line program for the command it runs.
 
 ## Tools
 
@@ -150,7 +150,7 @@ them show on the canvas as they happen.
 | `undo` | Undo or redo the last change. |
 | `open_project` | Open a project folder, or create a new one. |
 | `run_action` | Run any toolbar or menu command by name, as if the user clicked it. |
-| `run_command` | Run a `wiringcraft` command-line command on the open project. |
+| `run_command` | Run a `wiringcraft-cli` command-line command on the open project. |
 | `todo` | Search WiringCraft's todo list, or file a problem, function request or missing item. |
 
 The connections are in `crates/wc-agent`: `acp.rs` for Claude Code, `bridge.rs` for the tool

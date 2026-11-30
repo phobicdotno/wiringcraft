@@ -1,4 +1,4 @@
-//! `wiringcraft panel step`, run as a program so the warning about guessed depths is read from
+//! `wiringcraft-cli panel step`, run as a program so the warning about guessed depths is read from
 //! stderr.
 
 use std::path::Path;
@@ -8,7 +8,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The program's stdout and stderr, each on its own; an error when it fails.
 fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -24,7 +24,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<(String, String), Box<dyn std::error
 fn devices_without_a_depth_are_named_in_a_warning() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -61,7 +61,7 @@ fn devices_without_a_depth_are_named_in_a_warning() -> TestResult {
 fn arrange_names_a_device_whose_part_copy_cannot_be_read() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

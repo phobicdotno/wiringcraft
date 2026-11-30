@@ -10,7 +10,7 @@ not in it.
 From the command line:
 
 ```
-$ wiringcraft aml plant.aml
+$ wiringcraft-cli aml plant.aml
 warning: 2 connected pin(s) on symbols without a tag were left out
 wrote plant.aml: 9 devices, 13 connections
 ```
@@ -78,7 +78,7 @@ auxiliary contacts of `-K1` both have pins `13` and `14`, so both potentials end
 
 ## Connections
 
-Connections are built per potential, the same potentials `wiringcraft nets` lists (wires,
+Connections are built per potential, the same potentials `wiringcraft-cli nets` lists (wires,
 interruption points with the same tag, and jumpers between terminals). The device pins of one
 potential are sorted by `tag:pin` and joined as a chain: the first to the second, the second to
 the third, and so on. Each `InternalLink` is named after the potential: its name when it has
@@ -113,7 +113,7 @@ devices by `ReferenceDesignation` (or the element name), not by ID.
 
 ## Warnings
 
-- `symbol <id> has no vendored copy (run `wiringcraft lib lock`)`: the symbol is not in the
+- `symbol <id> has no vendored copy (run `wiringcraft-cli lib lock`)`: the symbol is not in the
   project's library copy, so its pins are not written. Only the CLI prints this.
 - `<n> connected pin(s) on symbols without a tag were left out`: wired pins on untagged symbols
   (such as a PE rail symbol). The app shows the same note after its export message.
@@ -123,5 +123,5 @@ line. The app reports `Exported <n> devices and <n> connections to <file>`.
 
 ## Reading it back
 
-`wiringcraft import aml <file>` (the AutomationML import in the app's File menu) reads an AutomationML file
+`wiringcraft-cli import aml <file>` (the AutomationML import in the app's File menu) reads an AutomationML file
 as overview pages. See [docs/plc.md](plc.md) for the PLC side of the export.

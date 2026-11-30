@@ -37,7 +37,7 @@ Start the app from a terminal to see these lines.
 
 ## A DWG drawing does not import
 
-`wiringcraft import page-dwg` (and the app's import) first reads the file with WiringCraft's own
+`wiringcraft-cli import page-dwg` (and the app's import) first reads the file with WiringCraft's own
 DWG reader, which reads AutoCAD 2004, 2007, 2010, 2013 and 2018 drawings. A file it refuses is
 handed to a converter that turns it into DXF. With no converter installed you get both reasons:
 
@@ -56,7 +56,7 @@ What to do:
   `WIRINGCRAFT_DWG2DXF did not produce a DXF`.
 
 A file that is not a DWG drawing at all is refused with
-`not a DWG drawing (it does not start with a version)`. `wiringcraft inspect` lists DWG files in
+`not a DWG drawing (it does not start with a version)`. `wiringcraft-cli inspect` lists DWG files in
 an archive as `DWG drawing (needs a converter)`.
 
 ## The assistant cannot connect
@@ -107,14 +107,14 @@ error: Symbol "iec.contactor.coil" is not in any library source
 ```
 
 The project's library sources have no symbol (or part) with that id. Check the id with
-`wiringcraft lib search <text>`, which lists each item with the source it comes from. A project
-made with `wiringcraft new` has no library sources; add one with
-`wiringcraft lib add <name> folder <path>` (or `git <url>`), for example the `library` folder
+`wiringcraft-cli lib search <text>`, which lists each item with the source it comes from. A project
+made with `wiringcraft-cli new` has no library sources; add one with
+`wiringcraft-cli lib add <name> folder <path>` (or `git <url>`), for example the `library` folder
 that comes with WiringCraft (its symbol ids start with `wc.`, such as `wc.coil`). A blank project made in the app gets
 the starter library that ships next to the app, when there is one.
 
-If `wiringcraft check` reports `symbol <id> is missing from the project's library copy`, the
-project's `vendor/` copy is gone or unreadable; `wiringcraft lib lock` writes it again.
+If `wiringcraft-cli check` reports `symbol <id> is missing from the project's library copy`, the
+project's `vendor/` copy is gone or unreadable; `wiringcraft-cli lib lock` writes it again.
 
 ## A command says it is waiting for another command
 
@@ -124,7 +124,7 @@ waiting for another wiringcraft command on this project to finish
 
 Command-line commands take turns on a project through the lock file `.wiringcraft.lock` in the
 project folder. The second command waits until the first one ends, then runs. If it keeps
-waiting, another `wiringcraft` process is still working on that project (a script, a git hook, a
+waiting, another `wiringcraft-cli` process is still working on that project (a script, a git hook, a
 command in another terminal): let it finish or stop it. The lock is released when the process
 ends, even by a crash, so a left-over `.wiringcraft.lock` file does not block anything and need
 not be deleted. It is left out of git.
@@ -148,28 +148,28 @@ drop.
 
 ## Git is not available
 
-Projects are git repositories, and `wiringcraft new` and every `wiringcraft vcs` command run the
+Projects are git repositories, and `wiringcraft-cli new` and every `wiringcraft-cli vcs` command run the
 `git` program. Without git on the `PATH`:
 
 ```
 error: cannot run git: No such file or directory (os error 2)
 ```
 
-Install git and make sure `git --version` works in the same terminal. `wiringcraft new` has
+Install git and make sure `git --version` works in the same terminal. `wiringcraft-cli new` has
 already written the project files when it reports this, so running `new` again says
-`<folder> already holds a project`; run `wiringcraft -C <folder> vcs init` once git is installed
-instead. `wiringcraft new --no-git` makes a project without a repository. Commits work without a
+`<folder> already holds a project`; run `wiringcraft-cli -C <folder> vcs init` once git is installed
+instead. `wiringcraft-cli new --no-git` makes a project without a repository. Commits work without a
 git identity configured: WiringCraft then commits as `WiringCraft <wiringcraft@localhost>`.
 
 ## No project in the folder
 
 ```
-error: no WiringCraft project in <folder> (no project.toml): use -C <folder> or create one with wiringcraft new <folder>
+error: no WiringCraft project in <folder> (no project.toml): use -C <folder> or create one with wiringcraft-cli new <folder>
 ```
 
 The command ran in a folder without `project.toml`. Pass the project folder with `-C <folder>`
 (after a subcommand that takes a device tag, write `-C <folder>` with a space, since an attached
-`-C<folder>` is read as a tag), or create a project with `wiringcraft new <folder>`.
+`-C<folder>` is read as a tag), or create a project with `wiringcraft-cli new <folder>`.
 
 ## The file picker does not open (Linux)
 

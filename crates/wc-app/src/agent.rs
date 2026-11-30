@@ -6,7 +6,7 @@
 //! Coverage: the tools below edit everything the editor edits (symbols, wires, graphics, pages,
 //! devices, project properties, comments, macros, panel layouts), run every checker, report,
 //! export and version command, `run_action` triggers any toolbar or menu command, and
-//! `run_command` runs any `wiringcraft` command-line command (imports, PLC variable lists,
+//! `run_command` runs any `wiringcraft-cli` command-line command (imports, PLC variable lists,
 //! STEP export, library sources, merges, ...) on the open project.
 
 use std::collections::{BTreeMap, HashMap};
@@ -54,7 +54,7 @@ How to work:
 - Start by calling get_state to see the project and current page, unless you already know them. Use get_page \
 to see what is drawn, find_symbols / find_parts to find library items.
 - Make the change with the specific tools. Prefer them over edit_page_json, which is for bulk changes the others \
-cannot do. run_command runs the wiringcraft command line for everything else (imports, PLC variable lists, panel \
+cannot do. run_command runs the wiringcraft-cli command line for everything else (imports, PLC variable lists, panel \
 STEP export, library sources, branches and merges); run it with [\"--help\"] or [\"<command>\", \"--help\"] to \
 see the options.
 - After drawing, check your work: get_page to confirm positions, run_check for open pins, shorts and missing coils, \
@@ -663,7 +663,7 @@ pub fn specs() -> Vec<Value> {
         ),
         tool(
             "run_command",
-            "Run a wiringcraft command-line command on the open project (unsaved changes are saved first, and the project is reloaded after). Covers everything. \
+            "Run a wiringcraft-cli command on the open project (unsaved changes are saved first, and the project is reloaded after). Covers everything. \
              Project and pages: new (a project folder, --template), page (add, list, remove, renumber, overview, graphic, report, size, cover, fields), template (show, columns, reset: frame columns and title block), logo (show, set, remove), location (list, set, remove). \
              Drawing: place, box (a black box with connection points, --pin name:side:offset), box-edit (resize a black box, rename or move its points), wire, wire-set (change wires by id: number, potential, cable, section, colour, type, end treatments), potential-spec (wire values by potential: list, set, remove, apply), delete (symbols and wires by id), device (part, description), number-wires, macro (list, place, show, edit: a project macro's placeholders and value sets), find (text in pages, --replace, --match-case). \
              Terminals: strip (list, order, move, spare, unspare, level), jumper (add, remove, part, list). \
@@ -1409,7 +1409,7 @@ impl wc_agent::Tools for AppTools<'_> {
             },
             "set_device" => format!("Set device {}", s(input, "tag").unwrap_or_default()),
             "run_action" => format!("Ran {}", s(input, "action").unwrap_or_default()),
-            "run_command" => format!("wiringcraft {}", strings(input, "args").join(" ")),
+            "run_command" => format!("wiringcraft-cli {}", strings(input, "args").join(" ")),
             "comments" | "macros" | "panels" | "library" | "versions" | "jumpers" | "strips" | "report_layouts" => {
                 format!("{name}: {}", s(input, "action").unwrap_or_default())
             }
@@ -3600,7 +3600,7 @@ impl App {
             wc_report::build_builtin(kind, &inputs).columns
         };
         // What wc_report warns about the project's report layouts (as `wc_report` and
-        // `wiringcraft report` name it), and which of those are about `kind`.
+        // `wiringcraft-cli report` name it), and which of those are about `kind`.
         let all_warnings = |open: &crate::state::Open| -> Vec<String> {
             let inputs = wc_report::Inputs {
                 project: &open.project,
@@ -3923,7 +3923,7 @@ impl App {
         Ok("Opened the filled-in form in the user's browser; it is on the todo list once they press Submit.".into())
     }
 
-    /// Save the project, then start the `wiringcraft` command on a worker thread.
+    /// Save the project, then start the `wiringcraft-cli` command on a worker thread.
     fn command_start(&mut self, v: &Value) -> Result<Pending, String> {
         let args = strings(v, "args");
         if args.is_empty() {
@@ -4120,13 +4120,13 @@ fn find_macro(open: &Open, name: &str) -> Result<crate::state::MacroEntry, Strin
         .ok_or_else(|| format!("No macro {name:?}."))
 }
 
-/// Why the `wiringcraft` command `args` does not run on the project folder `dir` while others
+/// Why the `wiringcraft-cli` command `args` does not run on the project folder `dir` while others
 /// hold pages (`held`, page id to name): it may change the project, or it names a path into the
 /// project folder (an export written over a page). `None` when it runs: nobody holds a page, or
 /// it only reads the project.
 ///
 /// `cwd` is the folder the command runs in, which relative paths are taken from.
-/// Whether `wiringcraft <args>` sets or removes a translation (`translations set`/`remove`,
+/// Whether `wiringcraft-cli <args>` sets or removes a translation (`translations set`/`remove`,
 /// also with `--lang` before the subcommand).
 fn edits_translations(args: &[String]) -> bool {
     // The command's own words, without options and the values of the options that take one
@@ -4184,7 +4184,7 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     };
     if !reads || has("-C") || has("--project") {
         return Some(format!(
-            "`wiringcraft {}` is not run while {who} has a page open in the shared session: the command line \
+            "`wiringcraft-cli {}` is not run while {who} has a page open in the shared session: the command line \
              writes the project folder directly, also pages that are read-only here. Make the change with the \
              drawing tools, or run it once they have left the page.",
             args.join(" ")
@@ -4213,7 +4213,7 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     // When that cannot be told, the command is not run from there either.
     if more && project.holds(cwd).unwrap_or(true) {
         return Some(format!(
-            "`wiringcraft {}` is not run while {who} has a page open in the shared session: this program runs \
+            "`wiringcraft-cli {}` is not run while {who} has a page open in the shared session: this program runs \
              from inside the project folder, so an output file could land on a page. Start it from another folder.",
             args.join(" ")
         ));
@@ -4320,13 +4320,13 @@ impl Guarded {
     }
 }
 
-/// The `wiringcraft` command-line program: `WIRINGCRAFT_CLI`, then next to this program, then
+/// The `wiringcraft-cli` command-line program: `WIRINGCRAFT_CLI`, then next to this program, then
 /// on the PATH.
 fn cli_path() -> PathBuf {
     if let Some(p) = std::env::var_os("WIRINGCRAFT_CLI") {
         return PathBuf::from(p);
     }
-    let name = format!("wiringcraft{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("wiringcraft-cli{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join(&name)))
@@ -9461,7 +9461,7 @@ mod tests {
         // As `command_start` leaves it when the command starts.
         open.before_translations_command();
         a.assistant.command_base = Some((open.dir.clone(), open.project.clone()));
-        // What `wiringcraft translations set` does on disk.
+        // What `wiringcraft-cli translations set` does on disk.
         assert!(set_translation(&dir, "Pumps", "nb", "Pumper").unwrap());
         a.command_finish(Ok("Done.".into())).unwrap();
         let open = a.open.as_mut().unwrap();
@@ -10687,7 +10687,7 @@ mod tests {
             .to_owned();
         let symbol_id = page2(&a).symbol(&id).unwrap().symbol.clone();
         let dir = a.open.as_ref().unwrap().dir.clone();
-        // `wiringcraft box-edit` resizes the box while the project is open.
+        // `wiringcraft-cli box-edit` resizes the box while the project is open.
         let pins = [wc_core::BoxPin {
             name: "IN".into(),
             side: wc_core::BoxSide::Left,
@@ -11591,7 +11591,7 @@ mod tests {
         assert!(!open.can_undo());
     }
 
-    /// Runs when `WIRINGCRAFT_CLI` points at a built `wiringcraft` program.
+    /// Runs when `WIRINGCRAFT_CLI` points at a built `wiringcraft-cli` program.
     #[test]
     fn todo_requests_open_the_filled_in_form_without_the_go_ahead() {
         let (_tmp, mut a) = app(vec![]);
@@ -12070,7 +12070,7 @@ mod tests {
         a.open.as_ref()?.project.meta.title_block.get("customer").cloned()
     }
 
-    /// The command writes a customer into the project on disk, as `wiringcraft` would.
+    /// The command writes a customer into the project on disk, as `wiringcraft-cli` would.
     fn command_writes_customer(a: &App, name: &str) {
         let mut disk = Open::load(&a.open.as_ref().unwrap().dir).unwrap();
         disk.project.meta.title_block.insert("customer".into(), name.into());

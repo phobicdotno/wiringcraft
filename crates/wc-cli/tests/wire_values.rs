@@ -1,4 +1,4 @@
-//! `wiringcraft wire --number/--potential`, run as a program: the values are saved trimmed,
+//! `wiringcraft-cli wire --number/--potential`, run as a program: the values are saved trimmed,
 //! and a blank one is left out, as the app's wire panel and the assistant keep them.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -23,7 +23,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn wire_number_and_potential_are_trimmed_and_blank_ones_left_out() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

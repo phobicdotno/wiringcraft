@@ -1,5 +1,5 @@
 //! Schematic pages generated from a table: one copy of a macro per row, each row's cells filling
-//! the macro's placeholders (`wiringcraft macro generate`).
+//! the macro's placeholders (`wiringcraft-cli macro generate`).
 //!
 //! The table's first row names its columns. A column named like a declared placeholder (case
 //! ignored) fills it; a column [`SET_COLUMN`] picks the row's value set, unless the macro

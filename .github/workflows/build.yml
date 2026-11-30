@@ -1,5 +1,5 @@
 # Release builds to download and try: the app (`wiringcraft-app`) and the command line
-# (`wiringcraft`) for Windows, Linux and macOS, one download per system on the run's page under
+# (`wiringcraft-cli`) for Windows, Linux and macOS, one download per system on the run's page under
 # "Artifacts". Linux and macOS hold a .tar.gz inside, because the artifact zip drops the
 # executable bit and the programs would not start without `chmod +x`. Runs on every push to main, on pull requests, and on demand (Actions > Build > Run
 # workflow). Install packages come from release.yml (#47).
@@ -45,15 +45,15 @@ jobs:
         run: |
           d="wiringcraft-${{ matrix.name }}"
           mkdir -p "$d"
-          cp "target/release/wiringcraft${{ matrix.exe }}" "target/release/wiringcraft-app${{ matrix.exe }}" "$d/"
+          cp "target/release/wiringcraft-cli${{ matrix.exe }}" "target/release/wiringcraft-app${{ matrix.exe }}" "$d/"
           cp README.md LICENSE-MIT LICENSE-APACHE DISCLAIMER.md "$d/"
           cp -r library "$d/"
-          "$d/wiringcraft${{ matrix.exe }}" --version
+          "$d/wiringcraft-cli${{ matrix.exe }}" --version
           if [ -z "${{ matrix.exe }}" ]; then
             tar -czf "$d.tar.gz" "$d"
             rm -rf "$d" && mkdir check && tar -xzf "$d.tar.gz" -C check
-            test -x "check/$d/wiringcraft" && test -x "check/$d/wiringcraft-app"
-            "check/$d/wiringcraft" --version
+            test -x "check/$d/wiringcraft-cli" && test -x "check/$d/wiringcraft-app"
+            "check/$d/wiringcraft-cli" --version
             echo "upload=$d.tar.gz" >> "$GITHUB_OUTPUT"
           else
             echo "upload=$d" >> "$GITHUB_OUTPUT"

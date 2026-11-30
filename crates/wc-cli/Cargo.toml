@@ -8,7 +8,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "wiringcraft"
+name = "wiringcraft-cli"
 path = "src/main.rs"
 
 [dependencies]

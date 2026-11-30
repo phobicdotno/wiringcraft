@@ -4,7 +4,7 @@ WiringCraft has three ways to reuse work: macros (a group of symbols and wires y
 and again), base projects (a whole project you start new projects from) and the page template
 (the frame and title block every page is drawn on, with the project logo). This page explains
 how each one works. The commands are listed in
-[docs/cli/library-and-macros.md](cli/library-and-macros.md); `wiringcraft <command> --help`
+[docs/cli/library-and-macros.md](cli/library-and-macros.md); `wiringcraft-cli <command> --help`
 gives the same.
 
 ## Macros
@@ -89,13 +89,13 @@ An example, with a project macro `relay` whose coil description is `Relay {{coil
 wire cross-section is `{{section}}`:
 
 ```
-$ wiringcraft macro list
+$ wiringcraft-cli macro list
 project	relay	Relay with feed  [fine, heavy]
-$ wiringcraft macro place p2 relay --at 100,50
+$ wiringcraft-cli macro place p2 relay --at 100,50
 error: macro Relay with feed: choose a value set: fine, heavy
-$ wiringcraft macro place p2 relay --at 100,50 --set heavy
+$ wiringcraft-cli macro place p2 relay --at 100,50 --set heavy
 s2 w2
-$ wiringcraft device -C . -K2
+$ wiringcraft-cli device -C . -K2
 part         -
 description  Relay 230 V AC
 ```
@@ -104,7 +104,7 @@ The macro was drawn with `-K1`; it was placed as `-K2` because the page already 
 
 ### Pages from a table
 
-A table can drive a macro: `wiringcraft macro generate <macro> --table motors.csv` places one
+A table can drive a macro: `wiringcraft-cli macro generate <macro> --table motors.csv` places one
 copy per row, each row's cells filling the placeholders (a column `set` picks the value set,
 a column `page` titles the pages, unless the macro has placeholders of those names), on new
 pages. In the app, Insert > Macro lists the macros with a From table… button: it asks for
@@ -126,7 +126,7 @@ from, usually a company's standard: its settings, title-block fields, page templ
 standard pages, library sources, logo and macros.
 
 ```
-wiringcraft new /work/pump-station --name "Pump station" --template /work/base-project
+wiringcraft-cli new /work/pump-station --name "Pump station" --template /work/base-project
 ```
 
 `--template` takes a project folder or a git repository URL. Everything in the base project is
@@ -163,12 +163,12 @@ fields (`page fields`, such as revision or date), which win over the project's o
 
 The template is stored under `[template]` in `project.toml`. A project without it draws the
 built-in layout, so the section is only written once you change the layout. Edit it in the app
-with Page template, or see it with `wiringcraft template show`. To share a title block between
+with Page template, or see it with `wiringcraft-cli template show`. To share a title block between
 projects, keep it in a base project.
 
 ### Logo
 
-A project has at most one logo, a PNG or JPEG file. `wiringcraft logo set <file>` (or the
+A project has at most one logo, a PNG or JPEG file. `wiringcraft-cli logo set <file>` (or the
 Cover page properties in the app) copies it into the project's `pictures` folder. The logo is
 drawn in the title-block box marked as the logo box on every page (the built-in layout has one at
 the right), and larger on the cover page, where you put it. Removing the logo takes it off the

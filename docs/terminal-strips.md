@@ -26,7 +26,7 @@ terminal plan and the strip editor list each terminal once, from the schematic p
 By default a strip's terminals are in number order. Numbers sort by their value, so `2` comes
 before `10`, and strips sort the same way (`-X2` before `-X10`).
 
-The terminal strip editor (Terminal strips in the app, `wiringcraft strip` on the command line)
+The terminal strip editor (Terminal strips in the app, `wiringcraft-cli strip` on the command line)
 can put the terminals in another order on the rail. That order is kept in a `[[strip]]` table in
 `project.toml`. Terminals drawn after the order was set follow at the end in number order. Going
 back to an empty order returns the strip to number order.
@@ -75,13 +75,13 @@ with its strip and terminal numbers.
 
 On the schematic pages and in the PDF a jumper is drawn as a bar through its terminals on that
 page, in number order, with a dot on each. When terminals are renamed, renumbered or moved, the
-jumper follows them; a deleted terminal leaves its jumper. `wiringcraft check` reports a jumper
+jumper follows them; a deleted terminal leaves its jumper. `wiringcraft-cli check` reports a jumper
 that names a terminal drawn nowhere.
 
 ## How the terminal plan is built
 
-The terminal plan is the `terminals` report: `wiringcraft report terminals` prints it, and
-`wiringcraft pdf out.pdf --report terminals` adds it to the PDF as table pages. It is built like
+The terminal plan is the `terminals` report: `wiringcraft-cli report terminals` prints it, and
+`wiringcraft-cli pdf out.pdf --report terminals` adds it to the PDF as table pages. It is built like
 this:
 
 1. Every terminal on the schematic pages is found and given its strip and number as above.
@@ -98,7 +98,7 @@ this:
    - **Level**: its level on a multi-level terminal, empty for a single-level terminal.
 
 The columns, sorting and grouping of the report can be changed with a report layout
-(`wiringcraft report-layout`).
+(`wiringcraft-cli report-layout`).
 
 ## Example
 
@@ -108,18 +108,18 @@ change the numbers the two `-X1` terminals get). `place` prints each symbol's id
 `wire` uses those ids; on a page that already has symbols, use the ids `place` printed:
 
 ```sh
-wiringcraft place p2 wc.terminal --at 40,60 --tag "-X1.1"
-wiringcraft place p2 wc.terminal --at 60,60 --tag "-X1.2"
-wiringcraft place p2 wc.terminal --at 80,60 --tag "-X1"
-wiringcraft place p2 wc.terminal --at 100,60 --tag "-X1.10"
-wiringcraft place p2 wc.terminal --at 120,60 --tag "-X1"
-wiringcraft place p2 wc.lamp --at 40,120 --tag -P1
-wiringcraft wire p2 s1:2 s6:X1
-wiringcraft jumper add -X1 1 2
-wiringcraft strip spare -X1 S1 --after 2
-wiringcraft strip move -X1 12 1
-wiringcraft strip level -X1 11 2
-wiringcraft strip list
+wiringcraft-cli place p2 wc.terminal --at 40,60 --tag "-X1.1"
+wiringcraft-cli place p2 wc.terminal --at 60,60 --tag "-X1.2"
+wiringcraft-cli place p2 wc.terminal --at 80,60 --tag "-X1"
+wiringcraft-cli place p2 wc.terminal --at 100,60 --tag "-X1.10"
+wiringcraft-cli place p2 wc.terminal --at 120,60 --tag "-X1"
+wiringcraft-cli place p2 wc.lamp --at 40,120 --tag -P1
+wiringcraft-cli wire p2 s1:2 s6:X1
+wiringcraft-cli jumper add -X1 1 2
+wiringcraft-cli strip spare -X1 S1 --after 2
+wiringcraft-cli strip move -X1 12 1
+wiringcraft-cli strip level -X1 11 2
+wiringcraft-cli strip list
 ```
 
 ```text
@@ -127,7 +127,7 @@ wiringcraft strip list
 ```
 
 ```sh
-wiringcraft report terminals
+wiringcraft-cli report terminals
 ```
 
 ```text

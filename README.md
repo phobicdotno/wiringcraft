@@ -10,7 +10,7 @@ wires and potentials, terminal strips, cables and reports) and rebuilds the plum
 - **The library is versioned.** Every symbol and part has a content hash; a project pins the exact
   versions it uses in `library.lock` and keeps a copy in `vendor/`, so it opens offline and never
   changes underneath you. Updates are shown as a before/after list you accept item by item.
-- **Everything is scriptable** through the `wiringcraft` command line.
+- **Everything is scriptable** through the `wiringcraft-cli` command line.
 
 ## Status
 
@@ -29,7 +29,7 @@ See the feature list for the full plan.
 | `wc-vcs` | git versioning, subway-map history, schematic change lists |
 | `wc-agent` | the live AI assistant: Claude Code connection (your login), tool bridge, API client |
 | `wc-share` | shared work sessions: join approval, page locks, one commit per change, TCP transport, network discovery; used by the app's Share session and Join session |
-| `wc-cli` | the `wiringcraft` command |
+| `wc-cli` | the `wiringcraft-cli` command |
 | `wc-app` | the desktop editor (`wiringcraft-app`) |
 
 ## Desktop app
@@ -63,7 +63,7 @@ New devices get the next free tag, with the function and location used on that p
 Versions → Commit / Branch / History records versions and shows the subway map.
 File → Import brings in EPLAN, SolidWorks Electrical, AutomationML, DWG, PDF and archive
 projects and EDZ, BMEcat and CSV parts through the system file picker, with the same import
-code as `wiringcraft import`.
+code as `wiringcraft-cli import`.
 
 ### Assistant
 
@@ -71,7 +71,7 @@ View → Assistant (Ctrl+J, or the speech-bubble button at the end of the toolba
 where you tell Claude what to draw or change in plain words. It works in the open project while
 you watch: places symbols, draws wires, edits pages, devices, parts, panel layouts and comments,
 runs checks, reports and exports, records versions, and can run any toolbar command and any
-`wiringcraft` command-line command (imports, PLC variable lists, STEP export, merges ...).
+`wiringcraft-cli` command-line command (imports, PLC variable lists, STEP export, merges ...).
 Everything it changes in one turn is a single undo step (Ctrl+Z).
 
 By default it uses your own Claude login, the same way as SolidCraft: WiringCraft starts
@@ -107,10 +107,13 @@ The connections are in `crates/wc-agent`
 Install packages are attached to each [GitHub release](https://github.com/phobicdotno/wiringcraft/releases):
 
 - **Windows:** `wiringcraft-<version>-windows-x64-setup.exe`. It installs for the current user and
-  adds a Start menu entry and the `wiringcraft` command.
+  adds a Start menu entry and the `wiringcraft-cli` command.
 - **Linux:** `wiringcraft-<version>-linux-amd64.deb`. Install it with `sudo apt install ./<file>.deb`.
 - **macOS:** `wiringcraft-<version>-macos-universal.dmg`. Drag WiringCraft to Applications. The
-  command line program is `/Applications/WiringCraft.app/Contents/MacOS/wiringcraft`.
+  command line program is `/Applications/WiringCraft.app/Contents/MacOS/wiringcraft-cli`.
+
+The command-line program is now called `wiringcraft-cli` (`wiringcraft-cli.exe` on
+Windows); it was `wiringcraft` before.
 
 The packages are not signed yet. Windows SmartScreen and macOS Gatekeeper warn on the first start,
 and the release notes say how to get past that. Builds of every change on main are under
@@ -130,8 +133,8 @@ cargo run -p wc-cli -- --help
 
 ### Command line imports
 
-`wiringcraft import <command>` reads into the project (`-C <dir>`, default the current folder),
-or into a library folder with `--lib` where the command takes one. `wiringcraft import <command> --help`
+`wiringcraft-cli import <command>` reads into the project (`-C <dir>`, default the current folder),
+or into a library folder with `--lib` where the command takes one. `wiringcraft-cli import <command> --help`
 gives the details.
 
 | Command | Imports |
@@ -165,7 +168,7 @@ gives the details.
 - [docs/cli/library-and-macros.md](docs/cli/library-and-macros.md): libraries, macros, templates, logos and translations
 - [docs/cli/versions-and-review.md](docs/cli/versions-and-review.md): versions, branches, merges, comments, revisions and the project check
 - [docs/cli/panel-layouts.md](docs/cli/panel-layouts.md): panel layouts
-- [docs/cli/imports.md](docs/cli/imports.md): the `wiringcraft import` commands
+- [docs/cli/imports.md](docs/cli/imports.md): the `wiringcraft-cli import` commands
 - [docs/project-format.md](docs/project-format.md): the project folder format
 - [docs/library-format.md](docs/library-format.md): the library folder format
 - [docs/pdf-output.md](docs/pdf-output.md): what the exported PDF contains

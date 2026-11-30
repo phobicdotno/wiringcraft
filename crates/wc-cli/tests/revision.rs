@@ -1,4 +1,4 @@
-//! `wiringcraft revision`: revisions, clouds and the revision table, run as a program.
+//! `wiringcraft-cli revision`: revisions, clouds and the revision table, run as a program.
 
 use std::path::Path;
 use std::process::Command;
@@ -6,7 +6,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -22,7 +22,7 @@ fn wiringcraft(dir: &Path, args: &[&str]) -> Result<String, String> {
 fn revisions_clouds_and_the_table_are_kept_in_the_project() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -88,7 +88,7 @@ fn revisions_clouds_and_the_table_are_kept_in_the_project() -> TestResult {
 fn revision_list_escapes_control_characters_from_the_project_file() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -136,7 +136,7 @@ fn revision_list_escapes_control_characters_from_the_project_file() -> TestResul
 fn revision_list_escapes_a_page_id_from_a_hand_made_file_name() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")
@@ -166,7 +166,7 @@ fn revision_list_escapes_a_page_id_from_a_hand_made_file_name() -> TestResult {
 fn uncloud_says_when_no_cloud_has_the_revision_and_takes_the_letter_as_cloud_does() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

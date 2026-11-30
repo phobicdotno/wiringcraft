@@ -1,10 +1,10 @@
 # Panel layouts on the command line
 
 A panel layout is a cabinet mounting plate with its DIN rails, wire ducts and the device
-outlines on it. `wiringcraft panel` makes and edits layouts. Each one is stored as
+outlines on it. `wiringcraft-cli panel` makes and edits layouts. Each one is stored as
 `panels/<id>.panel.json` in the project folder. Layouts print after the schematic pages in the
-PDF (`wiringcraft pdf`), `wiringcraft drawing` writes one SVG or DXF file per layout
-(`panel-<name>.svg` or `.dxf`; not when pages are picked with `--page`), and `wiringcraft check` warns about devices that overlap, stick out of the
+PDF (`wiringcraft-cli pdf`), `wiringcraft-cli drawing` writes one SVG or DXF file per layout
+(`panel-<name>.svg` or `.dxf`; not when pages are picked with `--page`), and `wiringcraft-cli check` warns about devices that overlap, stick out of the
 plate or are no longer in the project.
 
 All sizes and positions are in mm. `x,y` is measured from the plate's top-left corner, with y
@@ -60,23 +60,23 @@ This builds a 400 x 500 mm plate for a contactor, a circuit breaker and a pilot 
 example parts in the repository's `library` folder.
 
 ```sh
-wiringcraft new demo
+wiringcraft-cli new demo
 cd demo
-wiringcraft lib add starter folder /path/to/wiringcraft/library
-wiringcraft place p0001 wc.coil --at 60,80 --tag -K1
-wiringcraft place p0001 wc.breaker.1p --at 100,80 --tag -F1
-wiringcraft place p0001 wc.lamp --at 140,80 --tag -P1
-wiringcraft device -K1 --part example.ex-ct-9-24dc
-wiringcraft device -F1 --part example.ex-mcb-1p-c10
-wiringcraft device -P1 --part example.ex-lamp-24-gn
+wiringcraft-cli lib add starter folder /path/to/wiringcraft/library
+wiringcraft-cli place p0001 wc.coil --at 60,80 --tag -K1
+wiringcraft-cli place p0001 wc.breaker.1p --at 100,80 --tag -F1
+wiringcraft-cli place p0001 wc.lamp --at 140,80 --tag -P1
+wiringcraft-cli device -K1 --part example.ex-ct-9-24dc
+wiringcraft-cli device -F1 --part example.ex-mcb-1p-c10
+wiringcraft-cli device -P1 --part example.ex-lamp-24-gn
 ```
 
 Make the plate and look at what it starts with:
 
 ```console
-$ wiringcraft panel new plate1 --name "Main plate" --width 400 --height 500
+$ wiringcraft-cli panel new plate1 --name "Main plate" --width 400 --height 500
 panel plate1: 400 x 500 mm, 2 rail(s)
-$ wiringcraft panel show plate1
+$ wiringcraft-cli panel show plate1
 plate1 Main plate (400 x 500 mm)
 duct 1       at 0,0  40 x 500 mm
 duct 2       at 360,0  40 x 500 mm
@@ -90,20 +90,20 @@ duct 5       at 40,460  320 x 40 mm
 Put the devices on the rails. `-P1` is a door-mounted part, so it is left out:
 
 ```console
-$ wiringcraft panel arrange plate1
+$ wiringcraft-cli panel arrange plate1
 placed 2 device(s): -F1, -K1
 ```
 
 Split the lower rail in two with a vertical duct between the halves:
 
 ```console
-$ wiringcraft panel rail plate1 --remove 2
+$ wiringcraft-cli panel rail plate1 --remove 2
 removed rail 2 from plate1
-$ wiringcraft panel rail plate1 --at 45,365 --length 130
+$ wiringcraft-cli panel rail plate1 --at 45,365 --length 130
 rail on plate1 at 45,365, 130 mm long
-$ wiringcraft panel rail plate1 --at 215,365 --length 140
+$ wiringcraft-cli panel rail plate1 --at 215,365 --length 140
 rail on plate1 at 215,365, 140 mm long
-$ wiringcraft panel duct plate1 --at 180,270 --length 190 --width 30 --vertical
+$ wiringcraft-cli panel duct plate1 --at 180,270 --length 190 --width 30 --vertical
 duct on plate1 at 180,270, 30 x 190 mm
 ```
 
@@ -111,9 +111,9 @@ Move the contactor onto the right-hand rail. Its outline is 85 mm high, so a top
 365 - 42.5 = 322.5 centres it on the rail:
 
 ```console
-$ wiringcraft panel device plate1 -K1 --at 220,322.5
+$ wiringcraft-cli panel device plate1 -K1 --at 220,322.5
 -K1 on plate1 at 220,322.5 (45 x 85 mm, turned 0)
-$ wiringcraft panel show plate1
+$ wiringcraft-cli panel show plate1
 plate1 Main plate (400 x 500 mm)
 duct 1       at 0,0  40 x 500 mm
 duct 2       at 360,0  40 x 500 mm
@@ -132,9 +132,9 @@ Removing a rail or duct renumbers the ones after it, so run `panel show` before 
 `--remove`. Last, write the 3D model and check the project:
 
 ```console
-$ wiringcraft panel step plate1 plate1.step
+$ wiringcraft-cli panel step plate1 plate1.step
 wrote plate1.step (12 solids)
-$ wiringcraft check
+$ wiringcraft-cli check
 0 errors, 0 warnings, 3 notes
 ```
 
@@ -147,7 +147,7 @@ another source (a warning says so). `--lib <folder>` names the library folder th
 part; by default it is the project's library source that has it.
 
 ```sh
-wiringcraft import footprint-dxf mcb-front.dxf --part example.ex-mcb-1p-c10
+wiringcraft-cli import footprint-dxf mcb-front.dxf --part example.ex-mcb-1p-c10
 ```
 
 `import footprint-dxf` reads a maker's outline drawing: a DXF of the front view in mm at 1:1. It is
@@ -156,7 +156,7 @@ drawn on layout pages in place of a plain box, and its extents give each dimensi
 prints the size and the number of shapes read.
 
 ```sh
-wiringcraft import model-step contactor.step --part example.ex-ct-9-24dc
+wiringcraft-cli import model-step contactor.step --part example.ex-ct-9-24dc
 ```
 
 `import model-step` reads a maker's 3D model (STEP) and keeps its bounding box as the part's

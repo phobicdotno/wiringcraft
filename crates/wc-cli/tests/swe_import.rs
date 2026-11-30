@@ -1,4 +1,4 @@
-//! `wiringcraft import swe` run as a program on a small SolidWorks Electrical project database
+//! `wiringcraft-cli import swe` run as a program on a small SolidWorks Electrical project database
 //! built here, so what the command saves is what is checked, not the functions it calls.
 
 use std::path::Path;
@@ -62,7 +62,7 @@ INSERT INTO tew_linewirepair VALUES (80, 91, 0);
 
 /// The program's stdout; an error with its stderr when it fails.
 fn run(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -93,7 +93,7 @@ fn jumper_sets(p: &wc_core::Project) -> Vec<(String, Vec<String>)> {
 fn an_imported_jumper_stays_on_the_sources_terminals_when_the_import_renumbers_the_strip() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("p");
-    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .arg("new")
         .arg(&dir)
         .arg("--no-git")

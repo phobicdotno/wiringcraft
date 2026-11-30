@@ -2,7 +2,7 @@
 
 This page covers `device`, `location`, `jumper`, `strip`, `rack` and `plc-vars`. Each command
 works on the project in the current folder; give `-C <dir>` (or `--project <dir>`) to name
-another one. `wiringcraft <command> --help` lists the same options.
+another one. `wiringcraft-cli <command> --help` lists the same options.
 
 Device tags start with a dash, and these commands take a tag such as `-K1` as a value. Because
 of that, write the project option with a space after a tag (`device -K1 -C ../plant`): an
@@ -11,14 +11,14 @@ attached `-C../plant` there is read as a tag.
 The examples below were run in order on one scratch project, made like this:
 
 ```sh
-wiringcraft new plant --no-git
+wiringcraft-cli new plant --no-git
 cd plant
-wiringcraft lib add std folder /path/to/wiringcraft/library
-wiringcraft page add p1 --number 2 --title "Control"
-for i in 1 2 3 4; do wiringcraft place p1 wc.terminal --at $((30+i*15)),60 --tag=-X1.$i; done
-wiringcraft place p1 wc.coil --at 150,60 --tag=-K1
-wiringcraft place p1 wc.plc.input --at 200,60 --tag=-B1
-wiringcraft place p1 wc.plc.output --at 230,60 --tag=-P1
+wiringcraft-cli lib add std folder /path/to/wiringcraft/library
+wiringcraft-cli page add p1 --number 2 --title "Control"
+for i in 1 2 3 4; do wiringcraft-cli place p1 wc.terminal --at $((30+i*15)),60 --tag=-X1.$i; done
+wiringcraft-cli place p1 wc.coil --at 150,60 --tag=-K1
+wiringcraft-cli place p1 wc.plc.input --at 200,60 --tag=-B1
+wiringcraft-cli place p1 wc.plc.output --at 230,60 --tag=-P1
 ```
 
 A terminal tagged `-X1.1` is terminal `1` of strip `-X1`.
@@ -34,11 +34,11 @@ Set a device's part and description, or with neither option print them. The data
 | `--description <text>` | what the device does |
 
 ```sh
-$ wiringcraft device -K1 --part example.ex-ct-9-24dc --description "Pump contactor"
-$ wiringcraft device -K1
+$ wiringcraft-cli device -K1 --part example.ex-ct-9-24dc --description "Pump contactor"
+$ wiringcraft-cli device -K1
 part         example.ex-ct-9-24dc
 description  Pump contactor
-$ wiringcraft device -K1 --part ""
+$ wiringcraft-cli device -K1 --part ""
 ```
 
 A tag that is neither drawn on a page nor in the devices table is an error
@@ -57,12 +57,12 @@ as `[[location]]` tables in `project.toml`. The `+` may be left out.
 | `remove <path>` | take a location off the list; devices keep their tags |
 
 ```sh
-$ wiringcraft location set +L1 "Main cabinet"
-$ wiringcraft location set L1.L3 "Cabinet 3"
-$ wiringcraft location list
+$ wiringcraft-cli location set +L1 "Main cabinet"
+$ wiringcraft-cli location set L1.L3 "Cabinet 3"
+$ wiringcraft-cli location list
 +L1	Main cabinet
 +L1.L3	Cabinet 3
-$ wiringcraft location remove +L1.L3
+$ wiringcraft-cli location remove +L1.L3
 ```
 
 ## jumper
@@ -78,14 +78,14 @@ are kept as `[[jumper]]` tables in `project.toml`.
 | `list` | list the jumpers, with their parts in brackets |
 
 ```sh
-$ wiringcraft jumper add -X1 1 2
-$ wiringcraft jumper add -X1 2 3
-$ wiringcraft jumper list
+$ wiringcraft-cli jumper add -X1 1 2
+$ wiringcraft-cli jumper add -X1 2 3
+$ wiringcraft-cli jumper list
 -X1 1 2 3
-$ wiringcraft jumper part -X1 1 example.ex-tb-2-5
-$ wiringcraft jumper list
+$ wiringcraft-cli jumper part -X1 1 example.ex-tb-2-5
+$ wiringcraft-cli jumper list
 -X1 1 2 3 (example.ex-tb-2-5)
-$ wiringcraft jumper remove -X1 3
+$ wiringcraft-cli jumper remove -X1 3
 ```
 
 A terminal must be on the strip, drawn or spare: `jumper add -X1 9 1` gives
@@ -108,17 +108,17 @@ terminal device's `Level` property in `devices.json`.
 | `level <strip> <terminal> [level]` | set a terminal's level on a multi-level terminal, 1 being the bottom; left out, the terminal's own `Level` is cleared |
 
 ```sh
-$ wiringcraft strip order -X1 3 1 2
-$ wiringcraft strip list -X1
+$ wiringcraft-cli strip order -X1 3 1 2
+$ wiringcraft-cli strip list -X1
 -X1 3 1 2 4
-$ wiringcraft strip move -X1 4 1
-$ wiringcraft strip spare -X1 S1 --after 2
-$ wiringcraft strip list -X1
+$ wiringcraft-cli strip move -X1 4 1
+$ wiringcraft-cli strip spare -X1 S1 --after 2
+$ wiringcraft-cli strip list -X1
 -X1 4 3 1 2 S1 (spare)
-$ wiringcraft jumper add -X1 S1 4
-$ wiringcraft strip level -X1 4 2
-$ wiringcraft strip order -X1
-$ wiringcraft strip list -X1
+$ wiringcraft-cli jumper add -X1 S1 4
+$ wiringcraft-cli strip level -X1 4 2
+$ wiringcraft-cli strip order -X1
+$ wiringcraft-cli strip list -X1
 -X1 1 2 3 4 S1 (spare)
 ```
 
@@ -155,18 +155,18 @@ Card options:
 | `--no-step` | `card set` only: go back to the address's own size as the step |
 
 ```sh
-$ wiringcraft rack add -A1 --description "Main PLC"
-$ wiringcraft rack card add -A1 1 --tag -A1.DI1 --type "DI 16x24 V DC" --channels 16 --start %IX0.0
-$ wiringcraft rack card add -A1 2 --tag -A1.DO1 --type "DO 8x24 V DC" --channels 8 --start %QX0.0
-$ wiringcraft rack card add -A1 3 --type "AI 4x" --channels 4 --start %IW64
-$ wiringcraft rack card set -A1 3 --slot 4 --step 4
-$ wiringcraft rack list
+$ wiringcraft-cli rack add -A1 --description "Main PLC"
+$ wiringcraft-cli rack card add -A1 1 --tag -A1.DI1 --type "DI 16x24 V DC" --channels 16 --start %IX0.0
+$ wiringcraft-cli rack card add -A1 2 --tag -A1.DO1 --type "DO 8x24 V DC" --channels 8 --start %QX0.0
+$ wiringcraft-cli rack card add -A1 3 --type "AI 4x" --channels 4 --start %IW64
+$ wiringcraft-cli rack card set -A1 3 --slot 4 --step 4
+$ wiringcraft-cli rack list
 -A1 (Main PLC)
   slot 1: -A1.DI1 "DI 16x24 V DC" 16 channels from %IX0.0
   slot 2: -A1.DO1 "DO 8x24 V DC" 8 channels from %QX0.0
   slot 4: "AI 4x" 4 channels from %IW64 step 4
-$ wiringcraft rack card remove -A1 4
-$ wiringcraft rack set -A1 --name -A2 --description "Line PLC"
+$ wiringcraft-cli rack card remove -A1 4
+$ wiringcraft-cli rack set -A1 --name -A2 --description "Line PLC"
 ```
 
 Renaming a rack does not change its cards' tags.
@@ -179,7 +179,7 @@ after its device tag and located at its address. The comment after it holds the 
 device's description and the page.
 
 ```sh
-wiringcraft plc-vars GVL_IO.st
+wiringcraft-cli plc-vars GVL_IO.st
 ```
 
 A point's address is its device's `Address` (or `PLC address`) property. One way to set them
@@ -187,10 +187,10 @@ is `import plc-csv` with a device and an address column:
 
 ```sh
 $ printf 'Device,Address\n-B1,%%IX0.0\n-P1,%%QX0.0\n' > io.csv
-$ wiringcraft import plc-csv io.csv
+$ wiringcraft-cli import plc-csv io.csv
 PLC addresses: 2 device(s) changed, 0 already up to date, 0 unknown
-$ wiringcraft device -B1 --description "Tank full"
-$ wiringcraft plc-vars GVL_IO.st
+$ wiringcraft-cli device -B1 --description "Tank full"
+$ wiringcraft-cli plc-vars GVL_IO.st
 wrote GVL_IO.st: 2 variable(s)
 $ cat GVL_IO.st
 (* PLC inputs and outputs of plant, written by WiringCraft from the drawings. *)

@@ -7,7 +7,7 @@ use std::process::Command;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn stderr_of(dir: &Path, cwd: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(cwd)
         .arg("-C")
         .arg(dir)
@@ -22,7 +22,7 @@ fn check_in_an_empty_folder_says_there_is_no_project() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let err = stderr_of(Path::new("."), tmp.path(), &["check"])?;
     assert!(err.contains("no WiringCraft project in . (no project.toml)"), "{err}");
-    assert!(err.contains("wiringcraft new <folder>"), "{err}");
+    assert!(err.contains("wiringcraft-cli new <folder>"), "{err}");
     assert!(!err.contains("i/o error"), "{err}");
     Ok(())
 }

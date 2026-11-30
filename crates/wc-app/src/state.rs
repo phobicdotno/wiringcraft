@@ -569,7 +569,7 @@ pub struct LibraryEntry {
     pub id: String,
     pub name: String,
     pub description: String,
-    /// Searched like the name, as `wiringcraft library search` does.
+    /// Searched like the name, as `wiringcraft-cli library search` does.
     pub category: String,
     pub letter_code: String,
 }
@@ -955,7 +955,7 @@ impl Open {
     }
 
     /// Make the maker's outline drawing in the DXF file `dxf` (front view, mm at 1:1) the
-    /// footprint of part `id` (#484), as `wiringcraft import footprint-dxf` does: the part is
+    /// footprint of part `id` (#484), as `wiringcraft-cli import footprint-dxf` does: the part is
     /// stored with the footprint in the library source the project takes it from, and the
     /// project's pinned copy follows as one undo step, so the layouts draw the outline at once.
     /// Returns what was done, with the drawing's warnings.
@@ -981,7 +981,7 @@ impl Open {
     }
 
     /// Store the size of the maker's 3D model in the STEP file `step` with part `id` (#501), as
-    /// `wiringcraft import model-step` does: the part is written with the model size in the
+    /// `wiringcraft-cli import model-step` does: the part is written with the model size in the
     /// library source the project takes it from, and the project's pinned copy follows as one
     /// undo step, so a part without a width and height or footprint gets its size on the plate.
     /// Returns what was done, with the model's warnings.
@@ -3353,7 +3353,7 @@ impl Open {
 
     /// Draw a black box on page `page`: a rectangle with corners `a` and `b` (page mm) and the
     /// connection points `pins` on its edges (offsets from the box's left or top edge), tagged
-    /// `tag`, as one undo step. Like `wiringcraft box`, the box gets its own project symbol
+    /// `tag`, as one undo step. Like `wiringcraft-cli box`, the box gets its own project symbol
     /// `box.<page>.<id>`, pinned with source `project`, and the item and symbol ids are ones no
     /// earlier box used (a deleted box keeps its symbol file and lock entry). Returns the
     /// item id; nothing changes when the box is refused or its symbol file cannot be written.
@@ -3585,7 +3585,7 @@ impl Open {
     }
 
     /// Before a black box edit writes its symbol file: the file must still hold `loaded`, the
-    /// version the edit starts from. Another program (`wiringcraft box-edit`) may have changed
+    /// version the edit starts from. Another program (`wiringcraft-cli box-edit`) may have changed
     /// it since the project was loaded, and writing over it would lose that change (#608). A
     /// file the app itself could not put back ([`Self::mark_symbol_file_stale`]) is the app's
     /// to write, and a missing file has nothing to lose.
@@ -4076,7 +4076,7 @@ impl Open {
     }
 
     /// Page > Renumber pages: number the pages from the one with id `from` on (every page when
-    /// `None`) again in their order, `prefix` then `start`, `start + step`, ... as `wiringcraft
+    /// `None`) again in their order, `prefix` then `start`, `start + step`, ... as `wiringcraft-cli
     /// page renumber` does ([`wc_core::Project::renumber_pages`]). One undo step; returns how
     /// many pages got a new number. Refused, with nothing changed, when the numbers do not keep
     /// the page order, or someone else has one of the pages open.
@@ -4349,7 +4349,7 @@ impl Open {
 
     /// Insert > Macro, From table…: place the macro once per row of `table` (CSV or `.xlsx`),
     /// each row's cells filling its placeholders, a `set` column picking the row's value set
-    /// (else `default_set`) and a `macro` column another macro for its row, on new pages the size of page `page`, as `wiringcraft macro
+    /// (else `default_set`) and a `macro` column another macro for its row, on new pages the size of page `page`, as `wiringcraft-cli macro
     /// generate` does. One undo step; nothing changes when a row or a copy cannot be placed.
     #[cfg(test)]
     pub fn generate_from_table(
@@ -7384,7 +7384,7 @@ pub(crate) mod tests {
             o.symbols[&symbol_id],
             "the file holds the last edit"
         );
-        // Another program (`wiringcraft box-edit`) resizes the box while the project is open.
+        // Another program (`wiringcraft-cli box-edit`) resizes the box while the project is open.
         let outside = wc_core::black_box(&symbol_id, "Black box", 50.0, 50.0, &pins).unwrap();
         store::write_vendored_symbol(&o.dir, &outside).unwrap();
         let loaded = o.symbols[&symbol_id].clone();

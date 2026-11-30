@@ -68,9 +68,9 @@ a commit is authored as, what a commit and merge message may carry, and how to m
    `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`,
    `cargo test --workspace`. In PowerShell the docs check is
    `$env:RUSTDOCFLAGS = "-D warnings"; cargo doc --workspace --no-deps; Remove-Item Env:RUSTDOCFLAGS`.
-   Some tests run the `wiringcraft` program only when `WIRINGCRAFT_CLI` points at it; CI builds it
-   first (`cargo build -p wc-cli`) and sets it to the absolute path of `target/debug/wiringcraft`
-   (`wiringcraft.exe` on Windows), so do the same to run them. A relative path does not work,
+   Some tests run the `wiringcraft-cli` program only when `WIRINGCRAFT_CLI` points at it; CI builds it
+   first (`cargo build -p wc-cli`) and sets it to the absolute path of `target/debug/wiringcraft-cli`
+   (`wiringcraft-cli.exe` on Windows), so do the same to run them. A relative path does not work,
    because cargo runs each crate's tests from that crate's folder. CI also runs these, so run them when you touch the files:
    - `.github/scripts/claim.js`: `node --test .github/scripts/claim.test.js` (Node 22).
    - `tools/todo.py`: `python3 -m py_compile tools/todo.py`.
