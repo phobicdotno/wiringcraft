@@ -1078,6 +1078,16 @@ pub fn generate_fed(
                         open.len()
                     )));
                 }
+                // Placing the copy gave its devices free tags: one of them must not be a feed
+                // tag, which would then name a device and an interruption point.
+                let before = crate::placement::used_tags(project);
+                let placed = crate::placement::used_tags(&work);
+                if let Some(tag) = feed.iter().find(|t| placed.contains(*t) && !before.contains(*t)) {
+                    return Err(Error::Invalid(format!(
+                        "feed tag {tag} is a tag the first copy ({}) gives one of its devices; feed from a tag the project's interruption points have",
+                        m.name
+                    )));
+                }
                 if let Some(sheet) = work.pages.iter_mut().find(|p| p.id == page_id) {
                     for ((j, p), tag) in open.into_iter().zip(feed) {
                         put_break(sheet, on_page(p), tag, false);
@@ -1806,7 +1816,7 @@ mod tests {
         let three = [l1.clone(), DeviceTag::parse("-L2")?, DeviceTag::parse("-L3")?];
         let err = generate_fed(
             &mut project,
-            &[rail],
+            &[rail.clone()],
             &[],
             |_| None,
             PageSize::A3,
@@ -1821,6 +1831,28 @@ mod tests {
             err.contains("3 feed tag(s), but the first copy (Rail) has 2 free wire end(s)"),
             "{err}"
         );
+        assert_eq!(project, before);
+        // A feed tag the first copy gives one of its devices is refused: it would name both.
+        let mut tagged = rail.clone();
+        tagged.symbols.push(PlacedSymbol {
+            id: "s1".into(),
+            symbol: "wc.coil".into(),
+            at: Point::new(100.0, 30.0),
+            rotation: Default::default(),
+            mirror: false,
+            tag: Some(DeviceTag::parse("-K1")?),
+        });
+        let k1 = [DeviceTag::parse("-K1")?];
+        let mut fresh = Project::new("x");
+        let err = generate_fed(&mut fresh, &[tagged], &[], |_| None, PageSize::A3, "Rails", true, &k1)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(
+            err.contains("feed tag -K1 is a tag the first copy (Rail) gives"),
+            "{err}"
+        );
+        assert_eq!(fresh, Project::new("x"));
         assert_eq!(project, before);
         Ok(())
     }
