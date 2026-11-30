@@ -876,9 +876,10 @@ enum PanelCmd {
     Fill {
         /// Only this layout's ducts.
         id: Option<String>,
-        /// How deep the ducts are, in mm.
-        #[arg(long, default_value_t = wc_core::wire_length::DUCT_DEPTH)]
-        depth: f64,
+        /// How deep the ducts are, in mm. Default: the project's depth (`panel depth`), else
+        /// 60 mm.
+        #[arg(long)]
+        depth: Option<f64>,
     },
     /// The length added to every wire on the cut list and in `panel lengths` for the loops at
     /// its two ends, kept in `project.toml`. With no length it prints the reserve; `--clear`
@@ -888,6 +889,17 @@ enum PanelCmd {
         #[arg(conflicts_with = "clear")]
         mm: Option<f64>,
         /// Remove the project's reserve.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// How deep the project's wire ducts are, for `panel fill` and the check's full-duct
+    /// warning, kept in `project.toml`. With no depth it prints it; `--clear` goes back to
+    /// 60 mm.
+    Depth {
+        /// The depth in mm, above 0.
+        #[arg(conflicts_with = "clear")]
+        mm: Option<f64>,
+        /// Remove the project's depth (60 mm).
         #[arg(long)]
         clear: bool,
     },
@@ -3495,9 +3507,10 @@ fn run(mut cli: Cli) -> Res<()> {
                     {
                         return Err(format!("no panel {id:?}"));
                     }
-                    if !(depth.is_finite() && depth > 0.0) {
-                        return Err(format!("--depth {depth}: give a depth above 0 mm"));
-                    }
+                    let depth = match depth {
+                        Some(d) => check_depth(d)?,
+                        None => p.meta.duct_depth(),
+                    };
                     let fill = wc_core::wire_length::duct_fill(&p, id.as_deref(), depth);
                     for f in &fill {
                         let guessed = if f.guessed > 0 {
@@ -3552,6 +3565,24 @@ fn run(mut cli: Cli) -> Res<()> {
                     match p.meta.wire_reserve {
                         Some(_) => println!("{} mm", p.meta.reserve()),
                         None => println!("no reserve: 0 mm"),
+                    }
+                    return Ok(());
+                }
+                PanelCmd::Depth { mm, clear } => {
+                    let chosen = match mm {
+                        Some(mm) => Some(Some(check_depth(mm).map_err(|e| e.replace("--depth ", ""))?)),
+                        None if clear => Some(None),
+                        None => None,
+                    };
+                    if let Some(chosen) = chosen
+                        && p.meta.duct_depth != chosen
+                    {
+                        p.meta.duct_depth = chosen;
+                        save(dir, &p)?;
+                    }
+                    match p.meta.duct_depth {
+                        Some(_) => println!("{} mm", p.meta.duct_depth()),
+                        None => println!("no depth set: {} mm", p.meta.duct_depth()),
                     }
                     return Ok(());
                 }
@@ -7301,6 +7332,15 @@ fn check_reserve(mm: f64) -> Res<f64> {
         Ok(mm)
     } else {
         Err(format!("--reserve {mm}: give a length of 0 mm or more"))
+    }
+}
+
+/// A duct depth from the command line: above 0 mm.
+fn check_depth(mm: f64) -> Res<f64> {
+    if mm.is_finite() && mm > 0.0 {
+        Ok(mm)
+    } else {
+        Err(format!("--depth {mm}: give a depth above 0 mm"))
     }
 }
 

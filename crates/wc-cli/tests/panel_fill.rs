@@ -74,6 +74,17 @@ fn the_ducts_wires_run_along_are_filled() -> TestResult {
     );
     let out = run(&dir, &["panel", "fill", "main", "--depth", "5"])?;
     assert!(out.ends_with("\t10% full\n"), "{out}");
+    // The project's depth is the default; --depth still wins.
+    assert_eq!(run(&dir, &["panel", "depth"])?, "no depth set: 60 mm\n");
+    assert_eq!(run(&dir, &["panel", "depth", "5"])?, "5 mm\n");
+    assert!(run(&dir, &["panel", "fill"])?.ends_with("\t10% full\n"));
+    assert!(run(&dir, &["panel", "fill", "--depth", "60"])?.ends_with("\t1% full\n"));
+    let err = run(&dir, &["panel", "depth", "--", "-3"])
+        .err()
+        .ok_or("depth -3 taken")?;
+    assert!(err.to_string().contains("-3: give a depth above 0 mm"), "{err}");
+    assert_eq!(run(&dir, &["panel", "depth", "--clear"])?, "no depth set: 60 mm\n");
+    assert!(run(&dir, &["panel", "fill"])?.ends_with("\t1% full\n"));
     let err = run(&dir, &["panel", "fill", "main", "--depth", "0"])
         .err()
         .ok_or("depth 0 taken")?;

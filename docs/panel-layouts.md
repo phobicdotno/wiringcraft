@@ -65,8 +65,9 @@ measured wire runs along the ducts on its way from one device to the other, and 
 its outer diameter in each of them: the diameter of a single-core PVC wire (H05V-K, H07V-K) of its
 cross-section, 2.9 mm for 1.5 mm², 3.5 mm for 2.5 mm². A wire without a cross-section, or with
 one that cannot be read as mm² or AWG, is taken as 1.5 mm², and the line says how many were. The
-duct's room is its width (the shorter side on the plate) times its depth, 60 mm unless `--depth`
-gives another.
+duct's room is its width (the shorter side on the plate) times its depth: `--depth`, else the
+project's depth (`wiringcraft panel depth 80` keeps 80 mm in `project.toml` as `duct_depth`,
+`panel depth` prints it and `panel depth --clear` removes it), else 60 mm.
 
 ```console
 $ wiringcraft panel fill main
@@ -75,8 +76,8 @@ main	duct 2	40 x 60 mm	0 wire(s)	0% full
 ```
 
 Cable cores count as wires of their own. Ducts are usually filled to about 60 to 70 %, so a duct
-above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (taken
-as 60 mm deep). In the app, a picked duct shows its wires and how full it is in the line at the
+above that is worth a wider one: `wiringcraft check` warns about a duct more than 70 % full (as deep
+as the project's depth, else 60 mm). In the app, a picked duct shows its wires and how full it is in the line at the
 bottom of the panel view.
 
 ## Devices come from the schematic

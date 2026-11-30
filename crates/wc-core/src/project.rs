@@ -99,6 +99,10 @@ pub struct ProjectMeta {
     /// treatments the wires of a potential get ([`crate::potential_spec`]).
     #[serde(default, rename = "potential_spec", skip_serializing_if = "Vec::is_empty")]
     pub potential_specs: Vec<crate::potential_spec::PotentialSpec>,
+    /// How deep the wire ducts are, in mm, for how full they are (`wiringcraft panel depth`).
+    /// `None` takes [`crate::wire_length::DUCT_DEPTH`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duct_depth: Option<f64>,
 }
 
 impl ProjectMeta {
@@ -106,6 +110,14 @@ impl ProjectMeta {
     /// not a length of 0 or more (a hand-edited `project.toml`).
     pub fn reserve(&self) -> f64 {
         self.wire_reserve.filter(|r| r.is_finite() && *r >= 0.0).unwrap_or(0.0)
+    }
+
+    /// The ducts' depth in mm: [`ProjectMeta::duct_depth`], or
+    /// [`crate::wire_length::DUCT_DEPTH`] when it is unset, or not a depth above 0.
+    pub fn duct_depth(&self) -> f64 {
+        self.duct_depth
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(crate::wire_length::DUCT_DEPTH)
     }
 }
 
@@ -899,6 +911,7 @@ impl ProjectMeta {
             pdf_reports: None,
             wire_reserve: None,
             potential_specs: Vec::new(),
+            duct_depth: None,
         }
     }
 
