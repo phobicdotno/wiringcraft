@@ -886,6 +886,13 @@ enum PanelCmd {
         #[arg(long)]
         depth: Option<f64>,
     },
+    /// How full the DIN rails are: the length the devices clipped onto each rail cover and the
+    /// room left on it for more. Prints plate, rail (numbered as `panel show` lists them),
+    /// length, used and free mm, how full, and the devices on it, tab-separated.
+    Rails {
+        /// Only this layout's rails.
+        id: Option<String>,
+    },
     /// How much heat the devices on each plate give off, to size the cabinet's cooling: each
     /// device's parts' `Power loss` property (in W; accessories times their count). Prints one
     /// tab-separated line per device (plate, tag, watts, or `no power loss`), then each
@@ -3658,6 +3665,34 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     if fill.is_empty() {
                         println!("no ducts");
+                    }
+                    return Ok(());
+                }
+                PanelCmd::Rails { id } => {
+                    if let Some(id) = &id
+                        && !p.panels.iter().any(|x| x.id == *id)
+                    {
+                        return Err(format!("no panel {id:?}"));
+                    }
+                    let mut shown = 0;
+                    for panel in p.panels.iter().filter(|x| id.as_ref().is_none_or(|id| x.id == *id)) {
+                        for r in panel.rail_fill() {
+                            let devices: Vec<String> = r.devices.iter().map(|t| t.to_string()).collect();
+                            println!(
+                                "{}\trail {}\t{} mm\t{} mm used\t{} mm free\t{}% full\t{}",
+                                escape_field(&panel.id),
+                                r.rail,
+                                round2(r.length),
+                                round2(r.used),
+                                round2(r.free()),
+                                (r.fill() * 100.0).round(),
+                                escape_field(&devices.join(" "))
+                            );
+                            shown += 1;
+                        }
+                    }
+                    if shown == 0 {
+                        println!("no rails");
                     }
                     return Ok(());
                 }

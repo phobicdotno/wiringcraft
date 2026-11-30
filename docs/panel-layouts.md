@@ -100,6 +100,22 @@ as the project's depth, else 60 mm). In the app, each duct with wires along it s
 panel view. The panel layout pages in the PDF (and their SVG and DXF drawings) mark each duct
 the same way, in red beyond 70 %.
 
+## Rail fill
+
+`panel rails` says how much of each DIN rail its devices take and how much room is left on it
+for more, one tab-separated line per rail (numbered as `panel show` lists them):
+
+```text
+$ wiringcraft-cli panel rails main
+main	rail 1	510 mm	90 mm used	420 mm free	18% full	-K1 -K2
+main	rail 2	510 mm	45 mm used	465 mm free	9% full	-K3
+```
+
+A device is on a rail when its middle is within 20 mm of the rail's centre line and its outline
+is over the rail's length, as when a rail is shortened. Only the part of a device over the rail
+counts, and devices overlapping each other count once where they overlap. Cabinets are usually
+planned with 20 to 30 % of each rail left free for later changes.
+
 ## Power loss
 
 `panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or

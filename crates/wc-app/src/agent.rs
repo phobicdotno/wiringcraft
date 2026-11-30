@@ -4167,9 +4167,9 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
         (Some("rules"), Some("list")) => true,
         // `pdf-reports` with names or `--clear` changes the choice; alone it prints it.
         (Some("pdf-reports"), None) => true,
-        // Wire lengths, duct fill and power loss only read; the reserve alone is printed, with
+        // Wire lengths, duct fill, rail fill and power loss only read; the reserve alone is printed, with
         // a length or `--clear` set.
-        (Some("panel"), Some("lengths" | "fill" | "heat")) => true,
+        (Some("panel"), Some("lengths" | "fill" | "heat" | "rails")) => true,
         // The potential table alone or `list` is printed; `set`, `remove` and `apply` change.
         (Some("potential-spec"), None | Some("list")) => true,
         (Some("panel"), Some("reserve" | "depth")) => arg(2).is_none(),
@@ -4199,11 +4199,11 @@ fn writes_while_held(args: &[String], dir: &Path, held: &BTreeMap<String, String
     let layout_kind = arg(0) == Some("report-layout")
         && arg(1) == Some("show")
         && arg(2).is_some_and(|k| wc_report::Kind::parse(k).is_some());
-    // `panel lengths [ID] [--reserve MM]`, `panel fill [ID] [--depth MM]`, `panel heat [ID]` and a bare
+    // `panel lengths [ID] [--reserve MM]`, `panel fill [ID] [--depth MM]`, `panel heat [ID]`, `panel rails [ID]` and a bare
     // `panel reserve` or `panel depth` write no file at all: a plate id or a length is a word of the command,
     // not an output path.
     let panel_read = arg(0) == Some("panel")
-        && (matches!(arg(1), Some("lengths" | "fill" | "heat" | "reserve" | "depth"))
+        && (matches!(arg(1), Some("lengths" | "fill" | "heat" | "rails" | "reserve" | "depth"))
             || (arg(1) == Some("enclosure") && args.len() == 3));
     let words = match arg(0) {
         Some("vcs") => 2,
@@ -12163,6 +12163,8 @@ mod tests {
             &["panel", "fill", "main", "--depth", "80"],
             &["panel", "heat"],
             &["panel", "heat", "main"],
+            &["panel", "rails"],
+            &["panel", "rails", "main"],
             &["panel", "enclosure", "main"],
             &["panel", "reserve"],
             &["panel", "depth"],

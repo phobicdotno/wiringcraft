@@ -89,6 +89,35 @@ impl Enclosure {
     }
 }
 
+/// How full one rail is ([`Panel::rail_fill`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RailFill {
+    /// Its number among the layout's rails, from 1.
+    pub rail: usize,
+    /// Its length in mm.
+    pub length: f64,
+    /// The mm of it the devices on it cover.
+    pub used: f64,
+    /// The devices clipped onto it, in the layout's order.
+    pub devices: Vec<DeviceTag>,
+}
+
+impl RailFill {
+    /// The mm of it left free, 0 at least.
+    pub fn free(&self) -> f64 {
+        (self.length - self.used).max(0.0)
+    }
+
+    /// How full it is, 0 to 1; a rail of no length is full.
+    pub fn fill(&self) -> f64 {
+        if self.length > 0.0 {
+            (self.used / self.length).min(1.0)
+        } else {
+            1.0
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PanelItem {
@@ -307,6 +336,49 @@ impl Panel {
             .filter(|(a, b)| ((a.y + b.y) / 2.0 - at.y).abs() < 20.0 && b.x > left && a.x < right)
             .map(|(_, b)| b.x)
             .reduce(f64::max)
+    }
+
+    /// How much of each rail the devices clipped onto it take up (as
+    /// [`Panel::rail_devices_end`] finds them: their middle within 20 mm of its centre line and
+    /// their outline over its length), in the order of the layout's items, numbered from 1 as
+    /// `panel show` numbers rails. Devices overlapping each other count once where they
+    /// overlap, and only their part over the rail counts.
+    pub fn rail_fill(&self) -> Vec<RailFill> {
+        let mut out = Vec::new();
+        for item in &self.items {
+            let PanelItem::Rail { at, length } = item else {
+                continue;
+            };
+            let (left, right) = (at.x.min(at.x + length), at.x.max(at.x + length));
+            let mut spans = Vec::new();
+            let mut devices = Vec::new();
+            for device in &self.items {
+                let (PanelItem::Device { tag, .. }, Some((a, b))) = (device, device.device_bounds()) else {
+                    continue;
+                };
+                if ((a.y + b.y) / 2.0 - at.y).abs() < 20.0 && b.x > left && a.x < right {
+                    spans.push((a.x.max(left), b.x.min(right)));
+                    devices.push(tag.clone());
+                }
+            }
+            spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut used = 0.0;
+            let mut reach = f64::NEG_INFINITY;
+            for (a, b) in spans {
+                let from = a.max(reach);
+                if b > from {
+                    used += b - from;
+                }
+                reach = reach.max(b);
+            }
+            out.push(RailFill {
+                rail: out.len() + 1,
+                length: right - left,
+                used,
+                devices,
+            });
+        }
+        out
     }
 
     /// Changes the length of the rail at `index` or the size of the duct there, so the rail's
@@ -1462,6 +1534,60 @@ mod tests {
             rotation: Rotation::R0,
         });
         p
+    }
+
+    #[test]
+    fn a_rail_s_fill_counts_the_devices_on_it_once() -> crate::Result<()> {
+        let tag = |t: &str| DeviceTag::parse(t);
+        let mut p = rail_with_device();
+        let fill = p.rail_fill();
+        let [one] = &fill[..] else {
+            unreachable!("one rail: {fill:?}")
+        };
+        assert_eq!((one.rail, one.length, one.used, one.free()), (1, 200.0, 50.0, 150.0));
+        assert_eq!(one.fill(), 0.25);
+        // A second device overlapping the first by 10 mm and sticking out past the rail's left
+        // end: only the 20 mm it adds over the rail count.
+        if let Some(PanelItem::Device { tag: t, .. }) = p.items.get_mut(1) {
+            *t = tag("-K1")?;
+        }
+        p.items.push(PanelItem::Device {
+            tag: tag("-K2")?,
+            at: Point::new(90.0, 55.0),
+            width: 80.0,
+            height: 90.0,
+            rotation: Rotation::R0,
+        });
+        // A device far below the rail is not on it.
+        p.items.push(PanelItem::Device {
+            tag: tag("-K3")?,
+            at: Point::new(150.0, 250.0),
+            width: 50.0,
+            height: 90.0,
+            rotation: Rotation::R0,
+        });
+        // A rail drawn right to left, with nothing on it.
+        p.items.push(PanelItem::Rail {
+            at: Point::new(500.0, 350.0),
+            length: -100.0,
+        });
+        let fill = p.rail_fill();
+        let [one, two] = &fill[..] else {
+            unreachable!("two rails: {fill:?}")
+        };
+        assert_eq!((one.used, one.free()), (110.0, 90.0));
+        assert_eq!(one.devices, [tag("-K1")?, tag("-K2")?]);
+        assert_eq!((two.rail, two.length, two.used, two.fill()), (2, 100.0, 0.0, 0.0));
+        assert!(two.devices.is_empty());
+        // Overfull or of no length, a rail counts as full.
+        let short = RailFill {
+            rail: 1,
+            length: 0.0,
+            used: 0.0,
+            devices: Vec::new(),
+        };
+        assert_eq!(short.fill(), 1.0);
+        Ok(())
     }
 
     fn rail_length(p: &Panel) -> f64 {
