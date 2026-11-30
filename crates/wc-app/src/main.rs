@@ -5943,8 +5943,11 @@ fn parse_depth(text: &str) -> Result<Option<f64>, String> {
     }
     match text.replace(',', ".").parse::<f64>() {
         Ok(mm) if mm.is_finite() && mm > 0.0 => Ok(Some(mm)),
-        _ => Err(format!(
+        Ok(_) => Err(format!(
             "Wire duct depth {text:?}: give a depth in mm above 0, or leave it empty for 60 mm."
+        )),
+        Err(e) => Err(format!(
+            "Wire duct depth {text:?} is no number ({e}): give a depth in mm above 0, or leave it empty for 60 mm."
         )),
     }
 }
@@ -10669,6 +10672,8 @@ mod nudge_tests {
         for bad in ["0", "-5", "deep", "inf"] {
             assert!(parse_depth(bad).is_err(), "{bad}");
         }
+        let Err(why) = parse_depth("80mm") else { unreachable!() };
+        assert!(why.contains("is no number (invalid float literal)"), "{why}");
         let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
         let o = app.open.as_mut().unwrap();
         let before = o.project.clone();
