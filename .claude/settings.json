@@ -3,5 +3,17 @@
     "commit": "",
     "pr": "",
     "sessionUrl": false
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = \"true\" ]; then git config user.name phobicdotno && git config user.email 16991101+phobicdotno@users.noreply.github.com; fi; exit 0"
+          }
+        ]
+      }
+    ]
   }
 }
