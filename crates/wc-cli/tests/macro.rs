@@ -1595,6 +1595,49 @@ fn joined_copies_get_a_wire_between_their_rails() -> TestResult {
     Ok(())
 }
 
+/// `--join-down` runs the rails a control rung draws down its sides through a page column: a
+/// wire from each copy's bottom edge to the copy below.
+#[test]
+fn copies_joined_down_get_a_wire_to_the_copy_below() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("p");
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("new")
+        .arg(&dir)
+        .arg("--no-git")
+        .status()?;
+    assert!(status.success());
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("macros"))?;
+    std::fs::write(
+        lib.join("macros/rung.json"),
+        r#"{
+  "name": "Rung",
+  "wires": [
+    {"id": "w1", "from": {"at": {"x": 0.0, "y": 0.0}}, "to": {"at": {"x": 0.0, "y": 40.0}}},
+    {"id": "w2", "from": {"at": {"x": 300.0, "y": 0.0}}, "to": {"at": {"x": 300.0, "y": 40.0}}},
+    {"id": "w3", "from": {"at": {"x": 0.0, "y": 20.0}}, "to": {"at": {"x": 300.0, "y": 20.0}}}
+  ]
+}"#,
+    )?;
+    wiringcraft(&dir, &["lib", "add", "mine", "folder", lib.to_str().ok_or("path")?])?;
+    let table = tmp.path().join("rungs.csv");
+    std::fs::write(&table, "macro\nrung\nrung\nrung\n")?;
+    let table = table.to_str().ok_or("path")?;
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table, "--join-down"])?;
+    assert!(
+        out.ends_with("3 copies of Rung on 1 page\njoined down by 4 wires\n"),
+        "{out}"
+    );
+    let p = wc_core::store::load(&dir)?;
+    let id = out.lines().next().ok_or("no page")?;
+    assert_eq!(p.page(id).ok_or("page")?.wires.len(), 3 * 3 + 4);
+    // Without it nothing is joined, and nothing is said of it.
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table])?;
+    assert!(!out.contains("joined"), "{out}");
+    Ok(())
+}
+
 /// `macro save` makes a project macro of a page, which places its items where they were on
 /// another page (#1912).
 #[test]

@@ -1094,6 +1094,11 @@ enum MacroCmd {
         /// supply page, say), and the rails keep them at every break. Implies `--join`.
         #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
         feed: Vec<String>,
+        /// Join copies down a page column: a wire from each free wire end on a copy's bottom
+        /// edge to the free end straight below it on the top edge of the copy below on the
+        /// same page, so the rails a control rung draws down its sides run on.
+        #[arg(long)]
+        join_down: bool,
     },
     /// Show a macro: its description, placeholders (name, default, description), value sets,
     /// the placeholders its texts use, and a problem `edit` would refuse to save.
@@ -4764,6 +4769,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     rules,
                     join,
                     feed,
+                    join_down,
                 } => {
                     let feed = feed
                         .iter()
@@ -4798,9 +4804,15 @@ fn run(mut cli: Cli) -> Res<()> {
                         .map_err(|x| vendored.undo(x))?;
                     let title = title.unwrap_or_else(|| m.name.clone());
                     let symbol = |id: &str| store::read_vendored_symbol(dir, id).ok();
-                    let generated =
-                        wc_core::generate::generate_fed(&mut p, &copies, &pages, symbol, size, &title, join, &feed)
-                            .map_err(|x| vendored.undo(e(x)))?;
+                    let generated = {
+                        let links = wc_core::generate::Join {
+                            across: join,
+                            down: join_down,
+                            feed: &feed,
+                        };
+                        wc_core::generate::generate_with(&mut p, &copies, &pages, symbol, size, &title, &links)
+                    }
+                    .map_err(|x| vendored.undo(e(x)))?;
                     // Joined copies can need an interruption point at a row or page break: taken
                     // only when a rail breaks, its copy read just before (unless a row's macro
                     // took it already, whose copy was read before the run).
@@ -4836,6 +4848,9 @@ fn run(mut cli: Cli) -> Res<()> {
                     }
                     if !feed.is_empty() {
                         println!("{} fed from the project", plural(generated.feeds, "rail", "rails"));
+                    }
+                    if join_down {
+                        println!("joined down by {}", plural(generated.downs, "wire", "wires"));
                     }
                 }
                 MacroCmd::Place {
