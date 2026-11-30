@@ -1178,7 +1178,14 @@ mod tests {
         };
         h.frame(&mut open, &mut ed, Vec::new());
         let ran = h.frame(&mut open, &mut ed, Vec::new());
+        let tinted = |ran: &harness::Ran| {
+            ran.out
+                .shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == error.gamma_multiply(0.25)))
+        };
         assert_eq!(label_colour(&ran, "134%"), Some(error), "over the limit");
+        assert!(tinted(&ran), "the duct is tinted");
         // A thinner wire, once the edit is noted: 16 mm² takes 51.84 of 200 (26 %).
         if let Some(w) = open.project.pages.last_mut().and_then(|p| p.wires.first_mut()) {
             w.spec.section = Some("16 mm²".into());
@@ -1187,6 +1194,7 @@ mod tests {
         let ran = h.frame(&mut open, &mut ed, Vec::new());
         let colour = label_colour(&ran, "26%");
         assert!(colour.is_some_and(|c| c != error), "{colour:?}");
+        assert!(!tinted(&ran), "no tint below the limit");
         // A wider duct: 80 x 5 mm, 400 mm², 13 %.
         if let Some(PanelItem::Duct { max, .. }) = open.project.panels[0].items.last_mut() {
             max.y = 80.0;
