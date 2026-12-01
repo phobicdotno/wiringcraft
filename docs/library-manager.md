@@ -7,9 +7,10 @@ closing a project closes it.
 
 Every change made in the window is one undo step of the project (Edit > Undo takes it back).
 The sources, the lock and the pages are written with the project's next save, like any other
-edit. A symbol copy's file is written at once when it is renamed or its category is set; the
-file of the id a rename replaces, or of a deleted copy, stays until the next save, so a project
-closed without saving still finds every symbol its saved lock pins.
+edit. A renamed symbol copy's file is written at once under its new id; the file of the id a
+rename replaces, or of a deleted copy, stays until the next save. A new category reaches the
+copy's file only with the next save. So a project closed without saving still finds every
+symbol its saved lock pins, in the version it pins.
 
 The window has a tab per kind of item. Today it has two: **Library sources** and **Symbols**.
 Manufacturer parts, macros, title blocks, cable types, wire termination types, terminal types
@@ -31,7 +32,13 @@ the next time it is placed or updated, not what the pages already draw.
 - **Remove** takes a source off the list. The project keeps its copies of the items it uses.
 - **Sync** (git sources only) clones the repository into the local cache, or fetches it again,
   as `wiringcraft-cli lib sync` does for every source. It runs in the background; the window
-  says when it is done.
+  says when it is done, or, when the window was closed meanwhile, the main window's message
+  line does. While a source syncs, its Sync button stays off, also after the window is closed
+  and opened again. A sync holds a lock file in the cache (`locks/<name>.lock` beside
+  `git/<name>`), so a `lib sync` of the same source at the same time (or the app's, while
+  `lib sync` runs) waits a moment and then stops with "another sync of this source is
+  running" instead of writing into the same folder. The lock goes with the program that
+  holds it, also when that program ends without letting go.
 - **Add a source**: a name, the kind, and the folder (relative to the project or absolute) or
   the git URL, plus an optional reference for git. The checks are those of
   `wiringcraft-cli lib add`: the name must be a valid id that no other source has (ignoring
@@ -63,7 +70,10 @@ Pick a symbol to work on it:
   - **Delete** removes the copy. It is refused while a page places the symbol, and the message
     names those pages.
   - Rename and Delete are also refused while one of the project's macros (its `macros` folder)
-    or its own part copies names the symbol by its id; the message names them.
+    or its own part copies names the symbol by its id; the message names them. When no library
+    source has a symbol with that id (only the project's copy does), a library source's part
+    that names it refuses them too ("part X of library Y"): once the copy is renamed or gone,
+    placing that part would take a symbol id nothing has.
 
 In a shared session the window shows everything but changes nothing (sources and symbols
 alike): stop sharing, or leave the session, first. Sync still works.

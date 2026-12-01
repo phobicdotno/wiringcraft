@@ -2933,8 +2933,9 @@ impl Open {
         Ok((copy, pin))
     }
 
-    /// What names symbol `id` besides the pages: the project's macros (its `macros` folder) and
-    /// its own part copies. The Library manager does not rename or delete a symbol while one
+    /// What names symbol `id` besides the pages: the project's macros (its `macros` folder), its
+    /// own part copies, and, when no library source has a symbol `id` (only the project's copy
+    /// does), the library sources' parts. The Library manager does not rename or delete a symbol while one
     /// does, since that file would go on naming the old id.
     fn symbol_users_besides_pages(&self, id: &str) -> Vec<String> {
         let mut users = Vec::new();
@@ -2952,12 +2953,31 @@ impl Open {
                 users.push(format!("part {pid}"));
             }
         }
+        // A library source's part that names a symbol only the project has would, once the
+        // copy is renamed or gone, be placed with a symbol id nothing has.
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && !lib.index(ItemKind::Symbol).contains_key(id)
+        {
+            for source in &lib.sources {
+                for pid in source.list(ItemKind::Part) {
+                    if lib
+                        .part_in(&source.name, &pid)
+                        .is_ok_and(|p| p.symbol.as_deref() == Some(id))
+                    {
+                        users.push(format!("part {pid} of library {}", source.name));
+                    }
+                }
+            }
+        }
         users
     }
 
     /// Put `new` in place of the project's copy `old` of symbol `id` (pinned by `pin`), as one
-    /// undo step: the new file is written first, so a failure changes nothing. Undo writes the
-    /// old version back from the versions kept ([`Open::sync_symbols`]).
+    /// undo step. A new id's file is written first, so a failure changes nothing. A new version
+    /// under the same id is written only by the next save (see `stale_symbol_files`): until
+    /// then the file stays the version the saved lock pins, so leaving without saving keeps
+    /// the project whole. Undo puts the old version back from the versions kept
+    /// ([`Open::sync_symbols`]).
     fn replace_symbol_copy(
         &mut self,
         id: &str,
@@ -2965,8 +2985,14 @@ impl Open {
         new: Symbol,
         pin: wc_core::LockEntry,
     ) -> Result<(), String> {
-        self.write_symbol_file(&new)?;
+        let renamed = new.id != id;
+        if renamed {
+            self.write_symbol_file(&new)?;
+        }
         self.checkpoint();
+        if !renamed {
+            self.stale_symbol_files.insert(id.to_owned());
+        }
         self.symbol_versions.insert(old.hash(), old);
         self.symbol_versions.insert(new.hash(), new.clone());
         self.project.lock.symbols.remove(id);
@@ -2977,7 +3003,7 @@ impl Open {
                 hash: new.hash(),
             },
         );
-        if new.id != id {
+        if renamed {
             for page in &mut self.project.pages {
                 for s in page.symbols.iter_mut().filter(|s| s.symbol == id) {
                     s.symbol = new.id.clone();
