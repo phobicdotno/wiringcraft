@@ -11477,9 +11477,18 @@ mod nudge_tests {
             unreachable!()
         };
         app.duplicate_project(&other_dir, "Copied plant");
-        let copy = parent.join("Copied plant");
-        assert!(copy.is_dir(), "the copy is made");
-        assert_eq!(app.prefs.recent.first(), Some(&copy), "the copy is on Recent first");
+        assert!(parent.join("Copied plant").is_dir(), "the copy is made");
+        // Remembered as the copy resolved its folder (on macOS the temporary folder is reached
+        // through a link, /var to /private/var), so compared as the file system walks it.
+        let Some(copy) = app.prefs.recent.first().cloned() else {
+            unreachable!("Recent is not empty")
+        };
+        assert_eq!(
+            copy.canonicalize().ok(),
+            parent.join("Copied plant").canonicalize().ok(),
+            "the copy is on Recent first: {:?}",
+            app.prefs.recent
+        );
 
         // A sibling whose name starts with the deleted one's stays on the list.
         let sibling = PathBuf::from(format!("{}-b", copy.display()));
