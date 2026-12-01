@@ -6091,7 +6091,7 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
     // Nothing on a panel: the headings only.
     let t = inputs(&p);
     assert_eq!(t.title, "Mounting material");
-    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width"]);
+    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width", "Runs", "At"]);
     assert!(t.rows.is_empty());
     let mut main = Panel::new("p1", "Main", 600.0, 400.0);
     main.items.push(PanelItem::Rail {
@@ -6121,21 +6121,27 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
         at: Point::new(10.0, 100.0),
         length: 250.4,
     });
+    // Drawn leftwards from its right end: listed by its left end, 50 mm long.
+    side.items.push(PanelItem::Rail {
+        at: Point::new(300.0, 150.0),
+        length: -50.0,
+    });
     p.panels.push(main);
     p.panels.push(side);
     let t = inputs(&p);
     assert_eq!(
         t.rows,
         [
-            ["Main", "DIN rail", "1", "200", "35"],
-            ["Main", "Duct", "1", "600", "40"],
-            ["Main", "Duct", "2", "360", "40"],
-            ["Main", "Duct", "3", "300", "25"],
-            ["Main", "Duct", "4", "100", "25"],
-            ["Side", "DIN rail", "1", "250", "35"],
-            ["Total", "DIN rail", "", "450", "35"],
-            ["Total", "Duct", "", "400", "25"],
-            ["Total", "Duct", "", "960", "40"],
+            ["Main", "DIN rail", "1", "200", "35", "across", "100,100"],
+            ["Main", "Duct", "1", "600", "40", "across", "0,0"],
+            ["Main", "Duct", "2", "360", "40", "down", "0,40"],
+            ["Main", "Duct", "3", "300", "25", "across", "100,200"],
+            ["Main", "Duct", "4", "100", "25", "across", "100,300"],
+            ["Side", "DIN rail", "1", "250", "35", "across", "10,100"],
+            ["Side", "DIN rail", "2", "50", "35", "across", "250,150"],
+            ["Total", "DIN rail", "", "500", "35", "", ""],
+            ["Total", "Duct", "", "400", "25", "", ""],
+            ["Total", "Duct", "", "960", "40", "", ""],
         ]
     );
     assert_eq!(Kind::parse("mounting"), Some(Kind::Mounting));

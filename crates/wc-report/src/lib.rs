@@ -1301,10 +1301,23 @@ pub fn rail_fill_list(i: &Inputs<'_>) -> Table {
 
 /// Mounting material: each DIN rail and wire duct on the panel layouts, numbered per panel and
 /// kind as `panel show` and the duct fill number them, with its length and width in mm (a
-/// duct's length is its longer side), then `Total` rows: the length of all DIN rails, and of
-/// all ducts of each width, narrowest first, to order and cut them.
+/// duct's length is its longer side), which way it runs (`across` or `down` the plate) and where
+/// it goes on the plate (`x,y` in whole mm from the plate's top-left corner: a rail's left end
+/// on its centre line, a duct's top-left corner), then `Total` rows: the length of all DIN rails, and of all ducts of each width,
+/// narrowest first, to order, cut and mount them.
 pub fn mounting_list(i: &Inputs<'_>) -> Table {
-    let mut t = Table::new("Mounting material", &["Panel", "Item", "No", "Length", "Width"]);
+    let mut t = Table::new(
+        "Mounting material",
+        &["Panel", "Item", "No", "Length", "Width", "Runs", "At"],
+    );
+    let at = |item: &wc_core::panel::PanelItem| {
+        let (min, max) = item.bounds();
+        let y = match item {
+            wc_core::panel::PanelItem::Rail { .. } => (min.y + max.y) / 2.0,
+            _ => min.y,
+        };
+        format!("{:.0},{:.0}", min.x, y)
+    };
     let mut rails = 0.0;
     // Duct length by width in whole mm, as the rows show it, so that a total adds up the rows
     // that show its width.
@@ -1315,13 +1328,15 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
             match item {
                 wc_core::panel::PanelItem::Rail { length, .. } => {
                     rail_no += 1;
-                    rails += length;
+                    rails += length.abs();
                     t.rows.push(vec![
                         panel.name.clone(),
                         "DIN rail".into(),
                         rail_no.to_string(),
-                        format!("{length:.0}"),
+                        format!("{:.0}", length.abs()),
                         format!("{RAIL_WIDTH:.0}"),
+                        "across".into(),
+                        at(item),
                     ]);
                 }
                 wc_core::panel::PanelItem::Duct { min, max } => {
@@ -1335,6 +1350,8 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
                         duct_no.to_string(),
                         format!("{length:.0}"),
                         width.to_string(),
+                        if h > w { "down" } else { "across" }.into(),
+                        at(item),
                     ]);
                 }
                 wc_core::panel::PanelItem::Device { .. } => {}
@@ -1348,6 +1365,8 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
             String::new(),
             format!("{rails:.0}"),
             format!("{RAIL_WIDTH:.0}"),
+            String::new(),
+            String::new(),
         ]);
     }
     for (width, length) in ducts {
@@ -1357,6 +1376,8 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
             String::new(),
             format!("{length:.0}"),
             width.to_string(),
+            String::new(),
+            String::new(),
         ]);
     }
     t
