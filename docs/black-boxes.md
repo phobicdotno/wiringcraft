@@ -93,6 +93,12 @@ holds `=`. Sizes and offsets are in the box's own frame, so for a turned or mirr
 corner that stays put is the box's own top-left. See `wiringcraft-cli box --help` and
 `wiringcraft-cli box-edit --help` for every option.
 
+When the project is also open in the app, an edit there of a saved box leaves the box file at
+its saved version until Save. If `box-edit` changes that file in the meantime, Save does not
+write over it: it asks whether to keep the version changed outside or write the app's version
+over it, and saves nothing until one is picked (#2089). Keeping the outside version loads it into
+the project, so the saved lock pins what the file holds and the project opens with it.
+
 ## In reports and checks
 
 A tagged box shows up like any device. With the box drawn above (before the edits) and
