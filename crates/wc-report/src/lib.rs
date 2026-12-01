@@ -1366,7 +1366,8 @@ pub fn mounting_list(i: &Inputs<'_>) -> Table {
 const RAIL_WIDTH: f64 = 35.0;
 
 /// Panel devices: each device on each panel layout, in the layout's order, with its main part's
-/// maker and order number, its size on the plate as turned there, and the rail it is clipped onto
+/// maker and order number, its size on the plate as turned there, its depth out of the plate (from
+/// the part, [`wc_core::panel::part_depth`]; empty when it gives none), and the rail it is clipped onto
 /// (numbered as `panel show` numbers rails; empty when on none), for building the cabinet.
 pub fn panel_device_list(i: &Inputs<'_>) -> Table {
     let mut t = Table::new(
@@ -1378,6 +1379,7 @@ pub fn panel_device_list(i: &Inputs<'_>) -> Table {
             "Order number",
             "Width",
             "Height",
+            "Depth",
             "Rail",
         ],
     );
@@ -1412,6 +1414,7 @@ pub fn panel_device_list(i: &Inputs<'_>) -> Table {
                 part.map(|p| p.order_number.clone()).unwrap_or_default(),
                 mm(b.x - a.x),
                 mm(b.y - a.y),
+                part.and_then(wc_core::panel::part_depth).map(mm).unwrap_or_default(),
                 rail_of.get(tag).map(ToString::to_string).unwrap_or_default(),
             ]);
         }
