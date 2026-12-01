@@ -4484,6 +4484,8 @@ mod tests {
             closing: crate::Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app)
     }
