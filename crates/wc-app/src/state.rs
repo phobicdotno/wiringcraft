@@ -1099,12 +1099,7 @@ impl Open {
         done: impl FnOnce(&Path) -> String,
     ) -> Result<String, String> {
         let lib = wc_library::Library::open(&self.dir, &self.project).map_err(|e| e.to_string())?;
-        let found = lib
-            .locate(ItemKind::Part, id)
-            .ok_or_else(|| format!("part {id} is in none of the project's libraries"))?;
-        // A git source's clone is reset on the next sync, which would drop the change (#2081).
-        wc_library::refuse_git_clone_write(Some(&self.project), Some(&found.source), id, &found.path, what)?;
-        let path = found.path;
+        let path = library_part_file(&self.project, &lib, id, what)?;
         let mut part: Part = store::read_json(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if part.id != id {
             return Err(format!("{} holds part {:?}, not {id:?}", path.display(), part.id));
@@ -6506,6 +6501,17 @@ fn version_fits(item_id: &str, hash: &str, id: &str, pin: &str) -> Result<(), St
     } else {
         Ok(())
     }
+}
+
+/// The file of part `id` in `lib`, the library sources of `project`, that Attach footprint
+/// drawing and Attach 3D model write (`what` names the change). A part from a git source is
+/// refused: `lib sync` resets that source's clone, which would drop the change (#2081).
+fn library_part_file(project: &Project, lib: &wc_library::Library, id: &str, what: &str) -> Result<PathBuf, String> {
+    let found = lib
+        .locate(ItemKind::Part, id)
+        .ok_or_else(|| format!("part {id} is in none of the project's libraries"))?;
+    wc_library::refuse_git_clone_write(Some(project), Some(&found.source), id, &found.path, what)?;
+    Ok(found.path)
 }
 
 #[cfg(test)]
@@ -12990,5 +12996,41 @@ pub(crate) mod tests {
         assert_eq!(translations_file(&o), was);
         assert_eq!(o.undo_steps(), 1);
         assert!(!o.can_redo());
+    }
+
+    /// Attach footprint drawing and Attach 3D model refuse a part from a git source: the
+    /// source's clone (here a folder standing in for it) is reset on the next sync (#2081).
+    /// The same part in a folder source is the file they write.
+    #[test]
+    fn attaching_to_a_part_from_a_git_source_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clone = tmp.path().join("clone");
+        let part = Part {
+            id: "maker.relay".into(),
+            ..Part::default()
+        };
+        let file = wc_library::write_part(&clone, &part).unwrap();
+        let lib = wc_library::Library {
+            sources: vec![wc_library::Source {
+                name: "shared".into(),
+                root: clone.clone(),
+            }],
+        };
+        let mut project = Project::new("T");
+        project.meta.libraries = vec![LibrarySource {
+            name: "shared".into(),
+            kind: "git".into(),
+            location: "https://example.invalid/parts.git".into(),
+            reference: None,
+        }];
+        for what in ["footprint", "3D model size"] {
+            let err = library_part_file(&project, &lib, "maker.relay", what).unwrap_err();
+            assert!(err.contains("git library source \"shared\""), "{err}");
+            assert!(err.contains("next sync"), "{err}");
+            assert!(err.contains(what), "{err}");
+        }
+        project.meta.libraries[0].kind = "folder".into();
+        project.meta.libraries[0].location = clone.display().to_string();
+        assert_eq!(library_part_file(&project, &lib, "maker.relay", "footprint"), Ok(file));
     }
 }
