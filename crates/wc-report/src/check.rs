@@ -631,7 +631,11 @@ pub fn check_with_unreadable(
             item: None,
             message: format!("panel {}: {message}", panel.name),
         };
-        let eps = 1e-6;
+        // Two outlines cover each other; outlines that only touch do not.
+        let overlap = |min: Point, max: Point, omin: Point, omax: Point| {
+            let eps = 1e-6;
+            min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps
+        };
         let devices: Vec<(&DeviceTag, Point, Point)> = panel
             .items
             .iter()
@@ -685,7 +689,7 @@ pub fn check_with_unreadable(
                 out.push(warn(format!("{tag} sticks out of the plate")));
             }
             for (other, omin, omax) in &devices[n + 1..] {
-                if min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps {
+                if overlap(*min, *max, *omin, *omax) {
                     out.push(warn(format!("{tag} and {other} overlap")));
                 }
             }
@@ -697,7 +701,7 @@ pub fn check_with_unreadable(
                 .filter(|it| matches!(it, wc_core::panel::PanelItem::Duct { .. }));
             for (d, duct) in ducts.enumerate() {
                 let (omin, omax) = duct.bounds();
-                if min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps {
+                if overlap(*min, *max, omin, omax) {
                     out.push(warn(format!(
                         "{tag} covers duct {}; move it off the duct, whose cover must come off to wire it",
                         d + 1
