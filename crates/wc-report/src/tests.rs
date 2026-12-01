@@ -1552,7 +1552,10 @@ fn an_interruption_point_repeated_on_an_overview_page_is_not_its_own_partner() {
     p.pages.truncate(1);
     assert_eq!(
         lonely(&p),
-        vec![(Some(p.pages[0].id.clone()), "interruption point -L1 has no partner".to_string())]
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner".to_string()
+        )]
     );
 }
 
@@ -5685,6 +5688,44 @@ fn a_device_drawn_twice_lists_its_pages_in_page_order() {
         "{found:?}"
     );
     assert!(found.iter().any(|m| m == "-P1 is drawn 2 times (page 2)"), "{found:?}");
+}
+
+#[test]
+fn pin_less_outlines_of_a_device_are_not_counted_as_drawings_of_it() {
+    // #2025: an imported device may have several black-box outlines without connection
+    // points. They picture the device; only symbols with pins are uses of it.
+    let (mut p, mut s, parts) = fixture();
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &[]));
+    let drawn = |p: &Project, s: &BTreeMap<String, Symbol>| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: s,
+            parts: &parts,
+        })
+        .into_iter()
+        .map(|f| f.message)
+        .filter(|m| m.contains(" is drawn "))
+        .collect()
+    };
+    // -P1 has its lamp (with pins) and two pin-less outlines, one on another page.
+    p.pages[0].symbols.push(place("s30", "outline", 300.0, Some("-P1")));
+    let mut later = Page::new("p10", "10", "Outlines");
+    later.symbols.push(place("s31", "outline", 100.0, Some("-P1")));
+    // -A5 is drawn only as two pin-less outlines.
+    later.symbols.push(place("s32", "outline", 200.0, Some("-A5")));
+    later.symbols.push(place("s33", "outline", 300.0, Some("-A5")));
+    p.pages.push(later);
+    assert!(drawn(&p, &s).is_empty(), "{:?}", drawn(&p, &s));
+    // Two symbols with the same pins are still two uses.
+    p.pages[1].symbols.push(place("s34", "lamp", 400.0, Some("-P1")));
+    assert_eq!(drawn(&p, &s), vec!["-P1 is drawn 2 times (pages 2, 10)"; 2]);
+    // An outline symbol that does have a connection point counts again.
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &["1"]));
+    assert!(
+        drawn(&p, &s).iter().any(|m| m == "-A5 is drawn 2 times (page 10)"),
+        "{:?}",
+        drawn(&p, &s)
+    );
 }
 
 #[test]
