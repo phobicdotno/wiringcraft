@@ -374,70 +374,47 @@ pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<
         .max_height(ui.available_height() * 0.5)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            for (i, p) in open.project.pages.iter().enumerate() {
-                let title = match ed.held_by.get(&p.id) {
-                    Some(name) => RichText::new(format!("{}  · {name}", p.title)).italics(),
-                    None => RichText::new(&p.title),
-                };
-                let r = row(
-                    ui,
-                    ed.page == i && ed.panel.is_none(),
-                    Lead::Number(&p.number),
-                    title,
-                    false,
-                );
-                let r = match ed.held_by.get(&p.id) {
-                    Some(name) => r.on_hover_text(format!("Open by {name}: read-only for you")),
-                    None => r,
-                };
-                let pick = |ed: &mut Editor| {
-                    if ed.panel.take().is_some() {
-                        ed.view.fit = true;
-                    }
-                    if ed.page != i {
-                        ed.page = i;
-                        ed.selection.clear();
-                        ed.wire = None;
-                        ed.view.fit = true;
-                    }
-                };
-                if r.clicked() {
-                    pick(ed);
-                }
-                // The cover page opens its form; other pages their properties.
-                let r = if p.cover {
-                    r.on_hover_text("Cover page: double-click to edit the project's name and fields")
-                } else {
-                    r
-                };
-                if r.double_clicked() {
-                    out.push(if p.cover { Action::CoverPage } else { Action::PageProps });
-                }
-                r.context_menu(|ui| {
-                    pick(ed);
-                    for a in [
-                        Action::CoverPage,
-                        Action::PageProps,
-                        Action::DuplicatePage,
-                        Action::PageUp,
-                        Action::PageDown,
-                        Action::DeletePage,
-                    ] {
-                        if a == Action::CoverPage && !p.cover {
-                            continue;
+            let folders = open.project.page_folders();
+            for entry in page_tree(&open.project) {
+                match entry {
+                    TreeEntry::Page(i) => page_row(ui, open, ed, out, i, &folders, false),
+                    TreeEntry::Folder(name, pages) => {
+                        let shut = ed.folded.contains(&name);
+                        let t = Theme::of(ui.ctx());
+                        let r = row(
+                            ui,
+                            false,
+                            Lead::Dot(t.muted),
+                            RichText::new(format!("{} {name}", if shut { "▸" } else { "▾" })).strong(),
+                            false,
+                        )
+                        .on_hover_text(format!(
+                            "Folder of {} page(s): click to {}; drop a page here to move it in",
+                            pages.len(),
+                            if shut { "open it" } else { "close it" }
+                        ));
+                        if r.clicked() && !ed.folded.remove(&name) {
+                            ed.folded.insert(name.clone());
                         }
-                        let enabled = match a {
-                            Action::PageUp => i > 0,
-                            Action::PageDown => i + 1 < open.project.pages.len(),
-                            Action::DeletePage => open.project.pages.len() > 1,
-                            _ => true,
-                        };
-                        if ui.add_enabled(enabled, egui::Button::new(a.info().label)).clicked() {
-                            out.push(a);
-                            ui.close_menu();
+                        if let Some(from) = r.dnd_release_payload::<PageDrag>() {
+                            ed.page_drop = drop_page(&open.project, &from.0, DropOn::Folder(&name));
+                        }
+                        r.context_menu(|ui| {
+                            if let Some(&first) = pages.first() {
+                                pick_page(ed, first);
+                            }
+                            if ui.button(Action::RenamePageFolder.info().label).clicked() {
+                                out.push(Action::RenamePageFolder);
+                                ui.close_menu();
+                            }
+                        });
+                        if !shut {
+                            for i in pages {
+                                page_row(ui, open, ed, out, i, &folders, true);
+                            }
                         }
                     }
-                });
+                }
             }
             if open.project.cover_page().is_none() {
                 ui.add_space(4.0);
@@ -450,6 +427,220 @@ pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<
                 }
             }
         });
+    pages_rest(ui, open, ed, out);
+}
+
+/// The page being dragged in the Pages panel, by id.
+#[derive(Clone, Debug)]
+struct PageDrag(String);
+
+/// A page move the Pages panel asks for: the page at index `page` goes to index `to`, and with
+/// `Some(folder)` into that folder (`None` inside: outside every folder).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageDrop {
+    pub page: usize,
+    pub to: usize,
+    pub folder: Option<Option<String>>,
+}
+
+/// Where a dragged page is dropped in the Pages panel.
+#[derive(Clone, Copy, Debug)]
+pub enum DropOn<'a> {
+    /// On another page's row: the page takes that page's place and its folder.
+    Page(usize),
+    /// On a folder's row: the page goes into it and keeps its place in the page order.
+    Folder(&'a str),
+}
+
+/// The move a page dragged by id `from` and dropped `on` something asks for; `None` when it
+/// changes nothing or the page is gone.
+pub fn drop_page(project: &wc_core::Project, from: &str, on: DropOn) -> Option<PageDrop> {
+    let page = project.pages.iter().position(|p| p.id == from)?;
+    let (to, folder) = match on {
+        DropOn::Page(j) => (j, project.pages.get(j)?.folder.clone()),
+        DropOn::Folder(f) => (page, Some(f.to_owned())),
+    };
+    let same_folder = project.pages.get(page).is_some_and(|p| p.folder == folder);
+    if to == page && same_folder {
+        return None;
+    }
+    Some(PageDrop {
+        page,
+        to,
+        folder: Some(folder),
+    })
+}
+
+/// One entry of the Pages panel's tree.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TreeEntry {
+    /// A page outside every folder, by index.
+    Page(usize),
+    /// A folder and its pages' indexes, shown where its first page comes in the page order.
+    Folder(String, Vec<usize>),
+}
+
+/// The Pages panel's tree: the pages in page order, the pages of a folder together under it.
+pub fn page_tree(project: &wc_core::Project) -> Vec<TreeEntry> {
+    let mut out: Vec<TreeEntry> = Vec::new();
+    for (i, p) in project.pages.iter().enumerate() {
+        match &p.folder {
+            None => out.push(TreeEntry::Page(i)),
+            Some(f) => {
+                let found = out.iter_mut().find_map(|e| match e {
+                    TreeEntry::Folder(name, pages) if name == f => Some(pages),
+                    _ => None,
+                });
+                match found {
+                    Some(pages) => pages.push(i),
+                    None => out.push(TreeEntry::Folder(f.clone(), vec![i])),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Show page `i` in the editor, as a click on its row does.
+fn pick_page(ed: &mut Editor, i: usize) {
+    if ed.panel.take().is_some() {
+        ed.view.fit = true;
+    }
+    if ed.page != i {
+        ed.page = i;
+        ed.selection.clear();
+        ed.wire = None;
+        ed.view.fit = true;
+    }
+}
+
+/// One page's row in the Pages panel, indented under its folder when `nested`.
+fn page_row(
+    ui: &mut egui::Ui,
+    open: &Open,
+    ed: &mut Editor,
+    out: &mut Vec<Action>,
+    i: usize,
+    folders: &[String],
+    nested: bool,
+) {
+    let Some(p) = open.project.pages.get(i) else {
+        return;
+    };
+    let body = |ui: &mut egui::Ui, ed: &mut Editor, out: &mut Vec<Action>| {
+        let title = match ed.held_by.get(&p.id) {
+            Some(name) => RichText::new(format!("{}  · {name}", p.title)).italics(),
+            None => RichText::new(&p.title),
+        };
+        let r = row(
+            ui,
+            ed.page == i && ed.panel.is_none(),
+            Lead::Number(&p.number),
+            title,
+            false,
+        );
+        // A row is dragged to another place or onto a folder, as Page up / Page down move it.
+        let r = r.interact(egui::Sense::click_and_drag());
+        if r.drag_started() {
+            egui::DragAndDrop::set_payload(ui.ctx(), PageDrag(p.id.clone()));
+        }
+        if let Some(from) = r.dnd_release_payload::<PageDrag>() {
+            ed.page_drop = drop_page(&open.project, &from.0, DropOn::Page(i));
+        }
+        if r.dnd_hover_payload::<PageDrag>().is_some() {
+            let t = Theme::of(ui.ctx());
+            ui.painter().hline(r.rect.x_range(), r.rect.top(), egui::Stroke::new(2.0_f32, t.accent));
+        }
+        let r = match ed.held_by.get(&p.id) {
+            Some(name) => r.on_hover_text(format!("Open by {name}: read-only for you")),
+            None => r,
+        };
+        if r.clicked() {
+            pick_page(ed, i);
+        }
+        // The cover page opens its form; other pages their properties.
+        let r = if p.cover {
+            r.on_hover_text("Cover page: double-click to edit the project's name and fields")
+        } else {
+            r
+        };
+        if r.double_clicked() {
+            out.push(if p.cover { Action::CoverPage } else { Action::PageProps });
+        }
+        r.context_menu(|ui| {
+            pick_page(ed, i);
+            for a in [
+                Action::CoverPage,
+                Action::PageProps,
+                Action::DuplicatePage,
+                Action::PageUp,
+                Action::PageDown,
+                Action::NewPageFolder,
+                Action::MovePageToFolder,
+                Action::RenamePageFolder,
+                Action::DeletePage,
+            ] {
+                if a == Action::CoverPage && !p.cover {
+                    continue;
+                }
+                if a == Action::MovePageToFolder {
+                    // The folders there are, then out of every folder, then a new one.
+                    ui.menu_button(a.info().label, |ui| {
+                        for f in folders {
+                            if ui
+                                .add_enabled(p.folder.as_ref() != Some(f), egui::Button::new(f.as_str()))
+                                .clicked()
+                            {
+                                ed.page_drop = Some(PageDrop {
+                                    page: i,
+                                    to: i,
+                                    folder: Some(Some(f.clone())),
+                                });
+                                ui.close_menu();
+                            }
+                        }
+                        if ui
+                            .add_enabled(p.folder.is_some(), egui::Button::new("No folder"))
+                            .clicked()
+                        {
+                            ed.page_drop = Some(PageDrop {
+                                page: i,
+                                to: i,
+                                folder: Some(None),
+                            });
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button(Action::NewPageFolder.info().label).clicked() {
+                            out.push(Action::NewPageFolder);
+                            ui.close_menu();
+                        }
+                    });
+                    continue;
+                }
+                let enabled = match a {
+                    Action::PageUp => i > 0,
+                    Action::PageDown => i + 1 < open.project.pages.len(),
+                    Action::DeletePage => open.project.pages.len() > 1,
+                    Action::RenamePageFolder => p.folder.is_some(),
+                    _ => true,
+                };
+                if ui.add_enabled(enabled, egui::Button::new(a.info().label)).clicked() {
+                    out.push(a);
+                    ui.close_menu();
+                }
+            }
+        });
+    };
+    if nested {
+        ui.indent(("page in folder", i), |ui| body(ui, ed, out));
+    } else {
+        body(ui, ed, out);
+    }
+}
+
+/// The navigator below the pages: the panels and the devices.
+fn pages_rest(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>) {
     if !open.project.panels.is_empty() {
         ui.add_space(6.0);
         ui.separator();

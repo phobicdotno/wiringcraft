@@ -132,6 +132,16 @@ enum Dialog {
         /// worked out again only after a change.
         warnings: Option<(u64, Vec<String>)>,
     },
+    /// New folder, Move to folder and Rename folder for the page with this id. `rename` is the
+    /// folder being renamed; otherwise the page goes into folder `name`, out of every folder
+    /// when it is blank and `new` is false.
+    PageFolder {
+        id: String,
+        rename: Option<String>,
+        new: bool,
+        name: String,
+        error: Option<String>,
+    },
     /// Page > Renumber pages: from the page with this id on (every page when `None`).
     RenumberPages {
         from: Option<String>,
@@ -772,6 +782,11 @@ impl chrome::Status for StatusView<'_> {
             // The panel view shows no schematic page for these to work on (#824).
             Action::SelectAll | Action::Copy | Action::Cut | Action::Paste if self.ed.panel.is_some() => false,
             Action::PageUp => has && self.ed.page > 0,
+            Action::RenamePageFolder => self
+                .open
+                .as_ref()
+                .and_then(|o| o.project.pages.get(self.ed.page))
+                .is_some_and(|p| p.folder.is_some()),
             Action::PageDown => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
             Action::PrevPage => has && self.ed.page > 0,
             Action::NextPage => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
@@ -1925,6 +1940,26 @@ impl App {
             .is_some_and(|o| o.dirty || panels::black_box_draft_pending(o, &self.panels, &self.ed))
     }
 
+    /// Carry out the page move the Pages panel asked for (a dropped page, or Move to folder), as
+    /// Page up / Page down do: one undo step, and the moved page stays shown when it was.
+    fn apply_page_drop(&mut self) {
+        let Some(d) = self.ed.page_drop.take() else {
+            return;
+        };
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let shown = open.project.pages.get(self.ed.page).map(|p| p.id.clone());
+        match open.place_page(d.page, d.to, d.folder.as_ref().map(|f| f.as_deref())) {
+            Ok(_) => {
+                if let Some(i) = shown.and_then(|id| open.project.pages.iter().position(|p| p.id == id)) {
+                    self.ed.page = i;
+                }
+            }
+            Err(e) => self.ed.message = format!("The page was not moved: {e}"),
+        }
+    }
+
     /// Carry out an action. A picker it asks for waits until the frame's actions have run; while
     /// one waits, another is not taken (the first stays and the action says so).
     fn run(&mut self, a: Action) {
@@ -2513,6 +2548,25 @@ impl App {
                 }
                 Err(e) => self.ed.message = format!("The page was not copied: {e}"),
             },
+            Action::NewPageFolder | Action::MovePageToFolder | Action::RenamePageFolder => {
+                if let Some(p) = open.project.pages.get(page) {
+                    let rename = (a == Action::RenamePageFolder).then(|| p.folder.clone()).flatten();
+                    if a == Action::RenamePageFolder && rename.is_none() {
+                        self.ed.message = "This page is in no folder.".into();
+                    } else {
+                        self.dialog = Some(Dialog::PageFolder {
+                            id: p.id.clone(),
+                            new: a == Action::NewPageFolder,
+                            name: match a {
+                                Action::NewPageFolder => String::new(),
+                                _ => p.folder.clone().unwrap_or_default(),
+                            },
+                            rename,
+                            error: None,
+                        });
+                    }
+                }
+            }
             Action::PageUp | Action::PageDown => {
                 if let Some(i) = open.move_page(page, a == Action::PageUp) {
                     self.ed.page = i;
@@ -3003,6 +3057,9 @@ impl App {
             Dialog::PageProps { .. } => "Page properties",
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
+            Dialog::PageFolder { rename: Some(_), .. } => "Rename folder",
+            Dialog::PageFolder { new: true, .. } => "New folder",
+            Dialog::PageFolder { .. } => "Move to folder",
             Dialog::Text(..) => "Text",
             Dialog::Comment(..) => "Comment",
             Dialog::BoxPin { .. } => "Connection point",
@@ -4318,6 +4375,56 @@ impl App {
                             }
                         }
                         if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::PageFolder {
+                    id,
+                    rename,
+                    new,
+                    name,
+                    error,
+                } => {
+                    let folders = self.open.as_ref().map(|o| o.project.page_folders()).unwrap_or_default();
+                    let enter = ui
+                        .horizontal(|ui| {
+                            ui.label("Folder");
+                            let r = ui.add(
+                                egui::TextEdit::singleline(name)
+                                    .hint_text(if *new || rename.is_some() { "such as Power" } else { "no folder" })
+                                    .desired_width(220.0),
+                            );
+                            r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+                        })
+                        .inner;
+                    if rename.is_none() && !*new && !folders.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for f in &folders {
+                                if ui.small_button(f.as_str()).clicked() {
+                                    *name = f.clone();
+                                }
+                            }
+                        });
+                    }
+                    if let Some(e) = error {
+                        ui.label(RichText::new(e.as_str()).color(theme::Theme::of(ui.ctx()).error));
+                    }
+                    ui.horizontal(|ui| {
+                        if (ui.button("OK").clicked() || enter)
+                            && let Some(o) = self.open.as_mut()
+                        {
+                            match page_folder_ok(o, id, rename.as_deref(), *new, name) {
+                                Ok(i) => {
+                                    if let Some(i) = i {
+                                        self.ed.page = i;
+                                    }
+                                    keep = false;
+                                }
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() || escape {
                             keep = false;
                         }
                     });
@@ -7446,6 +7553,7 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        self.apply_page_drop();
         for a in page_actions {
             self.run(a);
         }
@@ -8099,6 +8207,25 @@ fn only_uncopied(sel: &[Selection]) -> bool {
         && sel
             .iter()
             .all(|s| matches!(s, Selection::Cloud(_) | Selection::RevisionTable))
+}
+
+/// OK in the folder dialog: rename folder `rename`, or put the page with id `id` in folder
+/// `name` (out of every folder when blank, unless `new` asks for a new folder). Returns the
+/// page's index when it moved.
+fn page_folder_ok(o: &mut Open, id: &str, rename: Option<&str>, new: bool, name: &str) -> Result<Option<usize>, String> {
+    if let Some(from) = rename {
+        return o.rename_page_folder(from, name).map(|_| None);
+    }
+    if new && name.trim().is_empty() {
+        return Err("A folder needs a name.".into());
+    }
+    let page = o
+        .project
+        .pages
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or("that page is no longer in the project")?;
+    o.place_page(page, page, Some(Some(name))).map(Some)
 }
 
 fn held_for(a: Action, ed: &Editor, project: &wc_core::Project) -> Option<String> {
@@ -11018,6 +11145,80 @@ mod nudge_tests {
 
     /// Page > Renumber pages numbers the pages again in their order, in one undo step, and a
     /// refused numbering changes nothing (#1886).
+    #[test]
+    fn pages_go_into_folders_and_are_dragged_to_another_place_in_one_undo_step() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let ids = |app: &App| -> Vec<String> { app.open.as_ref().unwrap().project.pages.iter().map(|p| p.id.clone()).collect() };
+        let numbers = |app: &App| -> Vec<String> {
+            app.open.as_ref().unwrap().project.pages.iter().map(|p| p.number.clone()).collect()
+        };
+        let before = app.open.as_ref().unwrap().project.clone();
+        let (was, nums) = (ids(&app), numbers(&app));
+
+        // Page 1 dragged onto page 3 takes its place, as two Page down steps would.
+        app.ed.page = 0;
+        app.ed.page_drop = panels::drop_page(&before, &was[0], panels::DropOn::Page(2));
+        app.apply_page_drop();
+        assert_eq!(ids(&app), [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]);
+        assert_eq!(numbers(&app), nums, "the numbers stay in their places");
+        assert_eq!(app.ed.page, 2, "the dragged page stays shown");
+        assert!(app.open.as_mut().unwrap().undo());
+        assert_eq!(app.open.as_ref().unwrap().project, before, "one undo step");
+
+        // New folder from the page's menu.
+        app.ed.page = 1;
+        app.run(Action::NewPageFolder);
+        assert!(matches!(app.dialog, Some(Dialog::PageFolder { new: true, .. })));
+        let o = app.open.as_mut().unwrap();
+        assert!(page_folder_ok(o, &was[1], None, true, " ").is_err(), "a new folder needs a name");
+        page_folder_ok(o, &was[1], None, true, "Motors").unwrap();
+        assert_eq!(o.project.pages[1].folder.as_deref(), Some("Motors"));
+        assert_eq!(
+            panels::page_tree(&o.project),
+            [
+                panels::TreeEntry::Page(0),
+                panels::TreeEntry::Folder("Motors".into(), vec![1]),
+                panels::TreeEntry::Page(2),
+                panels::TreeEntry::Page(3),
+            ]
+        );
+
+        // Page 4 dropped on the folder goes in and keeps its place; dropped on its own row
+        // nothing changes.
+        let project = app.open.as_ref().unwrap().project.clone();
+        assert_eq!(panels::drop_page(&project, &was[3], panels::DropOn::Page(3)), None);
+        app.ed.page_drop = panels::drop_page(&project, &was[3], panels::DropOn::Folder("Motors"));
+        app.apply_page_drop();
+        assert_eq!(ids(&app), was);
+        assert_eq!(
+            panels::page_tree(&app.open.as_ref().unwrap().project),
+            [
+                panels::TreeEntry::Page(0),
+                panels::TreeEntry::Folder("Motors".into(), vec![1, 3]),
+                panels::TreeEntry::Page(2),
+            ]
+        );
+
+        // Rename folder renames it on every page in it; Move to folder with a blank name takes
+        // a page out again.
+        app.ed.page = 3;
+        app.run(Action::RenamePageFolder);
+        assert!(matches!(app.dialog, Some(Dialog::PageFolder { rename: Some(ref f), .. }) if f == "Motors"));
+        let o = app.open.as_mut().unwrap();
+        page_folder_ok(o, &was[3], Some("Motors"), false, "Drives").unwrap();
+        assert_eq!(o.project.page_folders(), ["Drives"]);
+        assert_eq!(o.project.pages[1].folder.as_deref(), Some("Drives"));
+        page_folder_ok(o, &was[3], None, false, "").unwrap();
+        assert_eq!(o.project.pages[3].folder, None);
+        // Undo takes the steps back one by one.
+        assert!(o.undo() && o.undo() && o.undo() && o.undo());
+        assert_eq!(o.project, before);
+    }
+
     #[test]
     fn renumber_pages_numbers_the_pages_again_in_one_undo_step() {
         let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);

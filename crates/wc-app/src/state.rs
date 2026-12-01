@@ -4068,20 +4068,70 @@ impl Open {
     /// Returns the page's new index, or `None` when it is already at that end.
     pub fn move_page(&mut self, page: usize, up: bool) -> Option<usize> {
         let other = if up { page.checked_sub(1)? } else { page + 1 };
-        if other >= self.project.pages.len() || page >= self.project.pages.len() {
-            return None;
+        self.place_page(page, other, None).ok()
+    }
+
+    /// Move the page at `page` to index `to` among the pages, as that many Page up / Page down
+    /// steps would (each step swaps the page's number with its neighbour's), and with
+    /// `Some(folder)` put it in that folder (`None` inside: outside every folder). One undo
+    /// step. Returns the page's new index. Refused, with nothing changed, when someone else has
+    /// one of the pages open whose number or folder changes.
+    pub fn place_page(&mut self, page: usize, to: usize, folder: Option<Option<&str>>) -> Result<usize, String> {
+        let n = self.project.pages.len();
+        if page >= n || to >= n {
+            return Err("No such page.".into());
         }
-        // Both pages get a new number: refused when someone else has either open.
-        if self.held_reason(page).is_some() || self.held_reason(other).is_some() {
-            return None;
+        let folder = folder.map(|f| f.map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned));
+        let refolder = folder
+            .as_ref()
+            .is_some_and(|f| self.project.pages.get(page).is_some_and(|p| p.folder != *f));
+        if page == to && !refolder {
+            return Ok(page);
+        }
+        // Every page between the two ends gets a new number.
+        for k in page.min(to)..=page.max(to) {
+            if let Some(why) = self.held_reason(k) {
+                return Err(why);
+            }
         }
         self.checkpoint();
         let id = self.project.pages[page].id.clone();
-        let a = self.project.pages[page].number.clone();
-        let b = std::mem::replace(&mut self.project.pages[other].number, a);
-        self.project.pages[page].number = b;
+        let mut at = page;
+        while at != to {
+            let other = if to < at { at - 1 } else { at + 1 };
+            let a = self.project.pages[at].number.clone();
+            let b = std::mem::replace(&mut self.project.pages[other].number, a);
+            self.project.pages[at].number = b;
+            self.project.pages.swap(at, other);
+            at = other;
+        }
         self.project.sort_pages();
-        Some(self.index_of(&id))
+        let at = self.index_of(&id);
+        if let Some(folder) = folder {
+            self.project.set_page_folder(at, folder.as_deref());
+        }
+        Ok(at)
+    }
+
+    /// Rename page folder `from` to `to` on every page in it. One undo step; returns how many
+    /// pages changed. Refused, with nothing changed, for a blank name or when someone else has
+    /// one of its pages open.
+    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> Result<usize, String> {
+        if to.trim().is_empty() {
+            return Err("A folder needs a name.".into());
+        }
+        for (k, p) in self.project.pages.iter().enumerate() {
+            if p.folder.as_deref() == Some(from)
+                && let Some(why) = self.held_reason(k)
+            {
+                return Err(why);
+            }
+        }
+        if from == to.trim() {
+            return Ok(0);
+        }
+        self.checkpoint();
+        self.project.rename_page_folder(from, to).map_err(|e| e.to_string())
     }
 
     /// Page > Renumber pages: number the pages from the one with id `from` on (every page when
