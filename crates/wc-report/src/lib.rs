@@ -54,6 +54,9 @@ pub struct Table {
     /// The column the rows are grouped by ([`ReportLayout::group`]): rows of one value come
     /// together, and a PDF prints the value once as a heading above them.
     pub group: Option<usize>,
+    /// Rows whose group value is blank print without a heading above them (the pages of a
+    /// table of contents that are in no folder).
+    pub blank_group_bare: bool,
     /// Title-block values a PDF prints above the table ([`ReportLayout::header`]).
     pub header: Vec<String>,
     /// The built-in column each column shows, by its built-in heading, when a layout
@@ -148,7 +151,12 @@ impl Table {
                 .collect()
         };
         // The group column, shown first when the layout leaves it out (every row keeps its value).
-        let group = layout.group.as_deref().and_then(|g| index(g.trim()));
+        // A layout without a group keeps the table's own (the contents' page folders).
+        let group = match layout.group.as_deref() {
+            Some(g) => index(g.trim()),
+            None => self.group,
+        };
+        let blank_group_bare = self.blank_group_bare && group == self.group;
         let shown_group = group.map(|g| match picked.iter().position(|(i, _)| *i == g) {
             Some(at) => at,
             None => {
@@ -223,6 +231,7 @@ impl Table {
             front,
             at_page,
             group: shown_group,
+            blank_group_bare,
             header: layout.header.clone(),
             sources,
         }
@@ -2123,9 +2132,29 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
 /// Table of contents: every schematic page with its title and what is drawn on it. Tags on
 /// interruption points are not devices (they only name a connection), so they are not counted.
 pub fn contents(i: &Inputs<'_>) -> Table {
-    let mut t = Table::new("Table of contents", &["Page", "Title", "Devices", "Wires"]);
+    let folders = i.project.page_folders();
+    let mut t = if folders.is_empty() {
+        Table::new("Table of contents", &["Page", "Title", "Devices", "Wires"])
+    } else {
+        // Grouped by page folder (#2033): the pages without a folder first, with no heading,
+        // then one heading per folder with its pages under it, in the order the Pages panel
+        // shows the folders.
+        let mut t = Table::new("Table of contents", &["Page", "Title", "Devices", "Wires", "Folder"]);
+        t.group = Some(4);
+        t.blank_group_bare = true;
+        t
+    };
     t.front = true;
-    for page in &i.project.pages {
+    let rank = |p: &wc_core::Page| {
+        p.folder
+            .as_ref()
+            .and_then(|f| folders.iter().position(|g| g == f))
+            .map_or(0, |k| k + 1)
+    };
+    let mut pages: Vec<&wc_core::Page> = i.project.pages.iter().collect();
+    // A stable sort: the page order within each folder.
+    pages.sort_by_key(|p| rank(p));
+    for page in pages {
         t.row_pages.push(page.id.clone());
         let tags: BTreeSet<String> = page
             .symbols
@@ -2137,12 +2166,16 @@ pub fn contents(i: &Inputs<'_>) -> Table {
             })
             .filter_map(|s| s.tag.as_ref().map(ToString::to_string))
             .collect();
-        t.rows.push(vec![
+        let mut row = vec![
             page.number.clone(),
             page.title.clone(),
             tags.len().to_string(),
             page.wires.len().to_string(),
-        ]);
+        ];
+        if t.group.is_some() {
+            row.push(page.folder.clone().unwrap_or_default());
+        }
+        t.rows.push(row);
     }
     t
 }

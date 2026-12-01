@@ -132,6 +132,11 @@ pub struct Editor {
     /// The terminal strip a navigator menu asked to export markers of; the WAGO marking dialog
     /// opens with only that strip when it is set.
     pub marking_strip: Option<String>,
+    /// A page move the Pages panel asked for (a drop, or Move to folder): the app carries it
+    /// out after the panel is drawn.
+    pub page_drop: Option<crate::panels::PageDrop>,
+    /// Page folders closed in the Pages panel.
+    pub folded: std::collections::BTreeSet<String>,
     /// Layers hidden or locked on the canvas (the app sets it from the preferences).
     pub layers: crate::layers::Layers,
     /// Findings of the check that runs while drawing, marked on their items; empty when it is
@@ -173,6 +178,8 @@ impl Default for Editor {
             comment: None,
             message: String::new(),
             marking_strip: None,
+            page_drop: None,
+            folded: std::collections::BTreeSet::new(),
             panel: None,
             panel_pick: None,
             panel_drag: None,
