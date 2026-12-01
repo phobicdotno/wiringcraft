@@ -1396,3 +1396,72 @@ fn a_subject_with_git_log_separators_keeps_its_commit() -> Result<()> {
     assert_eq!(subjects.first(), Some(&subject));
     Ok(())
 }
+
+#[test]
+fn first_and_last_commit_of_a_project_folder() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| wc_core::Error::io("tmp", e))?;
+    let dir = tmp.path().join("plant");
+    store::create(&dir, "Plant")?;
+    let git = Git::new(&dir);
+    assert_eq!(git.first_and_last_commit()?, None, "no repository yet");
+    git.init()?;
+    // Fixed author dates in UTC, so the dates do not depend on the clock or the time zone.
+    // CI runners have no git identity: give one, as the commit helpers do.
+    git.run(&[
+        "-c",
+        "user.name=WiringCraft",
+        "-c",
+        "user.email=wiringcraft@localhost",
+        "commit",
+        "--amend",
+        "--no-edit",
+        "-q",
+        "--date=2020-05-04T12:00:00+00:00",
+    ])?;
+    let Some((first, last)) = git.first_and_last_commit()? else {
+        unreachable!("init commits the new project")
+    };
+    assert_eq!(first, last, "one commit is both");
+    assert_eq!(first.0, "2020-05-04");
+
+    std::fs::write(dir.join("notes.txt"), "n").map_err(|e| wc_core::Error::io("notes", e))?;
+    git.run(&["add", "--", "notes.txt"])?;
+    git.commit_as("Notes", "Guest <guest@example.com>")?;
+    // CI runners have no git identity: give one, as the commit helpers do.
+    git.run(&[
+        "-c",
+        "user.name=WiringCraft",
+        "-c",
+        "user.email=wiringcraft@localhost",
+        "commit",
+        "--amend",
+        "--no-edit",
+        "-q",
+        "--date=2021-06-07T12:00:00+00:00",
+    ])?;
+    let Some((first2, last2)) = git.first_and_last_commit()? else {
+        unreachable!("the project has commits")
+    };
+    assert_eq!(first2, first, "the first commit stays the first");
+    assert_eq!(
+        last2,
+        ("2021-06-07".to_owned(), "Guest".to_owned()),
+        "the newest commit is Guest's"
+    );
+    Ok(())
+}
+
+/// A repository git cannot read is an error with its reason, not "no history" (#2060 review).
+#[test]
+fn first_and_last_commit_of_a_damaged_repository_says_why() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| wc_core::Error::io("tmp", e))?;
+    let dir = tmp.path().join("plant");
+    store::create(&dir, "Plant")?;
+    let git = Git::new(&dir);
+    git.init()?;
+    // HEAD's branch points at an object that is not there.
+    let head = dir.join(".git/refs/heads/main");
+    std::fs::write(&head, "0123456789abcdef0123456789abcdef01234567\n").map_err(|e| wc_core::Error::io("ref", e))?;
+    assert!(git.first_and_last_commit().is_err());
+    Ok(())
+}

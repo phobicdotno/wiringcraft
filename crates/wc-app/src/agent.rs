@@ -4470,6 +4470,7 @@ mod tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
