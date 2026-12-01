@@ -4415,9 +4415,12 @@ impl App {
                             && let Some(o) = self.open.as_mut()
                         {
                             match page_folder_ok(o, id, rename.as_deref(), *new, name) {
-                                Ok(i) => {
+                                Ok((i, say)) => {
                                     if let Some(i) = i {
                                         self.ed.page = i;
+                                    }
+                                    if !say.is_empty() {
+                                        self.ed.message = say;
                                     }
                                     keep = false;
                                 }
@@ -8210,17 +8213,25 @@ fn only_uncopied(sel: &[Selection]) -> bool {
 }
 
 /// OK in the folder dialog: rename folder `rename`, or put the page with id `id` in folder
-/// `name` (out of every folder when blank, unless `new` asks for a new folder). Returns the
-/// page's index when it moved.
+/// `name` (out of every folder when blank, unless `new` asks for a new folder). A page going
+/// into a folder that has pages goes directly after them; a new folder leaves the page where
+/// it is. Returns the page's index when it moved, and a message for the status line ("merged
+/// into folder X" when a rename joined two folders).
 fn page_folder_ok(
     o: &mut Open,
     id: &str,
     rename: Option<&str>,
     new: bool,
     name: &str,
-) -> Result<Option<usize>, String> {
+) -> Result<(Option<usize>, String), String> {
     if let Some(from) = rename {
-        return o.rename_page_folder(from, name).map(|_| None);
+        let done = o.rename_page_folder(from, name)?;
+        let say = if done.merged {
+            format!("Merged into folder {}.", done.name)
+        } else {
+            String::new()
+        };
+        return Ok((None, say));
     }
     if new && name.trim().is_empty() {
         return Err("A folder needs a name.".into());
@@ -8231,7 +8242,15 @@ fn page_folder_ok(
         .iter()
         .position(|p| p.id == id)
         .ok_or("that page is no longer in the project")?;
-    o.place_page(page, page, Some(Some(name))).map(Some)
+    let folder = if name.trim().is_empty() {
+        None
+    } else {
+        let name = wc_core::folder_name(name).map_err(|e| state::capital(&e.to_string()))?;
+        Some(o.project.folder_spelling(&name, None))
+    };
+    let to = o.project.folder_place(page, folder.as_deref());
+    o.place_page(page, to, Some(folder.as_deref()))
+        .map(|i| (Some(i), String::new()))
 }
 
 fn held_for(a: Action, ed: &Editor, project: &wc_core::Project) -> Option<String> {
@@ -11181,16 +11200,17 @@ mod nudge_tests {
         let before = app.open.as_ref().unwrap().project.clone();
         let (was, nums) = (ids(&app), numbers(&app));
 
-        // Page 1 dragged onto page 3 takes its place, as two Page down steps would.
-        app.ed.page = 0;
-        app.ed.page_drop = panels::drop_page(&before, &was[0], panels::DropOn::Page(2));
+        // Page 2 dragged onto page 4 takes its place, as two Page down steps would (page 1 is
+        // the cover page, which is not dragged).
+        app.ed.page = 1;
+        app.ed.page_drop = panels::drop_page(&before, &was[1], panels::DropOn::Page(3));
         app.apply_page_drop();
         assert_eq!(
             ids(&app),
-            [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]
+            [was[0].clone(), was[2].clone(), was[3].clone(), was[1].clone()]
         );
         assert_eq!(numbers(&app), nums, "the numbers stay in their places");
-        assert_eq!(app.ed.page, 2, "the dragged page stays shown");
+        assert_eq!(app.ed.page, 3, "the dragged page stays shown");
         assert!(app.open.as_mut().unwrap().undo());
         assert_eq!(app.open.as_ref().unwrap().project, before, "one undo step");
 
@@ -11215,25 +11235,29 @@ mod nudge_tests {
             ]
         );
 
-        // Page 4 dropped on the folder goes in and keeps its place; dropped on its own row
-        // nothing changes.
+        // Page 4 dropped on the folder goes in directly after the folder's last page, so the
+        // folder's pages stay together; dropped on its own row nothing changes.
         let project = app.open.as_ref().unwrap().project.clone();
         assert_eq!(panels::drop_page(&project, &was[3], panels::DropOn::Page(3)), None);
         app.ed.page_drop = panels::drop_page(&project, &was[3], panels::DropOn::Folder("Motors"));
         app.apply_page_drop();
-        assert_eq!(ids(&app), was);
+        assert_eq!(
+            ids(&app),
+            [was[0].clone(), was[1].clone(), was[3].clone(), was[2].clone()]
+        );
+        assert_eq!(numbers(&app), nums, "the numbers stay in their places");
         assert_eq!(
             panels::page_tree(&app.open.as_ref().unwrap().project),
             [
                 panels::TreeEntry::Page(0),
-                panels::TreeEntry::Folder("Motors".into(), vec![1, 3]),
-                panels::TreeEntry::Page(2),
+                panels::TreeEntry::Folder("Motors".into(), vec![1, 2]),
+                panels::TreeEntry::Page(3),
             ]
         );
 
         // Rename folder renames it on every page in it; Move to folder with a blank name takes
         // a page out again.
-        app.ed.page = 3;
+        app.ed.page = 2;
         app.run(Action::RenamePageFolder);
         assert!(matches!(app.dialog, Some(Dialog::PageFolder { rename: Some(ref f), .. }) if f == "Motors"));
         let o = app.open.as_mut().unwrap();
@@ -11241,10 +11265,57 @@ mod nudge_tests {
         assert_eq!(o.project.page_folders(), ["Drives"]);
         assert_eq!(o.project.pages[1].folder.as_deref(), Some("Drives"));
         page_folder_ok(o, &was[3], None, false, "").unwrap();
-        assert_eq!(o.project.pages[3].folder, None);
+        assert_eq!(o.project.pages[2].folder, None);
         // Undo takes the steps back one by one.
         assert!(o.undo() && o.undo() && o.undo() && o.undo());
         assert_eq!(o.project, before);
+    }
+
+    /// Folder names with a line break or a slash are refused with the reason, a name differing
+    /// only in letter case is the folder there, Move to folder puts the page after the folder's
+    /// pages, a rename onto another folder's name says it merged them, and the cover page is not
+    /// dragged, put in a folder or given another page's place (#2033).
+    #[test]
+    fn folder_names_merges_and_the_cover_page_in_the_pages_panel() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let o = app.open.as_mut().unwrap();
+        let was: Vec<String> = o.project.pages.iter().map(|p| p.id.clone()).collect();
+        for bad in ["Po\nwer", "a/b", "a\\b"] {
+            let err = page_folder_ok(o, &was[1], None, true, bad).unwrap_err();
+            assert!(err.contains("folder name cannot"), "{err}");
+        }
+        assert!(o.project.page_folders().is_empty(), "nothing changed");
+        page_folder_ok(o, &was[1], None, true, "Power").unwrap();
+        // Move to folder "power": the folder Power, directly after its page.
+        let (at, _) = page_folder_ok(o, &was[3], None, false, "power").unwrap();
+        assert_eq!(at, Some(2));
+        assert_eq!(o.project.pages[2].folder.as_deref(), Some("Power"));
+        page_folder_ok(o, &was[2], None, true, "Controls").unwrap();
+        let (_, say) = page_folder_ok(o, &was[2], Some("Controls"), false, "POWER").unwrap();
+        assert_eq!(say, "Merged into folder Power.");
+        assert_eq!(o.project.page_folders(), ["Power"]);
+        // The cover page.
+        assert!(o.project.set_cover(0, true).is_some());
+        let err = page_folder_ok(o, &was[0], None, false, "Power").unwrap_err();
+        assert!(err.contains("cover page"), "{err}");
+        let project = o.project.clone();
+        for on in [panels::DropOn::Page(0), panels::DropOn::Folder("Power")] {
+            let from = if matches!(on, panels::DropOn::Page(_)) {
+                &was[1]
+            } else {
+                &was[0]
+            };
+            app.ed.page_drop = panels::drop_page(&project, from, on);
+            assert!(app.ed.page_drop.is_some());
+            app.apply_page_drop();
+            assert!(app.ed.message.contains("cover page"), "{}", app.ed.message);
+            assert_eq!(app.open.as_ref().unwrap().project, project, "nothing moved");
+            app.ed.message.clear();
+        }
     }
 
     #[test]

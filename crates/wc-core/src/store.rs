@@ -1025,13 +1025,13 @@ mod tests {
         let before = read(&file)?;
         assert!(!before.contains("folder"), "{before}");
         let i = p.pages.iter().position(|pg| pg.id == "p0002").unwrap_or(usize::MAX);
-        assert_eq!(p.set_page_folder(i, Some("  Motors ")), Some(true));
+        assert!(p.set_page_folder(i, Some("  Motors "))?);
         save(dir.path(), &p)?;
         assert!(read(&file)?.contains("\"folder\": \"Motors\""), "{}", read(&file)?);
         let back = load(dir.path())?;
         assert_eq!(back.page_folders(), ["Motors"]);
         assert_eq!(back, p);
-        assert_eq!(p.set_page_folder(i, Some(" ")), Some(true));
+        assert!(p.set_page_folder(i, None)?);
         save(dir.path(), &p)?;
         assert_eq!(read(&file)?, before);
         Ok(())

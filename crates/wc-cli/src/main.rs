@@ -1612,6 +1612,14 @@ enum PageCmd {
         #[arg(long, conflicts_with = "folder")]
         off: bool,
     },
+    /// Rename a page folder on every page in it. A name another folder has (letter case
+    /// aside) merges the two: the pages go after that folder's pages.
+    FolderRename {
+        /// The folder's name now.
+        from: String,
+        /// Its new name.
+        to: String,
+    },
     /// Mark a page as an overview (line diagram), or with `--off` as a normal page again.
     Overview {
         /// The page's id or number.
@@ -4129,7 +4137,27 @@ fn run(mut cli: Cli) -> Res<()> {
                     if folder.is_some_and(|f| f.trim().is_empty()) {
                         return Err("a folder needs a name; use --off to take the page out of its folder".into());
                     }
-                    p.set_page_folder(i, folder);
+                    let name = folder
+                        .map(wc_core::folder_name)
+                        .transpose()
+                        .map_err(|e| e.to_string())?;
+                    let name = name.map(|n| p.folder_spelling(&n, None));
+                    if p.pages.get(i).is_some_and(|pg| pg.cover) && name.is_some() {
+                        return Err(wc_core::COVER_STAYS.into());
+                    }
+                    // The page goes next to the folder's other pages, so a folder stays together.
+                    let to = p.folder_place(i, name.as_deref());
+                    let at = p.move_page_to(i, to).unwrap_or(i);
+                    p.set_page_folder(at, name.as_deref()).map_err(|e| e.to_string())?;
+                }
+                PageCmd::FolderRename { from, to } => {
+                    if !p.pages.iter().any(|pg| pg.folder.as_deref() == Some(from.as_str())) {
+                        return Err(format!("no page is in folder {from}"));
+                    }
+                    let done = p.rename_page_folder(&from, &to).map_err(|e| e.to_string())?;
+                    if done.merged {
+                        println!("merged into folder {}", done.name);
+                    }
                 }
                 PageCmd::Overview { id, off } => {
                     let i = page_index(&p, &id)?;
@@ -9966,6 +9994,65 @@ mod tests {
         assert_eq!(folder(&dir).as_deref(), Some("Mains"));
         cli(&dir, &["page", "folder", "a", "--off"]).unwrap();
         assert_eq!(folder(&dir), None);
+    }
+
+    /// `page folder` refuses names with a line break or a slash, finds a folder whatever the
+    /// letter case, keeps a folder's pages together and leaves the cover page out;
+    /// `page folder-rename` onto another folder's name merges the two (#2033).
+    #[test]
+    fn page_folder_checks_names_keeps_folders_together_and_merges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        for (id, n) in [("a", "11"), ("b", "12"), ("c", "13"), ("d", "14")] {
+            cli(&dir, &["page", "add", id, "--number", n, "--title", id]).unwrap();
+        }
+        assert!(
+            cli(&dir, &["page", "folder", "a", "Po\nwer"])
+                .unwrap_err()
+                .contains("line break")
+        );
+        assert!(
+            cli(&dir, &["page", "folder", "a", "A/B"])
+                .unwrap_err()
+                .contains("\"/\"")
+        );
+        cli(&dir, &["page", "folder", "a", "Power"]).unwrap();
+        cli(&dir, &["page", "folder", "d", "power"]).unwrap();
+        let order = |dir: &Path| -> Vec<(String, String, Option<String>)> {
+            load(dir)
+                .unwrap()
+                .pages
+                .iter()
+                .filter(|p| p.title.len() == 1)
+                .map(|p| (p.id.clone(), p.number.clone(), p.folder.clone()))
+                .collect()
+        };
+        let row = |id: &str, n: &str, f: Option<&str>| (id.to_owned(), n.to_owned(), f.map(str::to_owned));
+        assert_eq!(
+            order(&dir),
+            [
+                row("a", "11", Some("Power")),
+                row("d", "12", Some("Power")),
+                row("b", "13", None),
+                row("c", "14", None),
+            ],
+            "d joins Power right after a, the numbers stay in their places"
+        );
+        cli(&dir, &["page", "folder", "c", "Controls"]).unwrap();
+        cli(&dir, &["page", "folder-rename", "Controls", "POWER"]).unwrap();
+        assert_eq!(
+            order(&dir)[2],
+            row("c", "13", Some("Power")),
+            "merged after Power's pages"
+        );
+        cli(&dir, &["page", "cover", "b"]).unwrap();
+        assert!(
+            cli(&dir, &["page", "folder", "b", "Power"])
+                .unwrap_err()
+                .contains("cover")
+        );
+        assert_eq!(order(&dir)[3], row("b", "14", None));
     }
 
     #[test]

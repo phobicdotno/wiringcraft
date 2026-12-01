@@ -448,7 +448,7 @@ pub struct PageDrop {
 pub enum DropOn<'a> {
     /// On another page's row: the page takes that page's place and its folder.
     Page(usize),
-    /// On a folder's row: the page goes into it and keeps its place in the page order.
+    /// On a folder's row: the page goes into it, directly after its last page.
     Folder(&'a str),
 }
 
@@ -458,7 +458,8 @@ pub fn drop_page(project: &wc_core::Project, from: &str, on: DropOn) -> Option<P
     let page = project.pages.iter().position(|p| p.id == from)?;
     let (to, folder) = match on {
         DropOn::Page(j) => (j, project.pages.get(j)?.folder.clone()),
-        DropOn::Folder(f) => (page, Some(f.to_owned())),
+        // Directly after the folder's last page, so its pages stay together.
+        DropOn::Folder(f) => (project.folder_place(page, Some(f)), Some(f.to_owned())),
     };
     let same_folder = project.pages.get(page).is_some_and(|p| p.folder == folder);
     if to == page && same_folder {
@@ -542,7 +543,12 @@ fn page_row(
         // A row is dragged to another place or onto a folder, as Page up / Page down move it.
         let r = r.interact(egui::Sense::click_and_drag());
         if r.drag_started() {
-            egui::DragAndDrop::set_payload(ui.ctx(), PageDrag(p.id.clone()));
+            // The cover page stays first and outside every folder.
+            if p.cover {
+                ed.message = crate::state::capital(wc_core::COVER_STAYS);
+            } else {
+                egui::DragAndDrop::set_payload(ui.ctx(), PageDrag(p.id.clone()));
+            }
         }
         if let Some(from) = r.dnd_release_payload::<PageDrag>() {
             ed.page_drop = drop_page(&open.project, &from.0, DropOn::Page(i));
@@ -594,7 +600,7 @@ fn page_row(
                             {
                                 ed.page_drop = Some(PageDrop {
                                     page: i,
-                                    to: i,
+                                    to: open.project.folder_place(i, Some(f)),
                                     folder: Some(Some(f.clone())),
                                 });
                                 ui.close_menu();
@@ -606,7 +612,7 @@ fn page_row(
                         {
                             ed.page_drop = Some(PageDrop {
                                 page: i,
-                                to: i,
+                                to: open.project.folder_place(i, None),
                                 folder: Some(None),
                             });
                             ui.close_menu();

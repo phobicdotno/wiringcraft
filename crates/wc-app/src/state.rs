@@ -12,6 +12,17 @@ use wc_core::route::{self, Axis, Route};
 use wc_core::template::PageTemplate;
 use wc_core::{DevicePart, DeviceTag, Endpoint, Page, Part, PlacedSymbol, Project, Symbol, Wire, store};
 
+/// A message from the core as a sentence: its first letter in upper case and a full stop.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    let mut out: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    out.push_str(c.as_str());
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
 /// How a part is listed in the picker: manufacturer, order number and description.
 pub fn part_label(p: &Part) -> String {
     let head: Vec<&str> = [p.manufacturer.as_str(), p.order_number.as_str()]
@@ -4081,7 +4092,20 @@ impl Open {
         if page >= n || to >= n {
             return Err("No such page.".into());
         }
-        let folder = folder.map(|f| f.map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned));
+        // The name as the folder there spells it (letter case aside), checked before anything
+        // changes.
+        let folder = match folder {
+            Some(Some(f)) => Some(Some(
+                self.project
+                    .folder_spelling(&wc_core::folder_name(f).map_err(|e| e.to_string())?, None),
+            )),
+            Some(None) => Some(None),
+            None => None,
+        };
+        // The cover page is not dragged, put in a folder or given another page's place.
+        if folder.is_some() && (self.project.pages[page].cover || (to != page && self.project.pages[to].cover)) {
+            return Err(capital(wc_core::COVER_STAYS));
+        }
         let refolder = folder
             .as_ref()
             .is_some_and(|f| self.project.pages.get(page).is_some_and(|p| p.folder != *f));
@@ -4095,43 +4119,40 @@ impl Open {
             }
         }
         self.checkpoint();
-        let id = self.project.pages[page].id.clone();
-        let mut at = page;
-        while at != to {
-            let other = if to < at { at - 1 } else { at + 1 };
-            let a = self.project.pages[at].number.clone();
-            let b = std::mem::replace(&mut self.project.pages[other].number, a);
-            self.project.pages[at].number = b;
-            self.project.pages.swap(at, other);
-            at = other;
-        }
-        self.project.sort_pages();
-        let at = self.index_of(&id);
+        let at = self.project.move_page_to(page, to).unwrap_or(page);
+        // Checked above: the name is valid and the page is not the cover.
         if let Some(folder) = folder {
-            self.project.set_page_folder(at, folder.as_deref());
+            self.project
+                .set_page_folder(at, folder.as_deref())
+                .map_err(|e| capital(&e.to_string()))?;
         }
         Ok(at)
     }
 
-    /// Rename page folder `from` to `to` on every page in it. One undo step; returns how many
-    /// pages changed. Refused, with nothing changed, for a blank name or when someone else has
-    /// one of its pages open.
-    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> Result<usize, String> {
-        if to.trim().is_empty() {
-            return Err("A folder needs a name.".into());
-        }
+    /// Rename page folder `from` to `to` on every page in it ([`wc_core::Project::rename_page_folder`]:
+    /// a name another folder has merges the two). One undo step. Refused, with nothing
+    /// changed, for a name a folder cannot have or when someone else has open a page whose
+    /// folder or number changes.
+    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> Result<wc_core::FolderRenamed, String> {
+        // Worked out on a copy first: every page it changes must be free.
+        let mut after = self.project.clone();
+        let done = after
+            .rename_page_folder(from, to)
+            .map_err(|e| capital(&e.to_string()))?;
         for (k, p) in self.project.pages.iter().enumerate() {
-            if p.folder.as_deref() == Some(from)
-                && let Some(why) = self.held_reason(k)
-            {
+            let changed = after
+                .page(&p.id)
+                .is_none_or(|q| q.number != p.number || q.folder != p.folder);
+            if changed && let Some(why) = self.held_reason(k) {
                 return Err(why);
             }
         }
-        if from == to.trim() {
-            return Ok(0);
+        if done.pages == 0 {
+            return Ok(done);
         }
         self.checkpoint();
-        self.project.rename_page_folder(from, to).map_err(|e| e.to_string())
+        self.project = after;
+        Ok(done)
     }
 
     /// Page > Renumber pages: number the pages from the one with id `from` on (every page when
