@@ -65,11 +65,14 @@ struct TemplatePick {
     /// Why the templates folder could not be listed (with its path): the form shows it, so a
     /// folder that cannot be read does not look like one with no templates.
     error: Option<String>,
+    /// The folder of the project open when the form opened: a template holding it is not
+    /// deleted.
+    open: Option<PathBuf>,
 }
 
 impl TemplatePick {
-    /// The templates saved in the templates folder now.
-    fn load() -> Self {
+    /// The templates saved in the templates folder now, with the folder of the open project.
+    fn load(open: Option<PathBuf>) -> Self {
         let (list, error) = match prefs::templates_dir().map(|d| wc_core::base::templates(&d)) {
             None => (Vec::new(), None),
             Some(Ok(list)) => (list, None),
@@ -81,6 +84,7 @@ impl TemplatePick {
         Self {
             list,
             error,
+            open,
             ..Default::default()
         }
     }
@@ -97,17 +101,18 @@ impl TemplatePick {
     fn rename(&mut self, base: &mut String, from: &str, to: &str) -> Result<(), String> {
         let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
         let new = wc_core::base::rename_template(&root, from, to.trim()).map_err(|e| e.to_string())?;
-        *self = Self::load();
+        *self = Self::load(self.open.take());
         self.rename = to.trim().to_owned();
         *base = new.to_string_lossy().into_owned();
         Ok(())
     }
 
-    /// Delete the saved template `name`; Start from goes back to blank.
+    /// Delete the saved template `name`; Start from goes back to blank. A template holding the
+    /// open project is refused.
     fn delete(&mut self, base: &mut String, name: &str) -> Result<(), String> {
         let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
-        wc_core::base::delete_template(&root, name).map_err(|e| e.to_string())?;
-        *self = Self::load();
+        wc_core::base::delete_template(&root, name, self.open.as_deref()).map_err(|e| e.to_string())?;
+        *self = Self::load(self.open.take());
         base.clear();
         Ok(())
     }
@@ -2524,7 +2529,7 @@ impl App {
                     name: String::new(),
                     base: String::new(),
                     error,
-                    templates: TemplatePick::load(),
+                    templates: TemplatePick::load(self.open.as_ref().map(|o| o.dir.clone())),
                 });
             }
             Action::ToggleChrome => {
@@ -11380,7 +11385,23 @@ mod nudge_tests {
         assert_eq!(open.project.meta.name, "Job 1");
         assert_eq!(symbols(&open.project), placed, "the template's pages came along");
 
-        let mut pick = TemplatePick::load();
+        // A template that holds the open project is not deleted with it.
+        let inner = root.join("Cabinet").join("Inner");
+        app.start_new_project(&inner, "Inner", None);
+        assert_eq!(app.open.as_ref().map(|o| o.dir.clone()), Some(inner.clone()));
+        app.run(Action::NewProject);
+        let Some(Dialog::NewProject { templates, .. }) = &mut app.dialog else {
+            unreachable!("New project opens its form")
+        };
+        let mut b = from.clone();
+        let Err(e) = templates.delete(&mut b, "Cabinet") else {
+            unreachable!("the template holding the open project is kept")
+        };
+        assert!(e.contains("open project"), "{e}");
+        assert!(inner.join(wc_core::store::PROJECT_FILE).is_file());
+        app.dialog = None;
+
+        let mut pick = TemplatePick::load(Some(new));
         let mut b = from;
         pick.delete(&mut b, "Cabinet")?;
         assert!(pick.list.is_empty() && b.is_empty());

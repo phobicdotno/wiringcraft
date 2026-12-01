@@ -82,6 +82,15 @@ fn place(
             base.display()
         )));
     }
+    // The other way round: replacing a folder the base project lies in would delete the base
+    // project with the old copy.
+    if base_full.starts_with(&target) {
+        return Err(Error::Invalid(format!(
+            "the project {} lies inside {}; it cannot be replaced from it",
+            base.display(),
+            dir.display()
+        )));
+    }
     let mut full = false;
     if target.exists() {
         let mut entries = fs::read_dir(&target).map_err(|e| Error::io(&target, e))?;
@@ -247,10 +256,22 @@ pub fn rename_template(templates: &Path, from: &str, to: &str) -> Result<PathBuf
     Ok(new)
 }
 
-/// Delete the saved template `name` from `templates`, folder and all.
-pub fn delete_template(templates: &Path, name: &str) -> Result<()> {
+/// Delete the saved template `name` from `templates`, folder and all. With `open`, the folder
+/// of the project open now, a template that holds that project is refused: deleting it would
+/// delete the open project too.
+pub fn delete_template(templates: &Path, name: &str, open: Option<&Path>) -> Result<()> {
     let dir = find_template(templates, name)
         .ok_or_else(|| Error::Invalid(format!("no template named \"{name}\" is saved")))?;
+    if let Some(open) = open {
+        let full = fs::canonicalize(&dir).map_err(|e| Error::io(&dir, e))?;
+        if resolved(open)?.starts_with(&full) {
+            return Err(Error::Invalid(format!(
+                "the open project {} lies inside the template folder {}; close it or move it out first",
+                open.display(),
+                dir.display()
+            )));
+        }
+    }
     fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))
 }
 
@@ -638,10 +659,10 @@ mod tests {
         let names: Vec<_> = templates(&root).unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["Cabinet", "Other"]);
         assert!(store::load(&renamed).is_ok());
-        delete_template(&root, "Cabinet").unwrap();
+        delete_template(&root, "Cabinet", None).unwrap();
         assert!(!renamed.exists());
-        assert!(delete_template(&root, "Cabinet").is_err());
-        assert!(delete_template(&root, "..").is_err());
+        assert!(delete_template(&root, "Cabinet", None).is_err());
+        assert!(delete_template(&root, "..", None).is_err());
         assert_eq!(templates(&root).unwrap().len(), 1);
     }
 
@@ -966,9 +987,40 @@ mod tests {
         assert!(new.join("export/drawings/page1.pdf").is_file());
     }
 
+    /// A project that lies inside a saved template's folder cannot replace that template (the
+    /// old copy, with the project in it, would be deleted), and the template cannot be deleted
+    /// while that project is open. Other templates are still saved and deleted.
+    #[test]
+    fn a_template_holding_the_open_project_is_not_replaced_or_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
+        base(&b);
+        let p = store::load(&b).unwrap();
+        let panel = save_template(&b, &p, &root, "Panel", false).unwrap();
+        let job = panel.join("Job");
+        store::create(&job, "Job").unwrap();
+        let open = store::load(&job).unwrap();
+
+        let err = save_template(&job, &open, &root, "Panel", true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("inside"), "{err}");
+        assert_eq!(store::load(&job).unwrap().meta.name, "Job", "the open project is there");
+        assert!(panel.join(PROJECT_FILE).is_file());
+
+        let err = delete_template(&root, "Panel", Some(&job)).unwrap_err().to_string();
+        assert!(err.contains("open project"), "{err}");
+        assert!(job.join(PROJECT_FILE).is_file());
+
+        save_template(&job, &open, &root, "Other", false).unwrap();
+        delete_template(&root, "Other", Some(&job)).unwrap();
+        delete_template(&root, "Panel", Some(&b)).unwrap();
+        assert!(!panel.exists());
+    }
+
     /// A template name taken by a link is refused, also with Replace: the folder the link leads
-    /// to is left as it is. A real template folder is still replaced.
-    #[cfg(unix)]
+    /// to is left as it is. A real template folder is still replaced. On Windows a folder link
+    /// needs Developer Mode or admin rights: without them the test has nothing to check.
     #[test]
     fn a_link_in_place_of_a_template_is_not_replaced() {
         let tmp = tempfile::tempdir().unwrap();
@@ -978,7 +1030,13 @@ mod tests {
         store::create(&other, "Other").unwrap();
         fs::write(other.join("notes.txt"), "mine").unwrap();
         fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&other, root.join("Panel")).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_dir(&other, root.join("Panel")) {
+            eprintln!("skipped: no folder link can be made here ({e})");
+            return;
+        }
         let open = store::load(&b).unwrap();
         let err = save_template(&b, &open, &root, "Panel", true).unwrap_err().to_string();
         assert!(err.contains("link"), "{err}");
