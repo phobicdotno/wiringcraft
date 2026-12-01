@@ -66,10 +66,11 @@ pub fn winansi_code(c: char) -> Option<u8> {
 
 /// The width of `s` drawn in Helvetica at `height_mm` (cap height), from the font's advance
 /// widths, for the glyphs `pdf_text` writes (ASCII, Latin-1 and the rest of WinAnsi at their AFM
-/// widths); characters `pdf_text` cannot encode are measured as the `?` it writes.
+/// widths); characters `pdf_text` cannot encode are measured as the `?` it writes. It measures
+/// the text as drawn ([`drawn_text`]): a tab as a space, format characters as nothing.
 pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
     let em = height_mm / 0.72;
-    let units: f64 = s
+    let units: f64 = drawn_text(s)
         .chars()
         .map(|c| {
             let code = c as u32;
@@ -93,6 +94,56 @@ pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
         })
         .sum();
     units / 1000.0 * em
+}
+
+/// The Unicode format characters (general category Cf), as inclusive ranges, from
+/// `DerivedGeneralCategory.txt` of Unicode 16.0: soft hyphen, the Arabic and Syriac marks,
+/// zero-width space and joiners, the direction marks, embeddings, overrides and isolates, word
+/// joiner and invisible operators, the byte order mark, the interlinear annotation marks and the
+/// tags. They have no glyph of their own.
+const FORMAT_CHARS: [(char, char); 21] = [
+    ('\u{00ad}', '\u{00ad}'),
+    ('\u{0600}', '\u{0605}'),
+    ('\u{061c}', '\u{061c}'),
+    ('\u{06dd}', '\u{06dd}'),
+    ('\u{070f}', '\u{070f}'),
+    ('\u{0890}', '\u{0891}'),
+    ('\u{08e2}', '\u{08e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+/// Whether `c` is a Unicode format character (general category Cf), such as a left-to-right
+/// mark, a zero-width space or a byte order mark: invisible, so a drawing leaves it out.
+pub fn is_format_char(c: char) -> bool {
+    FORMAT_CHARS.iter().any(|&(a, b)| (a..=b).contains(&c))
+}
+
+/// `s` as the PDF, SVG and DXF exports draw it: a tab as one space (a text is one run with no
+/// tab stops, so there is no column to line up with) and the format characters
+/// ([`is_format_char`]) left out.
+pub fn drawn_text(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.chars().all(|c| c != '\t' && !is_format_char(c)) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    std::borrow::Cow::Owned(
+        s.chars()
+            .filter(|&c| !is_format_char(c))
+            .map(|c| if c == '\t' { ' ' } else { c })
+            .collect(),
+    )
 }
 
 /// Whether the PDF writer prints `c` as itself: printable ASCII, Latin-1 and the rest of WinAnsi
@@ -134,5 +185,43 @@ mod tests {
         assert!((text_width_mm("…", 0.72) - 1.0).abs() < 1e-9);
         assert!((text_width_mm("’", 0.72) - 0.222).abs() < 1e-9);
         assert!((text_width_mm("œ", 0.72) - 0.944).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_tab_is_drawn_as_a_space_and_format_characters_not_at_all() {
+        assert_eq!(drawn_text("a\tb"), "a b");
+        assert_eq!(
+            drawn_text("\u{feff}\u{200e}K1\u{200b}\u{00ad}\u{202e}\u{2060}\u{2066}\u{e0041}"),
+            "K1"
+        );
+        assert!(matches!(drawn_text("plain"), std::borrow::Cow::Borrowed("plain")));
+        for c in [
+            '\u{200b}',
+            '\u{200f}',
+            '\u{202a}',
+            '\u{2064}',
+            '\u{feff}',
+            '\u{00ad}',
+            '\u{110bd}',
+            '\u{e007f}',
+        ] {
+            assert!(is_format_char(c), "{c:?}");
+        }
+        // Neighbours of the ranges and visible spaces are not format characters.
+        for c in [
+            '\u{00ac}',
+            '\u{2010}',
+            '\u{2065}',
+            '\u{00a0}',
+            ' ',
+            '\t',
+            '\u{fefe}',
+            '\u{e0080}',
+        ] {
+            assert!(!is_format_char(c), "{c:?}");
+        }
+        // Measured as drawn: a tab as wide as a space, a format character as nothing.
+        assert!((text_width_mm("a\tb", 0.72) - text_width_mm("a b", 0.72)).abs() < 1e-9);
+        assert!((text_width_mm("\u{200e}ab\u{feff}", 0.72) - text_width_mm("ab", 0.72)).abs() < 1e-9);
     }
 }

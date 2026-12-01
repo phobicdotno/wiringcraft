@@ -445,14 +445,15 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
 
 /// The warning for a sheet whose text has characters the PDF's Helvetica cannot print, naming
 /// each once: they come out as `?`, so a "10 kΩ" note reads "10 k?". An arrow, which prints
-/// as `>`, is not one of them. `None` when every character prints as itself.
+/// as `>`, is not one of them, nor a tab (a space) or a Unicode format character (left out, see
+/// [`wc_core::font::drawn_text`]). `None` when every character prints as itself.
 fn unprintable(number: &str, drawn: &writer::Drawn) -> Option<String> {
     let mut missing: Vec<char> = Vec::new();
     for prim in &drawn.prims {
         let writer::Prim::Text { text, .. } = prim else {
             continue;
         };
-        for c in text.chars() {
+        for c in wc_core::font::drawn_text(text).chars() {
             if c != '\u{2192}' && !wc_core::font::pdf_prints(c) && !missing.contains(&c) {
                 missing.push(c);
             }
@@ -689,10 +690,27 @@ mod helper_tests {
 
     #[test]
     fn unprintable_names_each_character_once_in_first_seen_order() {
-        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{3a9}", "a\tb"]));
+        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{3a9}", "a\u{7}b"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{3a9} \u{4e2d} \\t in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{3a9} \u{4e2d} \\u{7} in its text; they show as ?")
+        );
+    }
+
+    #[test]
+    fn unprintable_leaves_tabs_and_format_characters_alone() {
+        // A tab prints as a space and format characters are left out (#2026).
+        let texts = [
+            "a\tb",
+            "\u{200e}K1\u{200f}",
+            "\u{200b}\u{feff}\u{2060}\u{202a}x\u{202c}\u{ad}",
+        ];
+        assert_eq!(unprintable("7", &drawn(&texts)), None);
+        // Other characters keep their warning next to them.
+        let warning = unprintable("7", &drawn(&["\u{200e}10 k\u{3a9}\t"]));
+        assert_eq!(
+            warning.as_deref(),
+            Some("page 7: the PDF cannot print \u{3a9} in its text; they show as ?")
         );
     }
 
