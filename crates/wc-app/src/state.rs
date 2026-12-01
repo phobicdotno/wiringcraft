@@ -811,6 +811,13 @@ struct HistoryState {
     history: u64,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many more saves ([`Open::save`]) in this thread go through before one fails;
+    /// `None` lets every save through.
+    pub(crate) static SAVES_BEFORE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 impl Open {
     pub fn load(dir: &Path) -> Result<Self, String> {
         let project = store::load(dir).map_err(|e| e.to_string())?;
@@ -3439,6 +3446,12 @@ impl Open {
     }
 
     pub fn save(&mut self) -> Result<usize, String> {
+        #[cfg(test)]
+        match SAVES_BEFORE_FAILURE.with(std::cell::Cell::get) {
+            Some(0) => return Err("a save made to fail by a test".into()),
+            Some(n) => SAVES_BEFORE_FAILURE.with(|c| c.set(Some(n - 1))),
+            None => {}
+        }
         self.follow_terminals();
         self.put_back_unrestored_files()?;
         self.put_back_unwritten_files()?;

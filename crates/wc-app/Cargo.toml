@@ -36,6 +36,8 @@ rfd = "0.15"
 log = "0.4"
 # The user's real home and Documents folders (moved by OneDrive, localized on Linux).
 dirs = "6"
+# The system recycle bin, for the project manager's Delete (never a hard delete).
+trash = "5"
 
 # macOS: turn off winit's default application menu, whose Quit skips the unsaved question
 # (main.rs `quit_through_exit`). The same winit eframe uses.

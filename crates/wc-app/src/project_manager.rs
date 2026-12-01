@@ -3,7 +3,8 @@
 //! by whom, and their page count. Two tabs: the recently opened projects, and every project
 //! found in the projects folders named in the preferences. A filter box looks through every
 //! column, a column heading sorts by it, and the selected project opens or, when its folder is
-//! gone, comes off the recent list.
+//! gone, comes off the recent list. The selected project can also be duplicated under a new
+//! name or moved to the system's recycle bin.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -341,7 +342,103 @@ pub enum Outcome {
     RemoveFolder(PathBuf),
     /// A command of the app's (New project, Open archive).
     Run(Action),
+    /// Copy the project in the first folder to a new folder next to it, named (folder and
+    /// project name) after the second (see [`duplicate`]).
+    Duplicate(PathBuf, String),
+    /// Move this project folder to the recycle bin; the name has been confirmed (see [`delete`]).
+    Delete(PathBuf),
     Close,
+}
+
+/// The project manager's Duplicate: copy the project in `dir`, its git history included, into a
+/// new folder `name` next to it and give the copy that project name. The copy is made as Save as
+/// makes one (links left out, libraries outside the project pointed at from the new place).
+/// The copy is of the project as last saved. The new name is saved with the copy in one step,
+/// so a copy that fails is taken away again and never left with the old name. Returns the
+/// copy's folder and the links in the project folder that were left out.
+pub fn duplicate(dir: &Path, name: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Type a name for the copy.".into());
+    }
+    if name == "." || name == ".." || name.contains(['/', '\\']) || Path::new(name).components().count() != 1 {
+        return Err(format!("{name} cannot be a folder name; leave out / and \\."));
+    }
+    let Some(parent) = dir.parent() else {
+        return Err(format!("{} has no folder around it to put the copy in.", dir.display()));
+    };
+    let target = parent.join(name);
+    if target.exists() {
+        return Err(format!("{} already exists; pick another name.", target.display()));
+    }
+    let mut open = crate::state::Open::load(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
+    open.project.meta.name = name.to_owned();
+    open.save_as(&target)
+}
+
+/// What a copy left out, for the message after it: " N link(s) in the project folder were
+/// not copied: a, b." naming up to five, so a file the project reaches through a link can be
+/// put in the copy by hand. Empty when nothing was left out.
+pub fn links_left_out(links: &[PathBuf]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<String> = links.iter().take(5).map(|l| l.display().to_string()).collect();
+    let more = links.len().saturating_sub(shown.len());
+    format!(
+        " {} link(s) in the project folder were not copied: {}{}.",
+        links.len(),
+        shown.join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// The project manager's Delete: move the project folder `dir` to the recycle bin with `bin`
+/// (the system's in the app, a stand-in in tests); never removed for good. Refused for the
+/// project that is open (`open`), for a folder that holds it (a project with projects inside
+/// it), and for a folder that is not a project.
+pub fn delete(dir: &Path, open: Option<&Path>, bin: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    // Both walked as the file system walks them, so another letter case, a link or `..`
+    // cannot hide the open project.
+    let inside = |o: &Path| match (o.canonicalize(), dir.canonicalize()) {
+        (Ok(o), Ok(d)) => o.starts_with(d),
+        _ => o.starts_with(dir),
+    };
+    if let Some(o) = open.filter(|o| inside(o)) {
+        let same = match (o.canonicalize(), dir.canonicalize()) {
+            (Ok(o), Ok(d)) => o == d,
+            _ => o == dir,
+        };
+        return Err(if same {
+            format!("{} is the project that is open; close it first.", dir.display())
+        } else {
+            format!(
+                "{} holds the project that is open ({}); close it first.",
+                dir.display(),
+                o.display()
+            )
+        });
+    }
+    if !dir.join(PROJECT_FILE).is_file() {
+        return Err(format!(
+            "{} holds no {PROJECT_FILE}; only a project folder is deleted here.",
+            dir.display()
+        ));
+    }
+    bin(dir).map_err(|e| format!("{} could not be moved to the recycle bin: {e}", dir.display()))
+}
+
+/// What the window is asking about the selected project before acting.
+#[derive(Debug, Clone, PartialEq)]
+enum Asking {
+    /// The name for a copy of this project, as typed so far.
+    Duplicate(PathBuf, String),
+    /// Whether to move this project folder to the recycle bin.
+    Delete(PathBuf),
 }
 
 /// The window's tab, filter, sort and rows.
@@ -357,6 +454,10 @@ pub struct ProjectManager {
     pub typed_folder: String,
     /// Why the typed folder could not be added.
     typed_problem: Option<String>,
+    /// A question about the selected project (the copy's name, or Delete's confirmation).
+    asking: Option<Asking>,
+    /// What came of the last Duplicate or Delete, shown under the buttons.
+    pub note: Option<String>,
     rows: Vec<Row>,
     /// The projects folders (or entries in them) that could not be read, for the All tab.
     folder_problems: Vec<String>,
@@ -599,6 +700,23 @@ impl ProjectManager {
             {
                 *out = Outcome::Forget(r.dir.clone());
             }
+            let can_act = chosen.as_ref().is_some_and(|r| r.problem.is_none());
+            if ui
+                .add_enabled(can_act, egui::Button::new("Duplicate…"))
+                .on_hover_text("Copy the selected project, its history included, under a new name next to it")
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                self.ask_duplicate(r);
+            }
+            if ui
+                .add_enabled(can_act, egui::Button::new("Delete…"))
+                .on_hover_text("Move the selected project's folder to the recycle bin, after asking")
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                self.asking = Some(Asking::Delete(r.dir.clone()));
+            }
             ui.separator();
             for a in [Action::NewProject, Action::OpenArchive] {
                 let info = a.info();
@@ -607,6 +725,88 @@ impl ProjectManager {
                 }
             }
         });
+        self.question(ui, out);
+        if let Some(note) = &self.note {
+            ui.label(RichText::new(note).color(t.muted));
+        }
+    }
+
+    /// Start asking for the name of a copy of `r`: its folder name with " copy" after it.
+    fn ask_duplicate(&mut self, r: &Row) {
+        let base = r
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.asking = Some(Asking::Duplicate(r.dir.clone(), format!("{base} copy")));
+        self.note = None;
+    }
+
+    /// Duplicate's name field or Delete's confirmation, with their buttons.
+    fn question(&mut self, ui: &mut egui::Ui, out: &mut Outcome) {
+        let mut done = false;
+        match &mut self.asking {
+            None => {}
+            Some(Asking::Duplicate(dir, name)) => {
+                ui.horizontal(|ui| {
+                    ui.label("Name of the copy:");
+                    ui.add(egui::TextEdit::singleline(name).desired_width(240.0));
+                    let ok = !name.trim().is_empty();
+                    if ui
+                        .add_enabled(ok, egui::Button::new("Duplicate"))
+                        .on_hover_text("Make the copy in a folder of this name next to the project")
+                        .clicked()
+                    {
+                        *out = Outcome::Duplicate(dir.clone(), name.trim().to_owned());
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Some(Asking::Delete(dir)) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Move {} to the recycle bin?", dir.display()));
+                    if ui
+                        .button("Delete")
+                        .on_hover_text("Move the folder to the recycle bin; it can be put back from there")
+                        .clicked()
+                    {
+                        *out = Outcome::Delete(dir.clone());
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+        }
+        if done {
+            self.asking = None;
+        }
+    }
+
+    /// After a Duplicate: list the copy and select it, naming the links the copy left out.
+    /// The copy is shown on the Recent tab (where the app remembered it; the All tab may not
+    /// search the folder it was put in), with a filter it does not match cleared.
+    pub fn duplicated(&mut self, copy: PathBuf, links: &[PathBuf]) {
+        self.note = Some(format!("Copied to {}.{}", copy.display(), links_left_out(links)));
+        self.tab = Tab::Recent;
+        if !Row::read(&copy).matches(&self.filter) {
+            self.filter.clear();
+        }
+        self.selected = Some(copy);
+        self.reload();
+    }
+
+    /// After a Delete: the folder is gone, so read the rows again.
+    pub fn deleted(&mut self, dir: &Path) {
+        self.note = Some(format!("{} was moved to the recycle bin.", dir.display()));
+        if self.selected.as_deref() == Some(dir) {
+            self.selected = None;
+        }
+        self.reload();
     }
 
     /// The All tab's projects folders: each with a button to take it off, and a field and a
@@ -970,5 +1170,210 @@ mod tests {
         m.refresh(&recent, &[]);
         assert!(m.dating.is_none(), "the old thread's results are not listened to");
         assert!(m.rows.iter().filter(|r| r.problem.is_none()).all(|r| !r.dated));
+    }
+
+    #[test]
+    fn duplicate_makes_a_listed_copy_with_the_new_name_and_keeps_the_original() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, mut recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        let Some(row) = m.rows.iter().find(|r| r.dir == alpha).cloned() else {
+            unreachable!("alpha is listed")
+        };
+        m.ask_duplicate(&row);
+        assert_eq!(m.asking, Some(Asking::Duplicate(alpha.clone(), "alpha copy".into())));
+
+        let copy = duplicate(&alpha, " Alpha two ");
+        let Ok((copy, links)) = copy else {
+            unreachable!("{copy:?}")
+        };
+        assert!(links.is_empty(), "{links:?}");
+        assert_eq!(copy.file_name().and_then(|n| n.to_str()), Some("Alpha two"));
+        // The app puts the copy on the recent list; the window reads the rows again.
+        recent.insert(0, copy.clone());
+        m.duplicated(copy.clone(), &links);
+        assert_eq!(
+            m.note.as_deref(),
+            Some(format!("Copied to {}.", copy.display()).as_str())
+        );
+        m.refresh(&recent, &[]);
+        assert_eq!(
+            m.chosen().map(|r| r.title),
+            Some("Alpha two".into()),
+            "the copy is selected"
+        );
+        assert_eq!(titles(&m)[..3], ["Alpha two", "Beta press", "Alpha line"]);
+        let Some(r) = m.chosen() else { unreachable!() };
+        assert_eq!((r.pages, r.customer.as_str(), r.number.as_str()), (2, "Acme", "200"));
+        // It opens with the new name, and the original keeps its own.
+        let Ok(opened) = crate::state::Open::load(&copy) else {
+            unreachable!("the copy opens")
+        };
+        assert_eq!(opened.project.meta.name, "Alpha two");
+        assert_eq!(Row::read(&alpha).title, "Alpha line");
+    }
+
+    /// A copy made from the All tab, with a filter it does not match, is shown on the Recent
+    /// tab (where the app remembered it) with the filter cleared, and stays selected (#2072
+    /// review).
+    #[test]
+    fn a_copy_made_from_the_all_tab_is_shown_and_selected_on_recent() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, mut recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        m.tab = Tab::All;
+        m.filter = "alpha line".into();
+        let Ok((copy, links)) = duplicate(&alpha, "Gamma") else {
+            unreachable!("the copy is made")
+        };
+        recent.insert(0, copy.clone());
+        m.duplicated(copy.clone(), &links);
+        // The All tab searches only alpha itself, which does not hold its sibling copy.
+        m.refresh(&recent, std::slice::from_ref(&alpha));
+        assert_eq!(m.tab, Tab::Recent);
+        assert!(m.filter.is_empty(), "{:?}", m.filter);
+        assert_eq!(m.chosen().map(|r| r.dir), Some(copy));
+    }
+
+    /// The links a copy leaves out are named in the note after Duplicate (#2072 review).
+    #[test]
+    fn the_note_after_duplicate_names_the_links_left_out() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _recent) = manager(tmp.path());
+        let copy = tmp.path().join("copy");
+        let links: Vec<PathBuf> = (0..7).map(|k| PathBuf::from(format!("pictures/p{k}.png"))).collect();
+        m.duplicated(copy.clone(), &links);
+        let Some(note) = m.note.clone() else { unreachable!() };
+        assert!(note.starts_with(&format!("Copied to {}.", copy.display())), "{note}");
+        assert!(
+            note.contains("7 link(s) in the project folder were not copied"),
+            "{note}"
+        );
+        assert!(
+            note.contains("p0.png") && note.contains("p4.png") && !note.contains("p5.png"),
+            "{note}"
+        );
+        assert!(note.ends_with(" and 2 more."), "{note}");
+    }
+
+    #[test]
+    fn duplicate_refuses_a_taken_or_unusable_name_and_makes_nothing() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (_m, _recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        for bad in ["", "  ", "beta", "a/b", "..", "."] {
+            assert!(duplicate(&alpha, bad).is_err(), "{bad:?} is refused");
+        }
+        let Ok(entries) = std::fs::read_dir(tmp.path()) else {
+            unreachable!()
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["alpha", "beta"], "nothing new was made");
+    }
+
+    /// A save that fails partway never leaves a copy under the old name: either the copy is
+    /// made with the new name, or nothing is left.
+    #[test]
+    fn a_failed_duplicate_leaves_no_copy_with_the_old_name() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (_m, _recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        for (n, passes) in [0, 1, 2].into_iter().enumerate() {
+            let name = format!("Alpha {n}");
+            let target = tmp.path().join(&name);
+            crate::state::SAVES_BEFORE_FAILURE.with(|c| c.set(Some(passes)));
+            let made = duplicate(&alpha, &name);
+            crate::state::SAVES_BEFORE_FAILURE.with(|c| c.set(None));
+            match made {
+                Ok((copy, _)) => assert_eq!(Row::read(&copy).title, name, "{passes} saves let through"),
+                Err(e) => assert!(
+                    !target.exists(),
+                    "{passes} saves let through: {e}, yet {} is left with {:?}",
+                    target.display(),
+                    Row::read(&target).title
+                ),
+            }
+        }
+        assert_eq!(Row::read(&alpha).title, "Alpha line", "the original keeps its name");
+    }
+
+    #[test]
+    fn delete_hands_the_folder_to_the_bin_and_the_list_drops_it() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _recent) = manager(tmp.path());
+        let beta = tmp.path().join("beta");
+        let bin = tmp.path().join("bin");
+        let Ok(()) = std::fs::create_dir(&bin) else {
+            unreachable!()
+        };
+        m.selected = Some(beta.clone());
+        // A stand-in for the system recycle bin: the folder is moved, not removed.
+        let to_bin = |p: &Path| std::fs::rename(p, bin.join("beta")).map_err(|e| e.to_string());
+        assert_eq!(delete(&beta, Some(&tmp.path().join("alpha")), to_bin), Ok(()));
+        assert!(!beta.exists(), "gone from its place");
+        assert!(bin.join("beta").join(PROJECT_FILE).is_file(), "kept in the bin");
+        m.deleted(&beta);
+        m.tab = Tab::All;
+        m.refresh(&[], &[tmp.path().to_path_buf()]);
+        assert_eq!(titles(&m), ["Alpha line"], "the list drops it");
+        assert_eq!(m.selected, None);
+    }
+
+    #[test]
+    fn delete_refuses_the_open_project_and_a_folder_that_is_no_project() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (_m, _recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        let never = |_: &Path| -> Result<(), String> { unreachable!("nothing goes to the bin") };
+        let Err(why) = delete(&alpha, Some(&alpha), never) else {
+            unreachable!()
+        };
+        assert!(why.contains("is the project that is open"), "{why}");
+        let plain = tmp.path().join("plain");
+        let Ok(()) = std::fs::create_dir(&plain) else {
+            unreachable!()
+        };
+        let Err(why) = delete(&plain, None, never) else {
+            unreachable!()
+        };
+        assert!(why.contains("holds no"), "{why}");
+        // A bin that fails says so, and the folder stays.
+        let Err(why) = delete(&alpha, None, |_| Err("no bin here".into())) else {
+            unreachable!()
+        };
+        assert!(why.contains("no bin here"), "{why}");
+        assert!(alpha.join(PROJECT_FILE).is_file());
+    }
+
+    /// A project folder that holds the open project (a projects folder that is a project
+    /// itself, with projects inside it) is refused too: binning it would take the open one.
+    #[test]
+    fn delete_refuses_a_folder_that_holds_the_open_project() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let work = tmp.path().join("work");
+        project(&work, "Work", &[], 1);
+        project(&work.join("plant-a"), "Plant A", &[], 1);
+        let binned = std::cell::Cell::new(false);
+        let bin = |_: &Path| -> Result<(), String> {
+            binned.set(true);
+            Ok(())
+        };
+        let open = work.join("plant-a");
+        let Err(why) = delete(&work, Some(&open), bin) else {
+            unreachable!("the open project's folder would go to the bin")
+        };
+        assert!(why.contains("holds the project that is open"), "{why}");
+        assert!(!binned.get(), "nothing went to the bin");
+        // Written another way round (`..`), it is the same folder.
+        let roundabout = work.join("plant-a").join("..");
+        assert!(delete(&roundabout, Some(&open), |_| Ok(())).is_err());
+        // With another project open, the folder goes as before.
+        let other = tmp.path().join("other");
+        project(&other, "Other", &[], 1);
+        assert_eq!(delete(&work, Some(&other), |_| Ok(())), Ok(()));
     }
 }
