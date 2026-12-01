@@ -3515,6 +3515,91 @@ fn a_table_is_drawn_by_its_anonymous_block() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_table_pointing_at_a_named_block_is_unresolved() -> TestResult {
+    for v in [Version::R2004, Version::R2010] {
+        let objs = vec![
+            entry(v, LAYER, LAYER_H, "0"),
+            entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+            // An ordinary block, not a table's "*T" block.
+            entry(v, BLOCK_HEADER, 0x40, "PUMP"),
+            line(v, 0x41, head(Some(0x40)), (0.0, 0.0), (10.0, 0.0)),
+            table_entity(v, 500, 0x300, (100.0, 50.0), 0x40),
+        ];
+        let classes = classes_section(v, &[(500, "ACAD_TABLE", true)]);
+        let d = drawing(&sections_with_classes(v, &objs, classes))?;
+        assert!(d.damaged.is_empty(), "{v:?}: {:?}", d.damaged);
+        assert!(d.model.is_empty(), "{v:?}: {:?}", d.model);
+        assert_eq!(d.skipped.get(TABLE_UNRESOLVED), Some(&1), "{v:?}: {:?}", d.skipped);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_table_with_a_value_that_is_not_a_number_is_damaged() -> TestResult {
+    let v = Version::R2010;
+    let objs = vec![
+        entry(v, LAYER, LAYER_H, "0"),
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        entry(v, BLOCK_HEADER, 0x40, "*T1"),
+        line(v, 0x41, head(Some(0x40)), (0.0, 0.0), (10.0, 0.0)),
+        table_entity(v, 500, 0x300, (f64::NAN, 50.0), 0x40),
+    ];
+    let classes = classes_section(v, &[(500, "ACAD_TABLE", true)]);
+    let d = drawing(&sections_with_classes(v, &objs, classes))?;
+    assert_eq!(d.skipped.get(DAMAGED), Some(&1), "{:?}", d.skipped);
+    assert!(
+        d.damaged
+            .iter()
+            .any(|r| r.contains("ACAD_TABLE has a value that is not a number")),
+        "{:?}",
+        d.damaged
+    );
+    assert!(d.model.is_empty(), "{:?}", d.model);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_multileader_draws_nothing() -> TestResult {
+    let v = Version::R2010;
+    // More leader roots than a multileader may list.
+    let mut many = entity(v, 500, 0x300, head(None));
+    many.data.bs(2).bl(10_001);
+    // Cut off in the middle of its first leader line: the second point is missing.
+    let mut cut = entity(v, 500, 0x301, head(None));
+    cut.data
+        .bs(2)
+        .bl(1)
+        .b(true)
+        .b(true)
+        .bd3((20.0, 10.0, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bl(0);
+    cut.data.bl(0).bd(4.0);
+    cut.data.bl(1).bl(2).bd3((0.0, 0.0, 0.0));
+    let objs = vec![
+        entry(v, LAYER, LAYER_H, "0"),
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        many,
+        cut,
+    ];
+    let classes = classes_section(v, &[(500, "MULTILEADER", true)]);
+    let d = drawing(&sections_with_classes(v, &objs, classes))?;
+    assert_eq!(d.skipped.get(DAMAGED), Some(&2), "{:?}", d.skipped);
+    assert!(
+        d.damaged.iter().any(|r| r.contains("10001 leader roots")),
+        "{:?}",
+        d.damaged
+    );
+    assert!(
+        d.damaged.iter().any(|r| r.contains("ends too early")),
+        "{:?}",
+        d.damaged
+    );
+    assert!(d.model.is_empty(), "{:?}", d.model);
+    Ok(())
+}
+
 /// A MULTILEADER (custom class) laid out as the specification gives it: one leader root at
 /// (20, 10) with one leader line through (0, 0) and (10, 10), arrow heads of size 2, and the
 /// text "Pump" at (22, 12), 2.5 high; when `text` is false, no text content.
@@ -3564,6 +3649,8 @@ fn multileader_entity(v: Version, kind: u16, handle: u64, text: bool) -> Obj {
     m
 }
 
+/// MULTILEADER needs R2007 or later: the specification (20.4.48) says the entity "was
+/// introduced in version 21", so there is no 2004 case.
 #[test]
 fn a_multileader_draws_its_leader_arrow_and_text() -> TestResult {
     for v in [Version::R2007, Version::R2010, Version::R2013, Version::R2018] {

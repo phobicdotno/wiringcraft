@@ -1661,8 +1661,9 @@ impl Decoded {
                     }
                     None => *skipped.entry("DIMENSION".to_owned()).or_default() += 1,
                 },
-                // Drawn as an INSERT of its anonymous block.
-                "ACAD_TABLE" => match item.block.and_then(|b| blocks.get(&b)) {
+                // Drawn as an INSERT of its anonymous block, whose name starts with "*T"
+                // (specification 20.4.96); a handle to any other block is counted as unresolved.
+                "ACAD_TABLE" => match item.block.and_then(|b| blocks.get(&b)).filter(|n| n.starts_with("*T")) {
                     Some(name) => {
                         entity.kind = "INSERT".into();
                         entity.codes.push((2, name.clone()));
