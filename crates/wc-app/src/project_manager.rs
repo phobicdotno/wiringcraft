@@ -6,6 +6,7 @@
 //! gone, comes off the recent list.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use eframe::egui::{self, RichText};
 use wc_core::project::ProjectMeta;
@@ -45,13 +46,56 @@ pub struct Row {
     pub number: String,
     pub customer: String,
     pub pages: usize,
+    /// Why the pages could not all be counted (the page folder cannot be read): the count
+    /// shows as unknown.
+    pub pages_problem: Option<String>,
     pub created: Option<Stamp>,
     pub modified: Option<Stamp>,
     /// Why the project cannot be opened (its folder is gone, its project file is broken), or
     /// `None` when it can.
     pub problem: Option<String>,
-    /// The dates were looked up (they come from git, so they are read a few rows at a time).
+    /// Why the dates come from the files although the project is in a repository (git
+    /// failed), shown on hover.
+    pub dates_problem: Option<String>,
+    /// The dates were looked up (they come from git, so they are read off the window's thread).
     dated: bool,
+}
+
+/// A project's dates as [`dates_of`] finds them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dates {
+    pub created: Option<Stamp>,
+    pub modified: Option<Stamp>,
+    pub problem: Option<String>,
+}
+
+/// When the project in `dir` was made and last changed: from its git history when it has one,
+/// else from its files' times (without a name). Git that fails is said in `problem`, with the
+/// files' times instead. Runs git, so it is called off the window's thread.
+pub fn dates_of(dir: &Path) -> Dates {
+    let problem = match wc_vcs::Git::new(dir).first_and_last_commit() {
+        Ok(Some(((c_date, c_by), (m_date, m_by)))) => {
+            return Dates {
+                created: Some(Stamp { date: c_date, by: c_by }),
+                modified: Some(Stamp { date: m_date, by: m_by }),
+                problem: None,
+            };
+        }
+        Ok(None) => None,
+        Err(e) => Some(format!("dates from the files: the history cannot be read: {e}")),
+    };
+    let meta = std::fs::metadata(dir.join(PROJECT_FILE)).ok();
+    Dates {
+        created: meta.as_ref().and_then(|m| m.created().ok()).map(|t| Stamp {
+            date: date_of(t),
+            by: String::new(),
+        }),
+        modified: newest_change(dir).map(|t| Stamp {
+            date: date_of(t),
+            by: String::new(),
+        }),
+        problem,
+    }
 }
 
 impl Row {
@@ -69,9 +113,11 @@ impl Row {
             number: String::new(),
             customer: String::new(),
             pages: 0,
+            pages_problem: None,
             created: None,
             modified: None,
             problem: crate::recent_problem(dir),
+            dates_problem: None,
             dated: false,
         };
         if row.problem.is_some() {
@@ -99,36 +145,50 @@ impl Row {
             }
             Err(why) => row.problem = Some(why),
         }
-        row.pages = std::fs::read_dir(dir.join(PAGES_DIR)).map_or(0, |entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(PAGE_SUFFIX)))
-                .count()
-        });
+        // A project without a page folder has no pages; one that cannot be read leaves the
+        // count unknown, with the reason.
+        let pages = dir.join(PAGES_DIR);
+        match std::fs::read_dir(&pages) {
+            Ok(entries) => {
+                for e in entries {
+                    match e {
+                        Ok(e) if e.file_name().to_str().is_some_and(|n| n.ends_with(PAGE_SUFFIX)) => row.pages += 1,
+                        Ok(_) => {}
+                        Err(e) => {
+                            row.pages_problem = Some(format!("{} cannot be read: {e}", pages.display()));
+                        }
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => row.pages_problem = Some(format!("{} cannot be read: {e}", pages.display())),
+        }
         row
     }
 
-    /// Look up when the project was made and last changed: from its git history when it has
-    /// one, else from its files' times (without a name).
+    /// Look up when the project was made and last changed, here and now (see [`dates_of`]).
+    #[cfg(test)]
     pub fn date(&mut self) {
-        if self.dated {
-            return;
+        if !self.dated {
+            self.set_dates(dates_of(&self.dir));
         }
+    }
+
+    fn set_dates(&mut self, d: Dates) {
+        self.created = d.created;
+        self.modified = d.modified;
+        self.dates_problem = d.problem;
         self.dated = true;
-        if let Some(((c_date, c_by), (m_date, m_by))) = wc_vcs::Git::new(&self.dir).first_and_last_commit() {
-            self.created = Some(Stamp { date: c_date, by: c_by });
-            self.modified = Some(Stamp { date: m_date, by: m_by });
-            return;
+    }
+
+    /// The row's hover text: its folder, and what could not be read.
+    fn hover(&self) -> String {
+        let mut text = self.dir.display().to_string();
+        for p in [&self.pages_problem, &self.dates_problem].into_iter().flatten() {
+            text.push('\n');
+            text.push_str(p);
         }
-        let meta = std::fs::metadata(self.dir.join(PROJECT_FILE)).ok();
-        self.created = meta.as_ref().and_then(|m| m.created().ok()).map(|t| Stamp {
-            date: date_of(t),
-            by: String::new(),
-        });
-        self.modified = newest_change(&self.dir).map(|t| Stamp {
-            date: date_of(t),
-            by: String::new(),
-        });
+        text
     }
 
     /// The row's text in `column`, as the table shows it.
@@ -141,9 +201,10 @@ impl Row {
             Column::Customer => self.customer.clone(),
             Column::Created => self.created.as_ref().map(Stamp::text).unwrap_or_default(),
             Column::Modified => self.modified.as_ref().map(Stamp::text).unwrap_or_default(),
-            Column::Pages => match self.problem {
-                Some(_) => String::new(),
-                None => self.pages.to_string(),
+            Column::Pages => match (&self.problem, &self.pages_problem) {
+                (Some(_), _) => String::new(),
+                (None, Some(_)) => "?".to_owned(),
+                (None, None) => self.pages.to_string(),
             },
         }
     }
@@ -178,24 +239,37 @@ fn newest_change(dir: &Path) -> Option<std::time::SystemTime> {
 }
 
 /// The project folders in `folders`: each folder that is a project itself, and each project
-/// folder right inside one. Sorted and without repeats.
-pub fn find_projects(folders: &[PathBuf]) -> Vec<PathBuf> {
+/// folder right inside one. Sorted and without repeats. Also, for each folder (or entry in
+/// one) that cannot be read, which one and why.
+pub fn find_projects(folders: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
     let mut found = Vec::new();
+    let mut problems = Vec::new();
     for f in folders {
         if f.join(PROJECT_FILE).is_file() {
             found.push(f.clone());
         }
-        let Ok(entries) = std::fs::read_dir(f) else { continue };
-        for e in entries.filter_map(Result::ok) {
-            let p = e.path();
-            if p.is_dir() && p.join(PROJECT_FILE).is_file() {
-                found.push(p);
+        let entries = match std::fs::read_dir(f) {
+            Ok(entries) => entries,
+            Err(e) => {
+                problems.push(format!("{} cannot be read: {e}", f.display()));
+                continue;
+            }
+        };
+        for e in entries {
+            match e {
+                Ok(e) => {
+                    let p = e.path();
+                    if p.is_dir() && p.join(PROJECT_FILE).is_file() {
+                        found.push(p);
+                    }
+                }
+                Err(e) => problems.push(format!("an entry of {} cannot be read: {e}", f.display())),
             }
         }
     }
     found.sort();
     found.dedup();
-    found
+    (found, problems)
 }
 
 /// The table's columns, in the order shown.
@@ -281,9 +355,16 @@ pub struct ProjectManager {
     pub selected: Option<PathBuf>,
     /// A folder typed to add to the projects folders.
     pub typed_folder: String,
+    /// Why the typed folder could not be added.
+    typed_problem: Option<String>,
     rows: Vec<Row>,
+    /// The projects folders (or entries in them) that could not be read, for the All tab.
+    folder_problems: Vec<String>,
     /// The folders `rows` were read for: read again when the list or the tab changes.
     read_for: Option<(Tab, Vec<PathBuf>)>,
+    /// The dates of the rows, from the thread that looks them up; replaced when the rows are
+    /// read again, so dates for rows read before never land on the new ones.
+    dating: Option<mpsc::Receiver<(usize, Dates)>>,
 }
 
 impl ProjectManager {
@@ -299,30 +380,69 @@ impl ProjectManager {
             return;
         }
         let dirs = match self.tab {
-            Tab::Recent => key.1.clone(),
-            Tab::All => find_projects(&key.1),
+            Tab::Recent => {
+                self.folder_problems.clear();
+                key.1.clone()
+            }
+            Tab::All => {
+                let (dirs, problems) = find_projects(&key.1);
+                self.folder_problems = problems;
+                dirs
+            }
         };
         self.rows = dirs.iter().map(|d| Row::read(d)).collect();
         self.read_for = Some(key);
+        // The thread dating the rows before stops when it next finds no one listening.
+        self.dating = None;
+    }
+
+    /// Start looking up the dates of the rows that have none, on a thread of its own: git can
+    /// take a while on a large history or slow storage, and the window must keep painting.
+    /// `wake` (the window's context) is asked to paint again as each row's dates come in.
+    pub fn start_dating(&mut self, wake: Option<egui::Context>) {
+        if self.dating.is_some() {
+            return;
+        }
+        let todo: Vec<(usize, PathBuf)> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.dated)
+            .map(|(i, r)| (i, r.dir.clone()))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.dating = Some(rx);
+        std::thread::spawn(move || {
+            for (i, dir) in todo {
+                if tx.send((i, dates_of(&dir))).is_err() {
+                    return;
+                }
+                if let Some(ctx) = &wake {
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    /// Take in the dates the dating thread has found so far. Returns whether some rows are
+    /// still waiting for theirs.
+    pub fn take_dates(&mut self) -> bool {
+        if let Some(rx) = &self.dating {
+            while let Ok((i, d)) = rx.try_recv() {
+                if let Some(r) = self.rows.get_mut(i) {
+                    r.set_dates(d);
+                }
+            }
+        }
+        self.rows.iter().any(|r| !r.dated)
     }
 
     /// Read every row again on the next [`ProjectManager::refresh`].
     pub fn reload(&mut self) {
         self.read_for = None;
-    }
-
-    /// Look up the dates of up to `n` rows that do not have them yet, in the order shown.
-    /// Returns whether some are still left.
-    pub fn date_some(&mut self, n: usize) -> bool {
-        let mut left = n;
-        for r in self.rows.iter_mut().filter(|r| !r.dated) {
-            if left == 0 {
-                return true;
-            }
-            r.date();
-            left -= 1;
-        }
-        false
     }
 
     /// The rows the filter keeps, in the order chosen.
@@ -342,6 +462,13 @@ impl ProjectManager {
         rows
     }
 
+    /// The selected row, when the filter still shows it: a selected project the filter hides
+    /// is not opened or forgotten by the buttons.
+    pub fn chosen(&self) -> Option<Row> {
+        let dir = self.selected.as_deref()?;
+        self.shown().into_iter().find(|r| r.dir == dir).cloned()
+    }
+
     /// A click on a column heading: sort by it, then the other way round, then not at all.
     pub fn sort_by(&mut self, column: Column) {
         self.sort = match self.sort {
@@ -351,16 +478,11 @@ impl ProjectManager {
         };
     }
 
-    fn row(&self, dir: &Path) -> Option<&Row> {
-        self.rows.iter().find(|r| r.dir == dir)
-    }
-
     /// Draw the window. `recent` and `folders` are the recent list and the projects folders.
     pub fn show(&mut self, ctx: &egui::Context, recent: &[PathBuf], folders: &[PathBuf]) -> Outcome {
         self.refresh(recent, folders);
-        if self.date_some(3) {
-            ctx.request_repaint();
-        }
+        self.start_dating(Some(ctx.clone()));
+        self.take_dates();
         let mut out = Outcome::None;
         let mut open = true;
         egui::Window::new(WINDOW_TITLE)
@@ -445,7 +567,7 @@ impl ProjectManager {
                             }
                         })
                         .response;
-                    response.on_hover_text(r.dir.display().to_string());
+                    response.on_hover_text(r.hover());
                 }
             });
         if shown.is_empty() {
@@ -457,7 +579,7 @@ impl ProjectManager {
             ui.label(RichText::new(empty).color(t.muted));
         }
         ui.separator();
-        let chosen = self.selected.as_deref().and_then(|d| self.row(d)).cloned();
+        let chosen = self.chosen();
         ui.horizontal(|ui| {
             let can_open = chosen.as_ref().is_some_and(|r| r.problem.is_none());
             if ui
@@ -493,27 +615,32 @@ impl ProjectManager {
         let t = Theme::of(ui.ctx());
         ui.horizontal_wrapped(|ui| {
             ui.label("Projects folders:");
+            // The last folder stays: without one the default projects folder would come back.
+            let removable = folders.len() > 1;
             for f in folders {
                 ui.label(RichText::new(f.display().to_string()).color(t.muted));
                 if ui
-                    .small_button("✕")
+                    .add_enabled(removable, egui::Button::new("✕").small())
                     .on_hover_text("Stop looking in this folder")
+                    .on_disabled_hover_text("The only projects folder stays; add another one first")
                     .clicked()
                 {
                     *out = Outcome::RemoveFolder(f.clone());
                 }
             }
         });
+        for p in &self.folder_problems {
+            ui.label(RichText::new(p).color(t.muted).italics());
+        }
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.typed_folder)
                     .hint_text("a folder that holds projects")
                     .desired_width(300.0),
             );
-            let typed = self.typed_folder.trim();
+            let typed = self.typed_folder.trim().to_owned();
             if ui.add_enabled(!typed.is_empty(), egui::Button::new("Add")).clicked() {
-                *out = Outcome::AddFolder(PathBuf::from(typed));
-                self.typed_folder.clear();
+                self.add_typed(&typed, out);
             }
             if ui
                 .button("Browse…")
@@ -523,6 +650,23 @@ impl ProjectManager {
                 *out = Outcome::PickFolder;
             }
         });
+        if let Some(why) = &self.typed_problem {
+            ui.label(RichText::new(why).color(t.muted).italics());
+        }
+    }
+
+    /// Add the typed folder, read as a typed project folder is (`~` is the home folder, a
+    /// relative path is in the default projects folder). One that cannot be read that way
+    /// stays in the field with the reason under it.
+    fn add_typed(&mut self, typed: &str, out: &mut Outcome) {
+        match crate::prefs::project_path(typed) {
+            Ok(dir) => {
+                *out = Outcome::AddFolder(dir);
+                self.typed_folder.clear();
+                self.typed_problem = None;
+            }
+            Err(why) => self.typed_problem = Some(why),
+        }
     }
 }
 
@@ -580,18 +724,34 @@ mod tests {
             "no git: no name"
         );
 
-        let Ok(()) = wc_vcs::Git::new(&dir).init() else {
+        let git = wc_vcs::Git::new(&dir);
+        let Ok(()) = git.init() else {
             unreachable!("git is installed")
         };
+        // A fixed author date in UTC: the date does not depend on the clock or time zone.
+        let amended = std::process::Command::new("git")
+            .args([
+                "commit",
+                "--amend",
+                "--no-edit",
+                "-q",
+                "--date=2020-05-04T12:00:00+00:00",
+            ])
+            .current_dir(&dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .status();
+        assert!(amended.is_ok_and(|s| s.success()), "the first commit can be amended");
         let mut row = Row::read(&dir);
         row.date();
         assert!(
             row.created
                 .as_ref()
-                .is_some_and(|s| s.date == today && !s.by.is_empty()),
+                .is_some_and(|s| s.date == "2020-05-04" && !s.by.is_empty()),
             "from git: {:?}",
             row.created
         );
+        assert_eq!(row.dates_problem, None);
     }
 
     #[test]
@@ -624,8 +784,74 @@ mod tests {
         let Ok(()) = std::fs::create_dir_all(root.join("not-a-project")) else {
             unreachable!()
         };
-        let found = find_projects(&[root.to_path_buf(), root.join("a"), root.join("gone")]);
+        let (found, problems) = find_projects(&[root.to_path_buf(), root.join("a"), root.join("gone")]);
         assert_eq!(found, vec![root.join("a"), root.join("b")], "deep/c is two levels down");
+        // The folder that is not there is said, with its path.
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].contains("gone") && problems[0].contains("cannot be read"),
+            "{problems:?}"
+        );
+    }
+
+    /// A page folder that cannot be read leaves the page count unknown, with the reason on
+    /// hover, rather than showing 0 pages.
+    #[test]
+    fn unreadable_pages_are_not_counted_as_none() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let dir = tmp.path().join("odd");
+        project(&dir, "Odd", &[], 1);
+        // The page folder replaced by a file: it cannot be listed.
+        let pages = dir.join(PAGES_DIR);
+        let Ok(()) = std::fs::remove_dir_all(&pages) else {
+            unreachable!()
+        };
+        let Ok(()) = std::fs::write(&pages, "not a folder") else {
+            unreachable!()
+        };
+        let row = Row::read(&dir);
+        assert_eq!(row.problem, None, "the project itself opens");
+        assert_eq!(row.cell(Column::Pages), "?");
+        assert!(row.pages_problem.is_some());
+        assert!(row.hover().contains("cannot be read"), "{}", row.hover());
+        // No page folder at all is no pages.
+        let Ok(()) = std::fs::remove_file(&pages) else {
+            unreachable!()
+        };
+        let row = Row::read(&dir);
+        assert_eq!(row.cell(Column::Pages), "0");
+        assert_eq!(row.pages_problem, None);
+    }
+
+    /// A selected project the filter hides is not the one the buttons act on.
+    #[test]
+    fn a_selection_the_filter_hides_is_not_chosen() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _) = manager(tmp.path());
+        m.selected = Some(tmp.path().join("alpha"));
+        assert!(m.chosen().is_some_and(|r| r.title == "Alpha line"));
+        m.filter = "bolt".into();
+        assert_eq!(m.chosen(), None, "Alpha is filtered out");
+        m.sort_by(Column::Title);
+        m.filter.clear();
+        assert!(m.chosen().is_some_and(|r| r.title == "Alpha line"), "sorting keeps it");
+    }
+
+    /// A typed folder is read as a typed project folder: `~` is the home folder, a relative
+    /// one is in the default projects folder.
+    #[test]
+    fn a_typed_folder_is_resolved_before_it_is_added() {
+        let mut m = ProjectManager::default();
+        let mut out = Outcome::None;
+        m.typed_folder = "Plants".into();
+        m.add_typed("Plants", &mut out);
+        assert_eq!(out, Outcome::AddFolder(crate::prefs::projects_dir().join("Plants")));
+        assert!(m.typed_folder.is_empty());
+        if let Some(home) = crate::prefs::home_dir() {
+            let mut out = Outcome::None;
+            m.add_typed("~/Projects", &mut out);
+            assert_eq!(out, Outcome::AddFolder(home.join("Projects")));
+        }
     }
 
     fn manager(tmp: &Path) -> (ProjectManager, Vec<PathBuf>) {
@@ -706,20 +932,38 @@ mod tests {
         assert_eq!(titles(&m), ["Alpha line", "Beta press", "Gamma"], "Refresh reads again");
     }
 
+    /// The dates are looked up on a thread of their own and taken in as they come.
     #[test]
-    fn dates_are_read_a_few_rows_at_a_time() {
+    fn dates_are_read_off_the_window_thread() {
         let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
         let (mut m, _) = manager(tmp.path());
-        assert!(
-            m.date_some(1),
-            "one of three dated, two left (the gone one is done already)"
-        );
-        assert!(!m.date_some(5), "all dated");
+        assert!(m.take_dates(), "two rows wait (the gone one is done already)");
+        m.start_dating(None);
+        let started = std::time::Instant::now();
+        while m.take_dates() {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(30),
+                "the dates come in"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert!(
             m.shown()
                 .iter()
                 .filter(|r| r.problem.is_none())
                 .all(|r| r.modified.is_some())
         );
+    }
+
+    /// Rows read again do not take dates found for the rows before.
+    #[test]
+    fn dates_for_rows_read_before_are_dropped() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, recent) = manager(tmp.path());
+        m.start_dating(None);
+        m.reload();
+        m.refresh(&recent, &[]);
+        assert!(m.dating.is_none(), "the old thread's results are not listened to");
+        assert!(m.rows.iter().filter(|r| r.problem.is_none()).all(|r| !r.dated));
     }
 }

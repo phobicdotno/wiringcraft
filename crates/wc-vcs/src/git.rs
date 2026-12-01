@@ -645,19 +645,28 @@ impl Git {
 
     /// When the project folder was first and last committed, and by whom: `(created,
     /// modified)`, each as (`YYYY-MM-DD`, author name), from the commits that touch the folder.
-    /// `None` when the folder has no commits (a repository without any yet, or none at all).
-    pub fn first_and_last_commit(&self) -> Option<((String, String), (String, String))> {
+    /// `Ok(None)` when the folder has no history: it is in no repository, the repository has
+    /// no commits yet, or none touches the folder. Git that cannot be started or that fails
+    /// otherwise (a damaged repository) is an error with its reason.
+    #[allow(clippy::type_complexity)]
+    pub fn first_and_last_commit(&self) -> Result<Option<((String, String), (String, String))>> {
+        if !self.in_work_tree()? || self.head().is_none() {
+            return Ok(None);
+        }
         // Newest first; the folder as a path, so a project inside a larger repository only
         // counts the commits that changed it.
-        let out = self.run(&["log", "--format=%as%x09%an", "--", "."]).ok()?;
+        let out = self.run(&["log", "--format=%as%x09%an", "--", "."])?;
         let stamp = |line: &str| {
             let (date, by) = line.split_once('\t').unwrap_or((line, ""));
             (date.trim().to_owned(), by.trim().to_owned())
         };
         let mut lines = out.lines().filter(|l| !l.trim().is_empty());
-        let last = stamp(lines.next()?);
+        let Some(newest) = lines.next() else {
+            return Ok(None);
+        };
+        let last = stamp(newest);
         let first = lines.next_back().map_or_else(|| last.clone(), stamp);
-        Some((first, last))
+        Ok(Some((first, last)))
     }
 
     /// The author (`Name <email>`) and subject of a commit.

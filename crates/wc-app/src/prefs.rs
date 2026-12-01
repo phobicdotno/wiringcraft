@@ -134,7 +134,7 @@ fn config_dir_from(
 }
 
 /// The user's home folder, as the system knows it.
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     dirs::home_dir().filter(|h| h.is_absolute())
 }
 
@@ -405,23 +405,28 @@ impl Prefs {
     }
 
     /// Add `dir` to the projects folders (made absolute; nothing when it is there already).
-    /// The default folder shown while none was named is kept as one too.
-    pub fn add_projects_folder(&mut self, dir: &Path) {
-        let dir = absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    /// The default folder shown while none was named is kept as one too. A folder that cannot
+    /// be made absolute is refused with the reason, and nothing changes: kept relative, it
+    /// would name another folder when the app starts somewhere else.
+    pub fn add_projects_folder(&mut self, dir: &Path) -> Result<(), String> {
+        let dir = absolute(dir).map_err(|e| format!("{} cannot be added as a projects folder: {e}", dir.display()))?;
         if self.project_folders.is_empty() {
             self.project_folders = self.projects_folders();
         }
         if !self.project_folders.contains(&dir) {
             self.project_folders.push(dir);
         }
+        Ok(())
     }
 
-    /// Take `dir` off the projects folders.
+    /// Take `dir` off the projects folders. The last one stays: with none named, the default
+    /// projects folder would be looked in again, so taking it off would change nothing.
     pub fn remove_projects_folder(&mut self, dir: &Path) {
-        if self.project_folders.is_empty() {
-            self.project_folders = self.projects_folders();
+        let mut folders = self.projects_folders();
+        folders.retain(|d| d != dir);
+        if !folders.is_empty() {
+            self.project_folders = folders;
         }
-        self.project_folders.retain(|d| d != dir);
     }
 }
 
@@ -529,6 +534,23 @@ mod tests {
             );
         }
         assert_eq!(config_dir_from(None, None, None), None);
+    }
+
+    /// The last projects folder cannot be taken off: with none named the default one would be
+    /// looked in again, so the ✕ would do nothing (#2060 review).
+    #[test]
+    fn the_last_projects_folder_stays() {
+        let mut p = Prefs::default();
+        let default = projects_dir();
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![default.clone()], "the default stays");
+        let other = std::env::temp_dir().join("wc-more-projects");
+        p.add_projects_folder(&other).unwrap();
+        assert_eq!(p.projects_folders(), vec![default.clone(), other.clone()]);
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![other.clone()], "one of two goes");
+        p.remove_projects_folder(&other);
+        assert_eq!(p.projects_folders(), vec![other], "the last one stays");
     }
 
     #[test]

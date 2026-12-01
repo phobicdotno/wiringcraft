@@ -901,7 +901,10 @@ impl App {
             || self.assistant.enter_typed
             || self.closing != Closing::No
             || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
-            || matches!(self.dialog, Some(Dialog::Unsaved(_)));
+            || matches!(self.dialog, Some(Dialog::Unsaved(_)))
+            // A project picked to open waits for the next frame: a join now would replace the
+            // open project before the user's Open runs.
+            || self.chrome.open_recent.is_some();
         let page = self.open.as_ref().and_then(|o| match self.ed.panel {
             Some(_) => None,
             None => o.project.pages.get(self.ed.page).map(|p| p.id.clone()),
@@ -7825,10 +7828,10 @@ impl App {
                 self.prefs.forget(&d);
                 self.prefs.save();
             }
-            project_manager::Outcome::AddFolder(d) => {
-                self.prefs.add_projects_folder(&d);
-                self.prefs.save();
-            }
+            project_manager::Outcome::AddFolder(d) => match self.prefs.add_projects_folder(&d) {
+                Ok(()) => self.prefs.save(),
+                Err(e) => self.ed.message = e,
+            },
             project_manager::Outcome::RemoveFolder(d) => {
                 self.prefs.remove_projects_folder(&d);
                 self.prefs.save();
@@ -7836,10 +7839,10 @@ impl App {
             project_manager::Outcome::PickFolder => {
                 let start = folders.first().map(|d| d.display().to_string()).unwrap_or_default();
                 match pick_folder("Add a projects folder", &start) {
-                    Picked::Path(d) => {
-                        self.prefs.add_projects_folder(&d);
-                        self.prefs.save();
-                    }
+                    Picked::Path(d) => match self.prefs.add_projects_folder(&d) {
+                        Ok(()) => self.prefs.save(),
+                        Err(e) => self.ed.message = e,
+                    },
                     Picked::Failed(e) | Picked::Unsure(e) => self.ed.message = e,
                     Picked::Cancelled => {}
                 }
