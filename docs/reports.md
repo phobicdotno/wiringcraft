@@ -146,7 +146,8 @@ gives them. See [Rail fill](panel-layouts.md#rail-fill).
 ### panel-devices: Panel devices
 
 Each device on each panel layout, in the layout's order: panel, device tag, its main part's
-manufacturer and order number, its width and height on the plate as turned there (to 0.1 mm), and
+manufacturer and order number, its width and height on the plate as turned there (to 0.1 mm), its
+depth out of the plate from the part's `Depth` property or 3D model (empty when it has none), and
 the rail it is clipped onto, numbered as `panel show` lists rails (empty when it is on none). It
 is the list for building the cabinet. See [Panel layouts](panel-layouts.md).
 
@@ -161,13 +162,15 @@ them up. See [Power loss](panel-layouts.md#power-loss).
 
 ### mounting: Mounting material
 
-Columns: `Panel`, `Item`, `No`, `Length`, `Width`.
+Columns: `Panel`, `Item`, `No`, `Length`, `Width`, `Runs`, `At`.
 
 One row per DIN rail and wire duct on each panel layout, in the layout's order: the panel's name,
 `DIN rail` or `Duct`, its number on the panel (rails and ducts counted apart, as `panel show` and
 the duct fill number them), and its length and width in whole mm (a duct's length is its longer side,
-a rail is 35 mm wide). Then `Total` rows: the length of all DIN rails, and of all ducts of each
-width, narrowest first, to order and cut them. See [Panel layouts](panel-layouts.md).
+a rail is 35 mm wide), which way it runs (`across` or `down` the plate), and where it goes on the
+plate: `x,y` in whole mm from the plate's top-left corner, for a rail its left end on its centre
+line, for a duct its top-left corner. Then `Total` rows (with no `Runs` or `At`): the length of
+all DIN rails, and of all ducts of each width, narrowest first, to order, cut and mount them. See [Panel layouts](panel-layouts.md).
 
 ## Empty reports
 

@@ -1198,7 +1198,7 @@ fn read_dwg(file: &Path, limit: u64) -> Res<std::result::Result<Vec<u8>, String>
     Ok(Ok(bytes))
 }
 
-/// `import page-dwg`: read `file` with WiringCraft's own DWG reader (AutoCAD 2004 to 2018) and
+/// `import page-dwg`: read `file` with WiringCraft's own DWG reader (AutoCAD 2000 to 2018) and
 /// import it onto `page`. Only when that reader refuses the file (another version, or a file
 /// it cannot read) is it converted to DXF with an installed converter (`template`, see
 /// [`dwg_to_dxf`]); the converter writes into a private folder of its own, removed with

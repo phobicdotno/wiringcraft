@@ -1526,23 +1526,36 @@ fn an_interruption_point_repeated_on_an_overview_page_is_not_its_own_partner() {
     let mut overview = Page::new("p9", "9", "Line diagram");
     overview.symbols.push(place("s20", "arrow", 100.0, Some("-L1")));
     p.pages.push(overview);
-    let lonely = |p: &Project| -> Vec<Option<String>> {
+    let lonely = |p: &Project| -> Vec<(Option<String>, String)> {
         check(&Inputs {
             project: p,
             symbols: &s,
             parts: &parts,
         })
         .into_iter()
-        .filter(|f| f.message == "interruption point -L1 has no partner")
-        .map(|f| f.page_id)
+        .filter(|f| f.message.starts_with("interruption point -L1 has no partner"))
+        .map(|f| (f.page_id, f.message))
         .collect()
     };
     assert!(lonely(&p).is_empty(), "on a normal page the two points are partners");
     p.pages[1].overview = true;
+    // The message names the overview page the only copy is on (#2025).
     assert_eq!(
         lonely(&p),
-        vec![Some(p.pages[0].id.clone())],
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner on a schematic page, only on overview page 9".to_string()
+        )],
         "the schematic point has no partner; the overview copy still has the schematic one"
+    );
+    // Without any copy the message stays short.
+    p.pages.truncate(1);
+    assert_eq!(
+        lonely(&p),
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner".to_string()
+        )]
     );
 }
 
@@ -5678,6 +5691,44 @@ fn a_device_drawn_twice_lists_its_pages_in_page_order() {
 }
 
 #[test]
+fn pin_less_outlines_of_a_device_are_not_counted_as_drawings_of_it() {
+    // #2025: an imported device may have several black-box outlines without connection
+    // points. They picture the device; only symbols with pins are uses of it.
+    let (mut p, mut s, parts) = fixture();
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &[]));
+    let drawn = |p: &Project, s: &BTreeMap<String, Symbol>| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: s,
+            parts: &parts,
+        })
+        .into_iter()
+        .map(|f| f.message)
+        .filter(|m| m.contains(" is drawn "))
+        .collect()
+    };
+    // -P1 has its lamp (with pins) and two pin-less outlines, one on another page.
+    p.pages[0].symbols.push(place("s30", "outline", 300.0, Some("-P1")));
+    let mut later = Page::new("p10", "10", "Outlines");
+    later.symbols.push(place("s31", "outline", 100.0, Some("-P1")));
+    // -A5 is drawn only as two pin-less outlines.
+    later.symbols.push(place("s32", "outline", 200.0, Some("-A5")));
+    later.symbols.push(place("s33", "outline", 300.0, Some("-A5")));
+    p.pages.push(later);
+    assert!(drawn(&p, &s).is_empty(), "{:?}", drawn(&p, &s));
+    // Two symbols with the same pins are still two uses.
+    p.pages[1].symbols.push(place("s34", "lamp", 400.0, Some("-P1")));
+    assert_eq!(drawn(&p, &s), vec!["-P1 is drawn 2 times (pages 2, 10)"; 2]);
+    // An outline symbol that does have a connection point counts again.
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &["1"]));
+    assert!(
+        drawn(&p, &s).iter().any(|m| m == "-A5 is drawn 2 times (page 10)"),
+        "{:?}",
+        drawn(&p, &s)
+    );
+}
+
+#[test]
 fn a_symbol_on_an_overview_page_has_no_open_pins() {
     let (mut p, s, parts) = fixture();
     let mut overview = Page::new("p9", "9", "Line diagram");
@@ -6040,7 +6091,7 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
     // Nothing on a panel: the headings only.
     let t = inputs(&p);
     assert_eq!(t.title, "Mounting material");
-    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width"]);
+    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width", "Runs", "At"]);
     assert!(t.rows.is_empty());
     let mut main = Panel::new("p1", "Main", 600.0, 400.0);
     main.items.push(PanelItem::Rail {
@@ -6070,21 +6121,27 @@ fn mounting_material_lists_rails_and_ducts_with_totals() {
         at: Point::new(10.0, 100.0),
         length: 250.4,
     });
+    // Drawn leftwards from its right end: listed by its left end, 50 mm long.
+    side.items.push(PanelItem::Rail {
+        at: Point::new(300.0, 150.0),
+        length: -50.0,
+    });
     p.panels.push(main);
     p.panels.push(side);
     let t = inputs(&p);
     assert_eq!(
         t.rows,
         [
-            ["Main", "DIN rail", "1", "200", "35"],
-            ["Main", "Duct", "1", "600", "40"],
-            ["Main", "Duct", "2", "360", "40"],
-            ["Main", "Duct", "3", "300", "25"],
-            ["Main", "Duct", "4", "100", "25"],
-            ["Side", "DIN rail", "1", "250", "35"],
-            ["Total", "DIN rail", "", "450", "35"],
-            ["Total", "Duct", "", "400", "25"],
-            ["Total", "Duct", "", "960", "40"],
+            ["Main", "DIN rail", "1", "200", "35", "across", "100,100"],
+            ["Main", "Duct", "1", "600", "40", "across", "0,0"],
+            ["Main", "Duct", "2", "360", "40", "down", "0,40"],
+            ["Main", "Duct", "3", "300", "25", "across", "100,200"],
+            ["Main", "Duct", "4", "100", "25", "across", "100,300"],
+            ["Side", "DIN rail", "1", "250", "35", "across", "10,100"],
+            ["Side", "DIN rail", "2", "50", "35", "across", "250,150"],
+            ["Total", "DIN rail", "", "500", "35", "", ""],
+            ["Total", "Duct", "", "400", "25", "", ""],
+            ["Total", "Duct", "", "960", "40", "", ""],
         ]
     );
     assert_eq!(Kind::parse("mounting"), Some(Kind::Mounting));
@@ -6105,6 +6162,7 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
         id: "acme.relay".into(),
         manufacturer: "Acme".into(),
         order_number: "R-24".into(),
+        properties: BTreeMap::from([("Depth".to_owned(), "72.5 mm".to_owned())]),
         ..Default::default()
     };
     let parts = BTreeMap::from([(relay.id.clone(), relay)]);
@@ -6148,14 +6206,15 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
             "Order number",
             "Width",
             "Height",
+            "Depth",
             "Rail"
         ]
     );
     assert_eq!(
         t.rows,
         [
-            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "1"],
-            ["Main", "-T9", "", "", "80", "40", ""],
+            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "72.5", "1"],
+            ["Main", "-T9", "", "", "80", "40", "", ""],
         ]
     );
     assert_eq!(Kind::parse("panel-devices"), Some(Kind::PanelDevices));

@@ -1676,9 +1676,50 @@ pub fn draw_card_page(
     }
 }
 
+/// The room in mm a panel layout page keeps above the plate and at its right for the plate's
+/// dimensions ([`plate_dimensions`]).
+const PLATE_DIMENSION: f64 = 8.0;
+
+/// A plate's size as a number of mm: whole when it is whole, else to 0.1 mm.
+fn mm_text(v: f64) -> String {
+    if (v - v.round()).abs() < 0.05 {
+        format!("{:.0}", v)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+/// The plate's width over its top edge and its height beside its right edge, drawn from the
+/// plate's corners `min` and `max` on the sheet: extension lines, a dimension line with a tick
+/// at each end, and the size in mm.
+fn plate_dimensions(pen: &mut Pen, min: (f64, f64), max: (f64, f64), width: f64, height: f64) {
+    const OFF: f64 = 4.0;
+    const TICK: f64 = 1.2;
+    const TEXT: f64 = 2.5;
+    pen.colour(0.3, 0.3, 0.3);
+    // Width: above the top edge.
+    let y = min.1 - OFF;
+    for x in [min.0, max.0] {
+        pen.line((x, min.1 - 1.0), (x, y - 2.0));
+        pen.line((x - TICK, y + TICK), (x + TICK, y - TICK));
+    }
+    pen.line((min.0, y), (max.0, y));
+    pen.text(((min.0 + max.0) / 2.0, y - 1.0), TEXT, 1, &mm_text(width));
+    // Height: beside the right edge, the text turned to read upwards.
+    let x = max.0 + OFF;
+    for y in [min.1, max.1] {
+        pen.line((max.0 + 1.0, y), (x + 2.0, y));
+        pen.line((x - TICK, y + TICK), (x + TICK, y - TICK));
+    }
+    pen.line((x, min.1), (x, max.1));
+    pen.text_at_angle((x - 1.0, (min.1 + max.1) / 2.0), TEXT, 1, 90.0, &mm_text(height));
+    pen.colour(0.0, 0.0, 0.0);
+}
+
 /// One panel layout page: frame and title block, the mounting plate scaled to fit the drawing
 /// area with its ducts (hatched grey, each with wires along it marked with how full it is), DIN
-/// rails and device footprints labelled with their tags, and the scale and plate size under it,
+/// rails and device footprints labelled with their tags, its width and height dimensioned above
+/// it and at its right, and the scale and plate size under it,
 /// with the heat its devices give off (`heat`, nothing when empty) on the line above.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_panel_page(
@@ -1698,10 +1739,11 @@ pub fn draw_panel_page(
     pen.ops.push_str("1 J 1 j\n");
     pen.colour(0.0, 0.0, 0.0);
     frame(&mut pen, project, page, index, total, date);
-    // Drawing area inside the frame, above the title block, with room for the caption.
-    let (ax0, ay0) = (MARGIN + 10.0, MARGIN + HEADER + 10.0);
+    // Drawing area inside the frame, above the title block, with room for the caption and for
+    // the plate's dimensions above it and at its right.
+    let (ax0, ay0) = (MARGIN + 10.0, MARGIN + HEADER + 10.0 + PLATE_DIMENSION);
     let band = project.meta.template.band_height();
-    let (ax1, ay1) = (w - MARGIN - 10.0, h - MARGIN - band - 14.0);
+    let (ax1, ay1) = (w - MARGIN - 10.0 - PLATE_DIMENSION, h - MARGIN - band - 14.0);
     let (pw, ph) = (panel.width.max(1.0), panel.height.max(1.0));
     let fit = ((ax1 - ax0) / pw).min((ay1 - ay0) / ph);
     // A standard reduction (1:2, 1:5, 1:10, ...) that fits.
@@ -1716,6 +1758,7 @@ pub fn draw_panel_page(
     pen.width(0.5);
     pen.rect(p(0.0, 0.0), p(pw, ph));
     pen.width(0.18);
+    plate_dimensions(&mut pen, p(0.0, 0.0), p(pw, ph), panel.width, panel.height);
     for item in &panel.items {
         match item {
             PanelItem::Duct { min, max } => {

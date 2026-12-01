@@ -185,7 +185,7 @@ pub(crate) fn dxf_drawing(sections: &Sections) -> Result<Read> {
     // before (UTF-8 or Windows-1252) and said.
     let (decoding, known) = Decoding::of(sections.codepage);
     let mut warnings = Vec::new();
-    if sections.version == Version::R2004 && !known {
+    if sections.version <= Version::R2004 && !known {
         warnings.push(format!(
             "its texts are in {}, which is not supported: read with the legacy decoder (UTF-8 \
              when they are, else byte for byte as Latin-1)",
@@ -287,7 +287,7 @@ impl Object<'_> {
     /// TV: a text, from the data stream (2004) or the string stream (2007 on).
     fn text(&mut self) -> Result<String> {
         match self.version {
-            Version::R2004 => Ok(self.decoding.decode(&self.data.t8_bytes()?)),
+            Version::R2000 | Version::R2004 => Ok(self.decoding.decode(&self.data.t8_bytes()?)),
             _ => self
                 .strings
                 .as_mut()
@@ -319,7 +319,7 @@ fn object(objects: &[u8], at: usize, version: Version, decoding: Decoding) -> Re
     let (size, n) = modular_short(rest)?;
     let mut start = at + n;
     let handle_bits = match version {
-        Version::R2004 | Version::R2007 => 0,
+        Version::R2000 | Version::R2004 | Version::R2007 => 0,
         _ => {
             let (h, m) = modular_char(objects.get(start..).unwrap_or_default(), false)?;
             start += m;
@@ -334,7 +334,7 @@ fn object(objects: &[u8], at: usize, version: Version, decoding: Decoding) -> Re
     let mut head = Bits::new(bytes, 0, total);
     // A bit short up to 2007, a bit pair and one or two bytes from 2010 on.
     let kind = match version {
-        Version::R2004 | Version::R2007 => head.bs()?,
+        Version::R2000 | Version::R2004 | Version::R2007 => head.bs()?,
         _ => match head.bb()? {
             0 => u16::from(head.rc()?),
             1 => u16::from(head.rc()?) + 0x1F0,
@@ -344,7 +344,7 @@ fn object(objects: &[u8], at: usize, version: Version, decoding: Decoding) -> Re
     // Where the data ends and the handles start: a size in bits up to 2007, from 2010 on
     // the handle stream's size before the type.
     let end = match version {
-        Version::R2004 | Version::R2007 => head.rl()? as usize,
+        Version::R2000 | Version::R2004 | Version::R2007 => head.rl()? as usize,
         _ => total
             .checked_sub(handle_bits)
             .ok_or_else(|| bad("an object's handle stream is larger than the object"))?,
@@ -355,7 +355,7 @@ fn object(objects: &[u8], at: usize, version: Version, decoding: Decoding) -> Re
     // From 2007 on the texts and their size and flag end the data: the other fields stop
     // where they start.
     let (data_end, strings) = match version {
-        Version::R2004 => (end, None),
+        Version::R2000 | Version::R2004 => (end, None),
         _ => string_stream(bytes, end)?,
     };
     if data_end < head.pos() {
@@ -495,7 +495,7 @@ fn block_base(o: &mut Object) -> Result<(f64, f64)> {
     // The xref flags of a table entry: 64-flag, xref index and xref dependent up to 2004, only
     // the xref index from 2007 on (the specification lists all three for every version; a
     // real 2007 file has only the index, as 2010 files do).
-    if o.version == Version::R2004 {
+    if o.version <= Version::R2004 {
         o.data.b()?;
         o.data.bs()?;
         o.data.b()?;
@@ -508,8 +508,8 @@ fn block_base(o: &mut Object) -> Result<(f64, f64)> {
     let xref = o.data.b()?;
     let overlaid = o.data.b()?;
     o.data.b()?;
-    // How many objects it owns, for a block that is not an xref.
-    if !xref && !overlaid {
+    // How many objects it owns, for a block that is not an xref, from 2004 on.
+    if o.version >= Version::R2004 && !xref && !overlaid {
         o.data.bl()?;
     }
     let (x, y, _) = o.data.bd3()?;
@@ -582,12 +582,9 @@ fn hatch_value(o: &mut Object) -> Result<f64> {
     Ok(v)
 }
 
-/// HATCH: the pattern name, the solid-fill flag, the boundary paths and the style, as the DXF
-/// codes the DXF reader draws a hatch from (2, 70, 91, 92, 72, 73, 93, 10/20, 42, ..., 75).
-/// Angles are radians in DWG and degrees in DXF. The pattern lines and seed points after the
-/// style are not needed.
-fn hatch(o: &mut Object, e: &mut Codes) -> Result<()> {
-    // Gradient fill: kind, reserved, angle, shift, single colour, tint, the colours, a name.
+/// A HATCH's gradient fill, from 2004 on: kind, reserved, angle, shift, single colour, tint,
+/// the colours, a name.
+fn gradient(o: &mut Object) -> Result<()> {
     o.data.bl()?;
     o.data.bl()?;
     o.data.bd()?;
@@ -599,6 +596,17 @@ fn hatch(o: &mut Object, e: &mut Codes) -> Result<()> {
         skip_color(o)?;
     }
     o.text()?;
+    Ok(())
+}
+
+/// HATCH: the pattern name, the solid-fill flag, the boundary paths and the style, as the DXF
+/// codes the DXF reader draws a hatch from (2, 70, 91, 92, 72, 73, 93, 10/20, 42, ..., 75).
+/// Angles are radians in DWG and degrees in DXF. The pattern lines and seed points after the
+/// style are not needed. AutoCAD 2000 hatches have no gradient fill (specification).
+fn hatch(o: &mut Object, e: &mut Codes) -> Result<()> {
+    if o.version >= Version::R2004 {
+        gradient(o)?;
+    }
     // Elevation and extrusion (a downward one mirrors the hatch, as for other entities).
     o.data.bd()?;
     let (_, _, z) = o.data.bd3()?;
@@ -822,11 +830,13 @@ fn decode(
         return Err(bad("an object's handle differs from the object map"));
     }
     if o.kind == BLOCK_HEADER || o.kind == LAYER {
-        // A table entry: common object data (reactors, no extension dictionary, from 2013 on
-        // has data in the data store), then its name.
+        // A table entry: common object data (reactors, from 2004 on no extension dictionary,
+        // from 2013 on has data in the data store), then its name.
         o.skip_eed()?;
         o.data.bl()?;
-        o.data.b()?;
+        if o.version >= Version::R2004 {
+            o.data.b()?;
+        }
         if o.version >= Version::R2013 {
             o.data.b()?;
         }
@@ -1247,6 +1257,11 @@ fn arrow_head(points: &[(f64, f64)], size: f64) -> Option<Codes> {
 /// The objects a POLYLINE owns (its vertices), in order: a count in the data, their handles in
 /// the handle stream.
 fn owned(o: &mut Object) -> Result<Vec<u64>> {
+    // Up to 2000 a polyline names only its first and last vertex (specification): its vertices
+    // are then taken in handle order, as for a polyline that lists none.
+    if o.version < Version::R2004 {
+        return Ok(Vec::new());
+    }
     let n = o.data.bl()?;
     let mut out = Vec::new();
     for _ in 0..n {
@@ -1289,7 +1304,10 @@ struct Common {
 fn entity_common(o: &mut Object) -> Result<Common> {
     let r2010 = o.version >= Version::R2010;
     // Material and shadow flags are there from 2007 on, visual styles from 2010 on.
-    let r2007 = o.version != Version::R2004;
+    let r2007 = o.version >= Version::R2007;
+    // Up to 2000: no extension dictionary flag (the dictionary handle is always there), a flag
+    // for the previous and next entity handles, and a colour that is only an index.
+    let r2000 = o.version == Version::R2000;
     o.skip_eed()?;
     if o.data.b()? {
         // A preview picture of the entity.
@@ -1298,12 +1316,18 @@ fn entity_common(o: &mut Object) -> Result<Common> {
     }
     let mode = o.data.bb()?;
     let reactors = o.data.bl()?;
-    let no_xdict = o.data.b()?;
+    let (no_xdict, no_links) = if r2000 {
+        (false, o.data.b()?)
+    } else {
+        (o.data.b()?, true)
+    };
     // Whether the entity has data in the data store, from 2013 on.
     if o.version >= Version::R2013 {
         o.data.b()?;
     }
+    // Up to 2000 only a colour index, without the flags of a true or colour-book colour.
     let color = o.data.bs()?;
+    let color = if r2000 { 0 } else { color };
     if color & 0x8000 != 0 {
         o.data.bl()?;
     }
@@ -1336,6 +1360,11 @@ fn entity_common(o: &mut Object) -> Result<Common> {
         o.handles.h()?;
     }
     if !no_xdict {
+        o.handles.h()?;
+    }
+    // The previous and next entity, up to 2000.
+    if !no_links {
+        o.handles.h()?;
         o.handles.h()?;
     }
     // A colour from a colour book is a reference to its AcDbColor object.
@@ -1424,7 +1453,7 @@ fn text(o: &mut Object, e: &mut Codes) -> Result<bool> {
     let tag = o.text()?;
     o.data.bs()?;
     let attr_flags = o.data.rc()?;
-    if o.version != Version::R2004 {
+    if o.version >= Version::R2007 {
         o.data.b()?;
     }
     e.s(1, value).s(2, tag).i(70, i64::from(attr_flags));
@@ -1478,7 +1507,7 @@ fn mtext(o: &mut Object, e: &mut Codes) -> Result<()> {
     let (dx, dy, _) = d.bd3()?;
     d.bd()?;
     // The reference rectangle's height, from 2007 on.
-    if o.version != Version::R2004 {
+    if o.version >= Version::R2007 {
         d.bd()?;
     }
     let height = d.bd()?;

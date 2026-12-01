@@ -33,8 +33,8 @@ wiringcraft-cli report <KIND> [--format text|csv|md|xlsx] [--out <file>] [--sep 
 | `power-loss` | each device on the panel layouts with its part and power loss in W, and each panel's total, as [`panel heat`](../panel-layouts.md#power-loss) adds it up |
 | `duct-fill` | each wire duct on the panel layouts: panel, duct number, width, depth, wires along it, how many without a cross-section, and how full it is in %, as [`panel fill`](../panel-layouts.md#duct-fill) works it out with the project's duct depth (`panel depth`) |
 | `rail-fill` | each DIN rail on the panel layouts: panel, rail number, length, mm used and free, how full it is in %, and the devices on it, as [`panel rails`](../panel-layouts.md#rail-fill) gives them |
-| `panel-devices` | each device on the panel layouts, in the layout's order: panel, tag, its part's manufacturer and order number, width and height on the plate, and the number of the rail it is on |
-| `mounting` | each DIN rail and wire duct on the panel layouts: panel, item, number, length and width in mm, then the total length of DIN rail and of duct per width, to order and cut them |
+| `panel-devices` | each device on the panel layouts, in the layout's order: panel, tag, its part's manufacturer and order number, width and height on the plate, depth, and the number of the rail it is on |
+| `mounting` | each DIN rail and wire duct on the panel layouts: panel, item, number, length and width in mm, which way it runs and where it goes on the plate, then the total length of DIN rail and of duct per width, to order and cut them |
 
 `--format` picks the output:
 
