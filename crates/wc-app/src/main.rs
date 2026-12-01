@@ -24,6 +24,7 @@ mod panel_view;
 mod panels;
 mod prefs;
 mod project_manager;
+mod project_zip;
 mod racks_form;
 mod report_layout_form;
 mod rules_form;
@@ -823,6 +824,10 @@ enum Pending {
     Open,
     /// File > Open archive: the project file to open as a new project.
     OpenArchive,
+    /// File > Archive project: the zip file to write the open project to (#2036).
+    ArchiveProject,
+    /// File > Unarchive (`false`) or Unarchive and open (`true`): the project zip to unpack.
+    Unarchive(bool),
     SaveAs,
     Export(Export),
     Marking(wc_report::MarkingOptions),
@@ -855,7 +860,7 @@ fn queue_pending(
 /// Whether a picker queued while `asked_for` was open may still be shown with `now` open:
 /// Open project always, the others only for the same project.
 fn pending_applies(p: &Pending, asked_for: Option<&Path>, now: Option<&Path>) -> bool {
-    matches!(p, Pending::Open | Pending::OpenArchive) || asked_for == now
+    matches!(p, Pending::Open | Pending::OpenArchive | Pending::Unarchive(_)) || asked_for == now
 }
 
 /// The whole-project exports that ask where to go.
@@ -944,6 +949,8 @@ impl chrome::Status for StatusView<'_> {
             | Action::ProjectManager
             | Action::Exit
             | Action::OpenArchive
+            | Action::Unarchive
+            | Action::UnarchiveOpen
             | Action::ToggleChrome
             | Action::ToggleTheme
             | Action::ToggleGrid
@@ -1015,6 +1022,7 @@ impl chrome::Status for StatusView<'_> {
 impl App {
     /// Why the window does not save while a command of the assistant runs.
     pub(crate) const SAVE_WAITS: &str = "Saving waits until the assistant's command has finished.";
+    pub(crate) const ARCHIVE_WAITS: &str = "Archiving waits until the assistant's command has finished.";
 
     /// Why the Translations dialog does not save into a folder that is not the open project's.
     pub(crate) const TRANSLATIONS_ELSEWHERE: &str = "Not saved: this dialog was opened for another project folder than the one that is open now. Close it and open Translations again.";
@@ -1088,7 +1096,7 @@ impl App {
             || !self.after_typed.is_empty()
             || self.assistant.enter_typed
             || self.closing != Closing::No
-            || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
+            || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive | Pending::Unarchive(true)))
             || matches!(self.dialog, Some(Dialog::Unsaved(_)))
             // A project picked to open waits for the next frame: a join now would replace the
             // open project before the user's Open runs.
@@ -1445,13 +1453,43 @@ impl App {
             }
             return;
         }
+        if let Pending::Unarchive(and_open) = p {
+            let start = self
+                .open
+                .as_ref()
+                .and_then(|o| o.dir.parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(prefs::projects_dir);
+            let title = if and_open {
+                Action::UnarchiveOpen.info().tip
+            } else {
+                Action::Unarchive.info().tip
+            };
+            match pick_open(title, &start, project_zip::FILTER) {
+                Picked::Path(f) => self.unarchive(&f, and_open),
+                Picked::Failed(e) | Picked::Unsure(e) => {
+                    let e = e.strip_suffix(TYPE_INSTEAD).unwrap_or(&e);
+                    self.dialog = Some(Dialog::Message(format!("{e} Nothing was unarchived.")));
+                }
+                Picked::Cancelled => {}
+            }
+            return;
+        }
+        if let Pending::ArchiveProject = p {
+            self.archive_project(&pick_save);
+            return;
+        }
         if let Pending::Import(kind, target) = p {
             self.import(kind, target);
             return;
         }
         let Some(open) = self.open.as_mut() else { return };
         match p {
-            Pending::Open | Pending::OpenArchive | Pending::Import(..) => {}
+            Pending::Open
+            | Pending::OpenArchive
+            | Pending::Unarchive(_)
+            | Pending::ArchiveProject
+            | Pending::Import(..) => {}
             Pending::Attach(kind, part) => match attach_target(kind, &part, &open.dir, &pick_open) {
                 Some(Ok(file)) => {
                     self.ed.message = kind.apply(open, &part, &file);
@@ -1698,6 +1736,89 @@ impl App {
             }
             OpenTarget::Archive(file) => self.open_archive(&file),
             OpenTarget::Refused(why) => self.dialog = Some(Dialog::Message(why)),
+        }
+    }
+
+    /// File > Archive project with the zip file asked for with the save dialog `pick` (#2036):
+    /// the project as saved goes in, and the message says so when it has unsaved changes.
+    fn archive_project(&mut self, pick: PickSave<'_>) {
+        let Some(open) = self.open.as_ref() else { return };
+        if self.importing.is_some() {
+            self.dialog = Some(Dialog::Message(format!(
+                "The project was not archived: {IMPORT_RUNNING}"
+            )));
+            return;
+        }
+        // A command started while the file was being picked: its files are not read now.
+        if self.assistant.command_running() {
+            self.dialog = Some(Dialog::Message(format!(
+                "The project was not archived: {}",
+                App::ARCHIVE_WAITS
+            )));
+            return;
+        }
+        let name = open
+            .dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "project".to_owned());
+        let parent = open
+            .dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(prefs::projects_dir);
+        let default = parent.join(format!("{name}.zip"));
+        let (file, note) = match export_target("Archive project", &default, project_zip::FILTER, pick) {
+            Ok(target) => target,
+            Err(why) => {
+                if let Some(why) = why {
+                    self.dialog = Some(Dialog::Message(why));
+                }
+                return;
+            }
+        };
+        let unsaved = if self.unsaved() {
+            " The changes not saved yet are not in it: save, then archive again to take them in."
+        } else {
+            ""
+        };
+        let msg = match project_zip::archive(&open.dir, &file) {
+            Ok(done) => {
+                let links = if done.links.is_empty() {
+                    String::new()
+                } else {
+                    let list: Vec<String> = done.links.iter().map(|l| l.display().to_string()).collect();
+                    format!(" Links are not archived, so these were left out: {}.", list.join(", "))
+                };
+                format!(
+                    "{note}Archived the project to {} ({} files).{unsaved}{links}",
+                    file.display(),
+                    done.files
+                )
+            }
+            Err(e) => format!("{note}The project was not archived: {e}"),
+        };
+        self.dialog = Some(Dialog::Message(msg));
+    }
+
+    /// File > Unarchive, or Unarchive and open (`and_open`), with the project zip `file`
+    /// picked (#2036): it is unpacked into a new folder next to it, which then opens (asking
+    /// about unsaved changes first, as Open does) or is named in a message.
+    fn unarchive(&mut self, file: &Path, and_open: bool) {
+        match project_zip::unarchive(file) {
+            Ok(dir) if and_open => {
+                let mut prefs = std::mem::take(&mut self.prefs);
+                self.open_dir(&dir, &mut prefs);
+                self.prefs = prefs;
+            }
+            Ok(dir) => {
+                self.dialog = Some(Dialog::Message(format!(
+                    "Unarchived {} into {}. Open it with File > Open.",
+                    file.display(),
+                    dir.display()
+                )));
+            }
+            Err(e) => self.dialog = Some(Dialog::Message(format!("Nothing was unarchived: {e}"))),
         }
     }
 
@@ -2406,14 +2527,24 @@ impl App {
         }
         // Each would replace or close the project, and with it the symbol editor: stopped
         // before a picker or form is shown for it.
-        if matches!(a, Action::Open | Action::OpenArchive | Action::NewProject)
-            && self.held_by_symbol_edits(&format!("{} was not done", a.info().label))
+        if matches!(
+            a,
+            Action::Open | Action::OpenArchive | Action::UnarchiveOpen | Action::NewProject
+        ) && self.held_by_symbol_edits(&format!("{} was not done", a.info().label))
         {
             return;
         }
         match a {
             Action::Open => self.pending = Some(Pending::Open),
             Action::OpenArchive => self.pending = Some(Pending::OpenArchive),
+            Action::Unarchive => self.pending = Some(Pending::Unarchive(false)),
+            Action::UnarchiveOpen => self.pending = Some(Pending::Unarchive(true)),
+            // An assistant command writes the project folder: an archive taken meanwhile could
+            // hold half of its change, so it waits as Save does.
+            Action::ArchiveProject if self.assistant.command_running() => {
+                self.ed.message = App::ARCHIVE_WAITS.into();
+            }
+            Action::ArchiveProject if self.open.is_some() => self.pending = Some(Pending::ArchiveProject),
             Action::CloseProject => self.ask_close_project(),
             // As the window's close button: asks about unsaved changes first.
             Action::Exit => self.close_or_ask(),
@@ -6225,7 +6356,10 @@ impl App {
         self.after_typed.is_empty()
             && !self.assistant.enter_typed
             && self.closing == Closing::No
-            && !matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
+            && !matches!(
+                self.pending,
+                Some(Pending::Open | Pending::OpenArchive | Pending::Unarchive(true))
+            )
     }
 
     /// Insert a macro on the current page, selected so it can be dragged into place.
@@ -13661,6 +13795,54 @@ mod nudge_tests {
             unreachable!("a message")
         };
         assert!(m.contains("notes.txt") && m.contains(".tewzip"), "{m}");
+    }
+
+    /// File > Archive project writes the project to the zip the save dialog names and says
+    /// when unsaved changes are not in it; Unarchive unpacks it next to the zip, and
+    /// Unarchive and open asks about the open project's unsaved changes first (#2036).
+    #[test]
+    fn archive_project_and_unarchive_it_again() {
+        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        app.run(Action::ArchiveProject);
+        assert!(matches!(app.pending, Some(Pending::ArchiveProject)));
+        app.pending = None;
+        let zip = tmp.path().join("archives").join("Plant.zip");
+        let to = zip.clone();
+        let pick = move |_: &str, _: &Path, _: &str, _: Option<(&str, &[&str])>| Picked::Path(to.clone());
+        app.archive_project(&pick);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert!(m.contains("Archived the project") && m.contains("not saved yet"), "{m}");
+        assert!(zip.is_file());
+
+        let cancel = |_: &str, _: &Path, _: &str, _: Option<(&str, &[&str])>| Picked::Cancelled;
+        app.archive_project(&cancel);
+        assert!(app.dialog.is_none(), "nothing said on Cancel");
+
+        app.unarchive(&zip, false);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        let unpacked = tmp.path().join("archives").join("Plant");
+        assert!(m.contains("Unarchived"), "{m}");
+        assert!(unpacked.join(wc_core::store::PROJECT_FILE).is_file());
+
+        let before = app.open.as_ref().map(|o| o.dir.clone());
+        app.unarchive(&zip, true);
+        assert!(tmp.path().join("archives").join("Plant-2").is_dir());
+        assert!(
+            matches!(app.dialog, Some(Dialog::Unsaved(_))),
+            "asks about the unsaved changes first"
+        );
+        assert_eq!(app.open.as_ref().map(|o| o.dir.clone()), before);
+
+        app.dialog = None;
+        app.unarchive(&tmp.path().join("missing.zip"), true);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        assert!(m.starts_with("Nothing was unarchived"), "{m}");
     }
 
     /// A close asked for while a field has the keyboard waits a frame for the typed value; a

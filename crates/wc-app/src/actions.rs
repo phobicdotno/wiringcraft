@@ -9,6 +9,12 @@ pub enum Action {
     Open,
     /// File > Open archive: a SolidWorks Electrical or EPLAN project file as a new project.
     OpenArchive,
+    /// File > Archive project: the open project folder as one zip file (#2036).
+    ArchiveProject,
+    /// File > Unarchive: a project zip into a new folder next to it (#2036).
+    Unarchive,
+    /// File > Unarchive and open: as Unarchive, then the project opens (#2036).
+    UnarchiveOpen,
     ProjectProps,
     PotentialSpecs,
     Translations,
@@ -195,6 +201,9 @@ impl Action {
         Action::NewProject,
         Action::Open,
         Action::OpenArchive,
+        Action::ArchiveProject,
+        Action::Unarchive,
+        Action::UnarchiveOpen,
         Action::ProjectProps,
         Action::Translations,
         Action::Save,
@@ -348,6 +357,24 @@ impl Action {
                 "Open archive",
                 "Open a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, or a zip of it) as a new project next to the file",
                 Icon::Open,
+                "",
+            ),
+            Action::ArchiveProject => i(
+                "Archive project",
+                "Save the project as one zip file, without its history, exports and temporary files, to pass on or keep",
+                Icon::Archive,
+                "",
+            ),
+            Action::Unarchive => i(
+                "Unarchive",
+                "Unpack a project zip made with Archive project into a new folder next to the zip",
+                Icon::Unarchive,
+                "",
+            ),
+            Action::UnarchiveOpen => i(
+                "Unarchive and open",
+                "Unpack a project zip made with Archive project into a new folder next to the zip and open it",
+                Icon::Unarchive,
                 "",
             ),
             Action::ProjectProps => i(
@@ -1054,6 +1081,10 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::SaveAs,
                     Action::CloseProject,
                 ],
+            ),
+            (
+                "Archive",
+                &[Action::ArchiveProject, Action::Unarchive, Action::UnarchiveOpen],
             ),
             (
                 "Export",

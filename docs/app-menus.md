@@ -20,6 +20,8 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
 - **Close project**: close the open project and show the start screen. Unsaved changes are asked about first, as for Open. Not in a shared session.
+- **Archive project**: save the open project as one `.zip` file to pass on or keep. A save dialog asks where, starting at `<project folder name>.zip` next to the project folder. The zip holds the project's files under one folder named after the project; its history (`.git`), its `export/` folder, `*.tmp` files and the lock file of a running command are left out, and so are links (they are named in the message). What is saved goes in: when the project has unsaved changes the message says they are not in the zip. In the ribbon it is in the **File** tab's **Archive** group.
+- **Unarchive**: pick a project zip (one made with Archive project, or any zip with a `project.toml` at its top or in its one top folder) and unpack it into a new folder next to it, named after the zip (`Plant.zip` gives `Plant`, then `Plant-2` when that is taken). A zip without a project, or with a name that would be written outside the new folder, is refused, as is one that unpacks to more than 8 GB; the folder is removed again then. **Unarchive and open** does the same and opens the project, asking about unsaved changes in the open one first, as Open does.
 - ---
 - **Import**: a submenu, in three groups:
   - *Projects and drawings*:
