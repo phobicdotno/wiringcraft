@@ -57,6 +57,8 @@ pub enum Action {
     PageDown,
     PrevPage,
     NextPage,
+    /// View > Go to page: open a page by its number or a part of its title.
+    GoToPage,
     DeletePage,
     NewPanel,
     NewDoorPanel,
@@ -207,6 +209,7 @@ impl Action {
         Action::PageDown,
         Action::PrevPage,
         Action::NextPage,
+        Action::GoToPage,
         Action::DeletePage,
         Action::NewPanel,
         Action::NewDoorPanel,
@@ -525,6 +528,12 @@ impl Action {
             ),
             Action::PrevPage => i("Previous page", "Open the page before this one", Icon::PagePrev, "PgUp"),
             Action::NextPage => i("Next page", "Open the page after this one", Icon::PageNext, "PgDn"),
+            Action::GoToPage => i(
+                "Go to page",
+                "Open a page by its number or a part of its title",
+                Icon::PageProps,
+                "",
+            ),
             Action::DeletePage => i("Delete page", "Delete this page (asks first)", Icon::PageDelete, ""),
             Action::NewPanel => i(
                 "Panel layout",
@@ -940,8 +949,6 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::RenumberPages,
                     Action::PageUp,
                     Action::PageDown,
-                    Action::PrevPage,
-                    Action::NextPage,
                     Action::DeletePage,
                 ],
             ),
@@ -960,7 +967,8 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
         "View",
         &[
-            ("Zoom", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
+            ("Navigation", &[Action::PrevPage, Action::NextPage, Action::GoToPage]),
+            ("Zoom", &[Action::ZoomFit, Action::ZoomIn, Action::ZoomOut]),
             ("Show", &[Action::ToggleGrid, Action::Layers]),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
             ("Assistant", &[Action::Assistant]),

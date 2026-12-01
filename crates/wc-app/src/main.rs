@@ -162,6 +162,13 @@ enum Dialog {
         error: Option<String>,
     },
     DeletePage(usize),
+    /// View > Go to page: the page number or title fragment typed, whether the field has had
+    /// the focus, and why the last try found no page.
+    GoToPage {
+        text: String,
+        focused: bool,
+        error: Option<String>,
+    },
     /// The project's texts with their translations, saved to `translations.toml`.
     Translations(translations_form::Form),
     /// The language to export the PDF in: an index into `langs` (the dictionary's languages,
@@ -528,6 +535,35 @@ fn import_view_control_on(a: Action, prefs: &Prefs, show_layers: bool) -> bool {
         Action::ToggleTheme => prefs.theme == theme::Mode::Dark,
         Action::Layers => show_layers,
         _ => false,
+    }
+}
+
+/// The page View > Go to page means by `typed`: the page with that number (ignoring case),
+/// else the first page whose title holds it (ignoring case), else why there is none.
+fn find_page(pages: &[wc_core::Page], typed: &str) -> Result<usize, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type a page number or a part of a page title.".into());
+    }
+    let low = t.to_lowercase();
+    pages
+        .iter()
+        .position(|p| p.number.trim().eq_ignore_ascii_case(t))
+        .or_else(|| pages.iter().position(|p| p.title.to_lowercase().contains(&low)))
+        .ok_or_else(|| format!("No page has the number or a title with \u{201c}{t}\u{201d}."))
+}
+
+impl App {
+    /// View > Go to page: show the page `typed` names ([`find_page`]), as a click in the page
+    /// tree does, or say why not.
+    fn go_to_page(&mut self, typed: &str) -> Result<(), String> {
+        let open = self.open.as_ref().ok_or("No project is open.")?;
+        let i = find_page(&open.project.pages, typed)?;
+        // A wire started on this page cannot end on another one.
+        if self.ed.show_page(i) {
+            self.ed.wire = None;
+        }
+        Ok(())
     }
 }
 
@@ -2662,6 +2698,13 @@ impl App {
                     self.ed.wire = None;
                 }
             }
+            Action::GoToPage => {
+                self.dialog = Some(Dialog::GoToPage {
+                    text: String::new(),
+                    focused: false,
+                    error: None,
+                });
+            }
             Action::PageProps => {
                 if let Some(p) = open.project.pages.get(page) {
                     self.dialog = Some(Dialog::PageProps {
@@ -3134,6 +3177,7 @@ impl App {
             Dialog::PageProps { .. } => "Page properties",
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
+            Dialog::GoToPage { .. } => "Go to page",
             Dialog::Text(..) => "Text",
             Dialog::Comment(..) => "Comment",
             Dialog::BoxPin { .. } => "Connection point",
@@ -4949,6 +4993,29 @@ impl App {
                             };
                             then = Some(Box::new(move |app: &mut App| app.ask(Pending::Marking(options))));
                             keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::GoToPage { text, focused, error } => {
+                    ui.label("Page number, or a part of the page title:");
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(260.0));
+                    if !*focused {
+                        r.request_focus();
+                        *focused = true;
+                    }
+                    if let Some(e) = error.as_ref() {
+                        ui.colored_label(theme::Theme::of(ui.ctx()).error, e.as_str());
+                    }
+                    ui.horizontal(|ui| {
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Go")).clicked() || enter {
+                            match self.go_to_page(text) {
+                                Ok(()) => keep = false,
+                                Err(e) => *error = Some(e),
+                            }
                         }
                         if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             keep = false;
@@ -11363,6 +11430,42 @@ mod nudge_tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.dir, first, "not joined while the Open waits");
         assert!(open.dirty, "nothing was saved without asking");
+    }
+
+    /// View > Go to page opens the page with the number typed, else the first one whose title
+    /// holds the text, and keeps the dialog with the reason when none does (#2030).
+    #[test]
+    fn go_to_page_finds_a_page_by_number_or_title_fragment() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        {
+            let o = app.open.as_mut().unwrap();
+            let mut extra = o.project.pages[0].clone();
+            for (i, (number, title)) in [("10", "Power supply"), ("11", "Motor feeders")]
+                .into_iter()
+                .enumerate()
+            {
+                extra.id = format!("goto-{i}");
+                extra.number = number.into();
+                extra.title = title.into();
+                o.project.pages.push(extra.clone());
+            }
+        }
+        let n = app.open.as_ref().unwrap().project.pages.len();
+        app.ed.page = 0;
+        app.run(Action::GoToPage);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        // The dialog itself draws.
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        app.go_to_page("11").unwrap();
+        assert_eq!(app.ed.page, n - 1, "by number");
+        app.go_to_page("POWER").unwrap();
+        assert_eq!(app.ed.page, n - 2, "by a part of the title, ignoring case");
+        let err = app.go_to_page("no such page").unwrap_err();
+        assert!(err.contains("no such page"), "{err}");
+        assert_eq!(app.ed.page, n - 2, "a page not found changes nothing");
+        assert!(find_page(&app.open.as_ref().unwrap().project.pages, "  ").is_err());
     }
 
     /// Page > Renumber pages numbers the pages again in their order, in one undo step, and a
