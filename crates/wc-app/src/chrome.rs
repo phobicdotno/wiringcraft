@@ -53,7 +53,11 @@ impl ChromeState {
     /// does not have (an edited or older file) opens the first one, not an empty ribbon.
     pub fn with_ribbon_tab(ribbon_tab: usize) -> Self {
         Self {
-            ribbon_tab: if ribbon_tab < RIBBON.len() { ribbon_tab } else { HOME_TAB },
+            ribbon_tab: if ribbon_tab < RIBBON.len() {
+                ribbon_tab
+            } else {
+                HOME_TAB
+            },
             open_recent: None,
         }
     }
@@ -1323,7 +1327,10 @@ mod tests {
         );
         // Even a window narrower than the widest group keeps that group's buttons on screen.
         let narrow = ribbon_icons(HOME_TAB, 400.0);
-        assert_eq!(narrow.len(), RIBBON[HOME_TAB].1.iter().map(|(_, a)| a.len()).sum::<usize>());
+        assert_eq!(
+            narrow.len(),
+            RIBBON[HOME_TAB].1.iter().map(|(_, a)| a.len()).sum::<usize>()
+        );
         for r in narrow {
             assert!(r.left() >= 0.0 && r.right() <= 400.0, "{r:?}");
         }
