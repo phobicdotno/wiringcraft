@@ -4475,6 +4475,7 @@ mod tests {
             pending_for: None,
             strip_editor: None,
             library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
