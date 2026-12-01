@@ -66,10 +66,35 @@ The same folder holds:
 | `osnap_centres` | true or false | `true` | object snap catches circle and arc centres | View, Parameters |
 | `line_weights` | true or false | `true` | lines on the canvas are drawn at their weights; off, every line of the page is drawn thin (exports are not changed) | View, Line weights |
 | `recent` | list of folders | empty | recent projects, newest first, at most 8, kept as full paths. The first one opens when the app starts without a folder argument | filled in when you open, create or join a project; shown in Open project and on the start screen |
-| `show_assistant` | true or false | `false` | the assistant panel is shown | View, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
+| `show_assistant` | true or false | `false` | the assistant panel is shown | View > Dockable panels, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
+| `show_layers` | true or false | `false` | the Layers window is open | View > Dockable panels, Layers; its window's close button |
 | `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | Tools, Check while drawing (ribbon: Tools tab, Check) |
 | `[layers]` | table | everything shown and unlocked | see below | View, Layers |
 | `[assistant]` | table | see below | the assistant's connection and model | the assistant panel, Settings |
+| `[dock]` | table | the built-in panel layout | which side panels show, their sides and widths; see [Panel layout](#panel-layout) | View > Dockable panels; a panel heading's `⋯` menu; dragging a column's edge |
+| `[saved_layout]` | table | left out (nothing saved) | the layout kept with Save panel layout; see [Panel layout](#panel-layout) | View > Dockable panels, Save panel layout |
+
+### Panel layout
+
+`[dock]` holds one table per side panel, `[dock.pages]`, `[dock.panels]`, `[dock.devices]`,
+`[dock.symbols]`, `[dock.properties]` and `[dock.comments]`, each with these keys:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `shown` | true or false | `true` | the panel is shown |
+| `side` | `"left"` or `"right"` | `"left"` for Pages, Panels and Devices, `"right"` for the others | the side of the window it is docked on |
+| `width` | number, points | `230.0` on the left, `280.0` on the right | the width of its column; kept between 160 and 620 |
+
+`[dock]` itself also has `assistant_side` (`"left"` or `"right"`, default `"right"`) and
+`assistant_width` (points, default `340.0`, kept between 260 and 620).
+
+`[saved_layout]` has the same `[saved_layout.dock]` tables, plus `layers` (the layer list is
+open) and `assistant` (the assistant is shown). Restore panel layout puts all of it back.
+
+A file without `[dock]` (from before these keys) opens with the built-in layout: Pages, Panels
+and Devices on the left, Symbols, Properties and Comments on the right. A table or key left out
+takes its default; in a panel table that is there with only some keys, a missing key is
+`shown = true`, `side = "left"` or `width = 230.0`.
 
 ### `[layers]`
 

@@ -29,9 +29,37 @@ there are unsaved changes.
   the two and the choice is remembered.
 - **Left panel**: pages, panel layouts and devices.
 - **Canvas**: the page or panel layout you are working on.
-- **Right panel**: the symbol library and the properties of what is selected.
+- **Right panel**: the symbol library, the properties of what is selected and the page's
+  review comments.
 - **Assistant** (when shown): on the far right, beside the right panel.
 - **Status bar**: along the bottom.
+
+That is the built-in layout. Each side panel can be moved and hidden, see
+[Dockable panels](#dockable-panels).
+
+## Dockable panels
+
+The side panels are Pages, Panels, Devices, Symbols, Properties and Comments. Each one is shown
+or hidden from View > Dockable panels (on the ribbon: the View tab's Dockable panels group),
+next to Layers and Assistant. The small **⋯** menu on a panel's heading moves it to the other
+side of the window (**Move to the left side** / **Move to the right side**) or hides it.
+
+- The panels on one side stack in one column, always in the order Pages, Panels, Devices,
+  Symbols, Properties, Comments. A side with no panel shown has no column, and the canvas takes
+  the room.
+- Drag a column's edge to make it wider or narrower (160 to 620 points). Every panel in the
+  column keeps that width; a hidden panel keeps the width it had, and a panel moved to the other
+  side takes the width of the column it joins.
+- Panels shows only once the project has a panel layout, and Comments only while the page shown
+  has review comments, as before.
+- The assistant is a column of its own: its heading's **⋯** menu moves it to the other side,
+  and its width is kept too. The layer list stays a small window of its own.
+- **Save panel layout**, **Restore panel layout** and **Reset panel layout** (View tab, Panel
+  layout group; View > Dockable panels) keep the layout as you have it, bring the kept one
+  back, or go back to the built-in layout above.
+
+Everything here is kept in the [preferences](preferences.md#panel-layout). Panels that float in
+a window of their own outside the main window are not offered.
 
 ## The toolbar
 
@@ -117,7 +145,9 @@ their groups are:
   folder), Panels (Panel layout, Door layout, Arrange devices, Copy and Delete panel layout).
 - **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
   Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Line weights,
-  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
+  Parameters), Dockable panels (Pages, Panels, Devices, Symbols, Properties, Comments,
+  Layers, Assistant), Panel layout (Save, Restore and Reset panel layout), Appearance (Layout,
+  Dark mode). **Go to page** asks
   for a page number or a part of a page title and opens the page with that number, else the
   first page whose title holds the text (case does not matter). **Zoom to area** fits the view
   to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
@@ -165,18 +195,21 @@ their groups are:
   the library and is copied into the project when you place it. Hovering shows its id and
   description.
 - **Properties**: what is selected. With nothing selected it shows the page number, title and
-  how many symbols and wires it has, and the page's review comments. For one symbol it shows
+  how many symbols and wires it has. For one symbol it shows
   its device tag, description, rotation, position and pins, and the device's part,
   accessories and device properties. For a wire it shows its wire number, potential, cable,
   core and bends, and its length when both its devices sit on one panel layout (estimated
   through the ducts, as [`panel lengths`](panel-layouts.md#wire-lengths) does). With several items selected it says how many; for several wires a value you
   type is set on all of them. With a panel layout shown it shows the layout's name and plate
   size. On a page someone else has open the values are shown but cannot be changed.
+- **Comments** (with the count of open ones, only while the page has review comments): the
+  page's review comments, open ones first; click one to show it.
 
 ## Assistant panel
 
 **Assistant** (Ctrl+J) shows or hides it, and the choice is remembered. Its header has
-**Settings**, **New** (start a new conversation) and **×** (hide it). You type your request at
+**Settings**, **New** (start a new conversation), **⋯** (move it to the other side) and **×**
+(hide it). You type your request at
 the bottom: Enter sends, Shift+Enter starts a new line. While it works it says so and offers
 **Stop**. See [assistant.md](assistant.md) for setting it up.
 
