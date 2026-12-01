@@ -5033,3 +5033,129 @@ fn a_panel_sheet_marks_how_full_each_rail_with_devices_is() {
     panel.items.push(device("-K3", 480.0, 20.0));
     assert!(marks(&panel).is_empty(), "{:?}", marks(&panel));
 }
+
+/// FNV-1a over `bytes`, with their length: a fingerprint of a whole output.
+fn fingerprint(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{}:{h:016x}", bytes.len())
+}
+
+/// A project of five pages, with page folders when `folders` is set.
+fn contents_project(folders: bool) -> Project {
+    let mut project = Project::new("x");
+    let names = [
+        ("p1", "1", "Cover", None),
+        ("p2", "2", "Mains", Some("Power")),
+        ("p3", "3", "Inputs", Some("Controls")),
+        ("p4", "4", "Notes", None),
+        ("p5", "5", "Motors", Some("Power")),
+    ];
+    for (id, n, title, folder) in names {
+        let mut page = Page::new(id, n, title);
+        if folders {
+            page.folder = folder.map(str::to_owned);
+        }
+        project.pages.push(page);
+    }
+    project
+}
+
+/// The table of contents of a project without page folders prints exactly as before folders
+/// came (#2033): the fingerprints are those the code on main gives for the same project.
+#[test]
+fn a_contents_without_folders_prints_as_before() {
+    let project = contents_project(false);
+    let symbols = BTreeMap::new();
+    let parts = BTreeMap::new();
+    let inputs = wc_report::Inputs {
+        project: &project,
+        symbols: &symbols,
+        parts: &parts,
+    };
+    let table = wc_report::contents(&inputs);
+    let csv = fingerprint(table.to_csv().as_bytes());
+    let opts = Options {
+        reports: vec![table],
+        ..Default::default()
+    };
+    let (pdf, _) = export(&project, &symbols, &opts);
+    let (again, _) = export(&project, &symbols, &opts);
+    assert_eq!(pdf, again, "the export is the same every time");
+    assert_eq!((csv, fingerprint(&pdf)), (GOLD_CSV.to_owned(), GOLD_PDF.to_owned()));
+}
+// What the code on main before page folders gives for the same project with this same test.
+const GOLD_CSV: &str = "93:e4b377b5becb545d";
+const GOLD_PDF: &str = "41960:2bfef254d433e880";
+
+/// With page folders the contents gets one heading per folder with its pages under it, the
+/// pages without a folder first and bare; the sheets after the pages under a heading of their
+/// own (#2033).
+#[test]
+fn a_contents_groups_the_pages_by_folder() {
+    let project = contents_project(true);
+    let symbols = BTreeMap::new();
+    let parts = BTreeMap::new();
+    let inputs = wc_report::Inputs {
+        project: &project,
+        symbols: &symbols,
+        parts: &parts,
+    };
+    let table = wc_report::contents(&inputs);
+    let numbers: Vec<&str> = table
+        .rows
+        .iter()
+        .filter_map(|r| r.first())
+        .map(String::as_str)
+        .collect();
+    assert_eq!(numbers, ["1", "4", "2", "5", "3"]);
+    assert_eq!(table.row_pages, ["p1", "p4", "p2", "p5", "p3"]);
+    let lines = layout::table_pages(&table, 40);
+    let group = |v: &str| layout::TableLine::Group {
+        value: v.into(),
+        continued: false,
+    };
+    assert_eq!(
+        lines,
+        [vec![
+            layout::TableLine::Row(0),
+            layout::TableLine::Row(1),
+            group("Power"),
+            layout::TableLine::Row(2),
+            layout::TableLine::Row(3),
+            group("Controls"),
+            layout::TableLine::Row(4),
+        ]]
+    );
+    // A layout without a group of its own keeps the folders.
+    let kept = table
+        .clone()
+        .with_layout(&wc_core::report_layout::ReportLayout::default());
+    assert_eq!(layout::table_pages(&kept, 40), lines);
+    // A parts list after the pages is listed under "Other sheets", not under Controls.
+    let parts_list = wc_report::Table {
+        title: "Parts list".into(),
+        columns: vec!["Part".into()],
+        ..Default::default()
+    };
+    let opts = Options {
+        reports: vec![table, parts_list],
+        ..Default::default()
+    };
+    let (out, _) = list_extra_sheets(
+        opts.reports.iter().map(std::borrow::Cow::Borrowed).collect(),
+        &opts,
+        40,
+        20,
+        |_| true,
+    );
+    let first = out.first().map(|t| layout::table_pages(t, 40)).unwrap_or_default();
+    let lines = first.first().cloned().unwrap_or_default();
+    assert_eq!(lines.get(lines.len().saturating_sub(2)), Some(&group("Other sheets")));
+    let (pdf, report) = export(&project, &symbols, &opts);
+    assert!(!pdf.is_empty());
+    assert_eq!(report.pages, 7);
+}

@@ -1261,7 +1261,9 @@ pub fn table_pages(table: &wc_report::Table, per_page: usize) -> Vec<Vec<TableLi
     let mut current: Option<&str> = None;
     for (n, row) in table.rows.iter().enumerate() {
         let value = table.group.and_then(|g| row.get(g)).map(String::as_str);
-        let new_group = headings && value != current;
+        // Rows of a blank group value the table prints bare get no heading.
+        let bare = table.blank_group_bare && value.is_none_or(str::is_empty);
+        let new_group = headings && value != current && !bare;
         // A heading never takes the last line of a page: its first row goes with it.
         let need = if new_group { 2 } else { 1 };
         if pages.last().is_some_and(|p| p.len() + need > cap) {
@@ -1274,7 +1276,7 @@ pub fn table_pages(table: &wc_report::Table, per_page: usize) -> Vec<Vec<TableLi
                 continued: false,
             });
             current = value;
-        } else if page.is_empty() && headings {
+        } else if page.is_empty() && headings && !bare {
             page.push(TableLine::Group {
                 value: value.unwrap_or_default().to_owned(),
                 continued: true,
