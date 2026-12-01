@@ -69,7 +69,7 @@ Open it with File, Translations.
 Undo and Redo take back and bring back translation edits made in the app or by its assistant.
 In a shared session only the host can change the translations.
 
-When a project has translations, File, Export PDF first asks for the language ("Language")
+When a project has translations, File, Export, PDF first asks for the language ("Language")
 and an optional second one ("Shown with"), then where to save. The drawings export in the app
 does not ask; use `wiringcraft-cli drawing --lang` for translated drawings.
 

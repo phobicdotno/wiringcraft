@@ -10,9 +10,9 @@ library symbol becomes that symbol (see [Symbols on the page](#symbols-on-the-pa
 
 | Command | In the app | Reads | Into |
 |---|---|---|---|
-| `import page-dxf` | **File > DXF drawing** | ASCII DXF | graphics on an existing page |
-| `import page-dwg` | **File > DWG drawing** | DWG, AutoCAD 2000 to 2018 | graphics on an existing page |
-| `import pdf` | **File > PDF pages** | PDF | new pages, one per PDF page |
+| `import page-dxf` | **File > Import > DXF drawing** | ASCII DXF | graphics on an existing page |
+| `import page-dwg` | **File > Import > DWG drawing** | DWG, AutoCAD 2000 to 2018 | graphics on an existing page |
+| `import pdf` | **File > Import > PDF pages** | PDF | new pages, one per PDF page |
 | `import symbol-dxf`, `import symbol-svg` | **Library > Import symbols** | DXF, SVG | a library symbol |
 | `import footprint-dxf` | | DXF | a part's footprint for cabinet layouts |
 
