@@ -515,6 +515,7 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::PanTool
             | Action::ToggleGrid
             | Action::ToggleSnap
+            | Action::ToggleOrtho
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
@@ -793,6 +794,7 @@ impl chrome::Status for StatusView<'_> {
             Action::BlackBoxTool => self.ed.tool == Tool::BlackBox,
             Action::ToggleGrid => self.prefs.show_grid,
             Action::ToggleSnap => self.prefs.snap_on,
+            Action::ToggleOrtho => self.prefs.ortho,
             Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
             Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
@@ -834,6 +836,7 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleTheme
             | Action::ToggleGrid
             | Action::ToggleSnap
+            | Action::ToggleOrtho
             | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
@@ -2297,6 +2300,15 @@ impl App {
                     format!("Snap is on: clicks and drags snap to {} mm.", self.prefs.snap)
                 } else {
                     "Snap is off: clicks and drags land where the pointer is.".into()
+                };
+            }
+            Action::ToggleOrtho => {
+                self.prefs.ortho = !self.prefs.ortho;
+                self.prefs.save();
+                self.ed.message = if self.prefs.ortho {
+                    "Orthomode is on: lines and other graphics go horizontal or vertical.".into()
+                } else {
+                    "Orthomode is off: lines and other graphics go at any angle.".into()
                 };
             }
             Action::Parameters => {
@@ -7687,6 +7699,7 @@ impl eframe::App for App {
                 self.ed.auto_wire = self.prefs.auto_wire;
                 self.ed.layers = self.prefs.layers.clone();
                 self.ed.grid_step = self.prefs.grid;
+                self.ed.ortho = self.prefs.ortho;
                 canvas::show(
                     ui,
                     open,
@@ -11536,6 +11549,25 @@ mod nudge_tests {
         );
         app_frame(&mut app, &ctx, Vec::new(), false);
         assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
+    }
+
+    /// View > Orthomode turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn orthomode_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
+        app.run(Action::ToggleOrtho);
+        assert!(app.prefs.ortho);
+        assert!(app.ed.message.contains("Orthomode is on"), "{}", app.ed.message);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.ortho, "the canvas draws in orthomode");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(kept.ortho, "kept in the preferences");
+        app.run(Action::ToggleOrtho);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
     }
 
     /// View > Go to page opens the page with the number typed, else the first one whose title

@@ -30,6 +30,8 @@ pub struct Prefs {
     pub snap_on: bool,
     /// The grid's dot spacing in mm (View > Parameters).
     pub grid: f64,
+    /// Lines and other graphics drawn on the canvas go horizontal or vertical (View > Orthomode).
+    pub ortho: bool,
     pub recent: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
@@ -101,6 +103,7 @@ impl Default for Prefs {
             snap: 2.5,
             snap_on: true,
             grid: 5.0,
+            ortho: false,
             recent: Vec::new(),
             show_assistant: false,
             show_layers: false,
@@ -355,7 +358,7 @@ impl Prefs {
 
     /// Preferences from the text of prefs.toml, with values the app cannot use put back to
     /// their defaults. Text that is not valid gives the defaults.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut p: Self = toml::from_str(text).unwrap_or_default();
         // A snap step of 0, below 0, NaN or huge would stop the arrow keys, turn them around,
         // place things at NaN or pull everything to the page origin.

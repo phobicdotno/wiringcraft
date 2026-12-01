@@ -75,6 +75,8 @@ pub enum Action {
     ToggleGrid,
     /// View > Snap: clicks and drags snap to the snap step, or not.
     ToggleSnap,
+    /// View > Orthomode: lines and other graphics drawn on the canvas go horizontal or vertical.
+    ToggleOrtho,
     /// View > Parameters: the snap step, the grid spacing and the object snap kinds.
     Parameters,
     Layers,
@@ -231,6 +233,7 @@ impl Action {
         Action::PanTool,
         Action::ToggleGrid,
         Action::ToggleSnap,
+        Action::ToggleOrtho,
         Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
@@ -597,6 +600,12 @@ impl Action {
                 "Snap",
                 "Snap clicks and drags to the snap step (set in Parameters), or let them land where the pointer is",
                 Icon::Grid,
+                "",
+            ),
+            Action::ToggleOrtho => i(
+                "Orthomode",
+                "Keep lines, polylines and dimensions drawn on the canvas horizontal or vertical (wires are always)",
+                Icon::Polyline,
                 "",
             ),
             Action::Parameters => i(
@@ -1016,7 +1025,12 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
             ),
             (
                 "Drawing options",
-                &[Action::ToggleGrid, Action::ToggleSnap, Action::Parameters],
+                &[
+                    Action::ToggleGrid,
+                    Action::ToggleSnap,
+                    Action::ToggleOrtho,
+                    Action::Parameters,
+                ],
             ),
             ("Show", &[Action::Layers]),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),

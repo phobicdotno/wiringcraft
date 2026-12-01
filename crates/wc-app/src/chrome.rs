@@ -204,6 +204,7 @@ const MENUS: &[(&str, &[Item])] = &[
             Heading("Drawing options"),
             Do(Action::ToggleGrid),
             Do(Action::ToggleSnap),
+            Do(Action::ToggleOrtho),
             Do(Action::Parameters),
             Line,
             Do(Action::Layers),

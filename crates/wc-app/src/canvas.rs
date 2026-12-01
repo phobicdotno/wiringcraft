@@ -175,6 +175,9 @@ pub struct Editor {
     pub zoom_area: Option<(Point, Point)>,
     /// The grid's dot spacing in mm (the app sets it from the preferences).
     pub grid_step: f64,
+    /// Orthomode: each new point of a line, polyline or dimension lines up with the one
+    /// before, horizontally or vertically (the app sets it from the preferences).
+    pub ortho: bool,
 }
 
 impl Default for Editor {
@@ -220,6 +223,7 @@ impl Default for Editor {
             view_tool: None,
             zoom_area: None,
             grid_step: 5.0,
+            ortho: false,
         }
     }
 }
@@ -2681,13 +2685,14 @@ fn shape_tool(
         } else {
             f64::from(REPEAT_SLOP_PX / shown.zoom)
         };
-        shape_input(open, ed, snap(shown.mm(pos), snap_step), now, tol);
+        let at = ortho_point(ed, snap(shown.mm(pos), snap_step));
+        shape_input(open, ed, at, now, tol);
     }
     let Some(cur) = ed.cursor else { return };
     let ghost = Stroke::new(1.5_f32, t.ghost);
     if !ed.shape_points.is_empty() {
         let mut pts = ed.shape_points.clone();
-        pts.push(cur);
+        pts.push(ortho_point(ed, cur));
         match drawn_shape(ed.tool, &pts) {
             Some(s) => paint_shape(painter, xf, &s, ghost),
             // An arc with its centre and start only: show the full circle it lies on.
@@ -2696,6 +2701,28 @@ fn shape_tool(
             }
             None => {}
         }
+    }
+}
+
+/// With orthomode on, the next point of a line, polyline or dimension at `at`, lined up with the
+/// point before it on the axis it is furthest along (a click as far along both goes
+/// horizontal); else `at`. A rectangle is square to the page already, and a circle, an arc and a
+/// dimension's offset click are left as they are.
+pub(crate) fn ortho_point(ed: &Editor, at: Point) -> Point {
+    let lined = match ed.tool {
+        Tool::Line | Tool::Polyline => true,
+        Tool::Dimension => ed.shape_points.len() == 1,
+        _ => false,
+    };
+    match ed.shape_points.last() {
+        Some(&last) if ed.ortho && lined => {
+            if (at.x - last.x).abs() >= (at.y - last.y).abs() {
+                Point::new(at.x, last.y)
+            } else {
+                Point::new(last.x, at.y)
+            }
+        }
+        _ => at,
     }
 }
 
@@ -4987,6 +5014,49 @@ mod tests {
             ten * 3 < five,
             "a 10 mm grid has about a quarter of the dots: {ten} vs {five}"
         );
+    }
+
+    /// Two clicks with the Line tool at one point per mm, with orthomode on or off; returns the
+    /// last graphic of page 2.
+    fn line_by_clicks(ortho: bool, from: egui::Pos2, to: egui::Pos2) -> Option<Shape> {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor {
+            page: 1,
+            ortho,
+            ..Editor::default()
+        };
+        ed.tool = Tool::Line;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        ed.view = View {
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        click_at(&ctx, &mut o, &mut ed, from, 1.0);
+        click_at(&ctx, &mut o, &mut ed, to, 2.0);
+        o.project.pages[1].graphics.last().cloned()
+    }
+
+    /// View > Orthomode: a line drawn on the canvas goes horizontal or vertical, along the axis
+    /// the second click is furthest along (#2030).
+    #[test]
+    fn orthomode_draws_lines_horizontal_or_vertical() {
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(380.0, 215.0));
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(false, a, b) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.y != q.y && p.x != q.x, "off, it slants: {p:?} {q:?}");
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(true, a, b) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.y == q.y && p.x != q.x, "on, it is horizontal: {p:?} {q:?}");
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(true, a, egui::pos2(310.0, 290.0)) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.x == q.x && p.y != q.y, "on, it is vertical: {p:?} {q:?}");
     }
 
     /// Press the primary button at `from`, drag to `to` over a few frames and release there.
