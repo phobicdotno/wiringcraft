@@ -15,7 +15,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **New project**: create a new project folder, which is also a git repository.
 - **Open**: open a project folder. The typed form it falls back to (when no folder picker can open) also takes a project file, as Open archive does.
 - **Open archive**: open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same. In the ribbon it is on the **File** tab.
-- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. In the ribbon it is a drop-down on the File tab.
+- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. The ✕ before an entry takes it off the list (as **Remove from recent projects** does on the start screen) and leaves the list open. In the ribbon it is a drop-down on the File tab.
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
 - **Close project**: close the open project and show the start screen. Unsaved changes are asked about first, as for Open. Not in a shared session.
@@ -50,7 +50,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Project properties**: edit the project's name, title-block fields, locations and revisions, and choose the reports Export PDF prints (every report that has rows unless a choice is made).
 - **Translations**: translate the project's texts into other languages (`translations.toml`).
 - ---
-- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first.
+- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first. Ctrl+Q (Cmd+Q on macOS) does the same. On macOS the app has no system application menu, so Cmd+Q is not taken by that menu's Quit, which would end the app without asking; quitting from the Dock still ends it without the question.
 
 ### Edit
 
