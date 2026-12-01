@@ -6,6 +6,8 @@ use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 pub enum Icon {
     NewProject,
     Open,
+    CloseProject,
+    Exit,
     Properties,
     Save,
     Undo,
@@ -424,6 +426,30 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32, accent: Color32) {
             poly(&[(5.0, 3.0), (14.0, 3.0), (19.0, 8.0), (19.0, 21.0), (5.0, 21.0)], true);
             aline((9.0, 11.0), (15.0, 17.0));
             aline((15.0, 11.0), (9.0, 17.0));
+        }
+        Icon::CloseProject => {
+            // A folder with a cross on it.
+            poly(&[(2.5, 6.0), (2.5, 19.0), (13.0, 19.0)], false);
+            poly(&[(2.5, 6.0), (8.0, 6.0), (10.0, 8.0), (17.0, 8.0), (17.0, 11.0)], false);
+            aline((15.5, 13.5), (21.5, 19.5));
+            aline((21.5, 13.5), (15.5, 19.5));
+        }
+        Icon::Exit => {
+            // A door with an arrow going out of it.
+            poly(
+                &[
+                    (13.0, 7.0),
+                    (13.0, 3.0),
+                    (4.0, 3.0),
+                    (4.0, 21.0),
+                    (13.0, 21.0),
+                    (13.0, 17.0),
+                ],
+                false,
+            );
+            aline((9.0, 12.0), (21.0, 12.0));
+            aline((21.0, 12.0), (17.5, 8.5));
+            aline((21.0, 12.0), (17.5, 15.5));
         }
         Icon::NewProject => {
             poly(&[(2.5, 6.0), (2.5, 19.0), (15.0, 19.0)], false);
