@@ -433,6 +433,9 @@ struct App {
     /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
     /// side panels new ids, so they open at the widths kept in the preferences.
     dock_gen: u32,
+    /// The selection and the comment the Properties panel edits, as of the last frame: a new
+    /// pick shows that panel again when it is hidden.
+    editing: (Vec<Selection>, Option<String>),
     /// The project check that runs after each edit (Check while drawing).
     live: live_check::LiveCheck,
     /// The open Project check list was opened from the live-check count in the status bar:
@@ -614,6 +617,24 @@ fn dock_column(
             dock::Pane::Comments => panels::page_comments(ui, open, ed),
         }
     }
+}
+
+/// What the assistant and the docked columns draw this frame (#2034).
+struct DockPlan {
+    /// The panels in the left and the right column.
+    columns: [Vec<dock::Pane>; 2],
+    /// The widths of the assistant, the left and the right column this frame; `None`: not drawn.
+    widths: [Option<f32>; 3],
+    /// Each was narrowed or left out this frame to leave the canvas room.
+    squeezed: [bool; 3],
+}
+
+/// The id of a docked column or the assistant: a new layout (`generation`) opens it at its kept
+/// width; one squeezed by a narrow window has an id of its own, so its narrow width is not
+/// remembered for when the window is wide again.
+fn dock_panel_id(what: &str, side: dock::Side, generation: u32, squeezed: bool) -> egui::Id {
+    let id = egui::Id::new((what, side, generation));
+    if squeezed { id.with("squeezed") } else { id }
 }
 
 /// The side panel a View > Dockable panels toggle shows or hides.
@@ -1236,6 +1257,7 @@ impl App {
             title: String::new(),
             after_open: None,
             dock_gen: 0,
+            editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
         // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
@@ -8022,45 +8044,13 @@ impl eframe::App for App {
                     self.show_live_check_list();
                 }
             });
-        self.assistant_panel(ctx);
+        self.show_hidden_editor();
+        let plan = self.dock_plan(ctx);
+        self.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
 
         let mut page_actions = Vec::new();
+        self.dock_columns(ctx, &plan, &mut page_actions);
         if let Some(open) = self.open.as_mut() {
-            // The docked panels, one column on each side (#2034); a column with nothing to
-            // show is left out, so the canvas takes its place.
-            dock::publish(ctx, &self.prefs.dock);
-            for dock_side in [dock::Side::Left, dock::Side::Right] {
-                let column: Vec<dock::Pane> = self
-                    .prefs
-                    .dock
-                    .column(dock_side)
-                    .into_iter()
-                    .filter(|p| match p {
-                        dock::Pane::Panels => !open.project.panels.is_empty(),
-                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
-                        _ => true,
-                    })
-                    .collect();
-                let (Some(width), false) = (self.prefs.dock.column_width(dock_side), column.is_empty()) else {
-                    continue;
-                };
-                let id = egui::Id::new(("dock", dock_side, self.dock_gen));
-                let panel = match dock_side {
-                    dock::Side::Left => egui::SidePanel::left(id),
-                    dock::Side::Right => egui::SidePanel::right(id),
-                };
-                let shown = panel
-                    .frame(side(t.panel))
-                    .show_separator_line(false)
-                    .default_width(width)
-                    .width_range(dock::MIN_WIDTH..=dock::MAX_WIDTH)
-                    .show(ctx, |ui| {
-                        dock_column(ui, &column, open, &mut self.ed, &mut self.panels, &mut page_actions);
-                    });
-                if self.prefs.dock.set_column_width(dock_side, shown.response.rect.width()) {
-                    self.prefs.save();
-                }
-            }
             // Keyboard edits wait while a dialog, an import or the symbol editor has the keyboard,
             // as the schematic's arrow keys do.
             let keyboard_edits = self.dialog.is_none() && self.importing.is_none() && self.symbol_editor.is_none();
@@ -8491,6 +8481,123 @@ impl App {
         if self.prefs.show_layers != open {
             self.prefs.show_layers = open;
             self.prefs.save();
+        }
+    }
+
+    /// What the assistant and the docked columns draw this frame: the window's width less a
+    /// canvas of at least [`dock::MIN_CANVAS`], shared out by [`dock::fit`] (#2034).
+    fn dock_plan(&self, ctx: &egui::Context) -> DockPlan {
+        let drawn = |id: egui::Id, kept: f32| {
+            egui::containers::panel::PanelState::load(ctx, id).map_or(kept, |s| s.rect.width())
+        };
+        let mut columns: [Vec<dock::Pane>; 2] = Default::default();
+        let mut wants = [None; 3];
+        if self.prefs.show_assistant {
+            let id = dock_panel_id("assistant", self.prefs.dock.assistant_side, self.dock_gen, false);
+            let kept = self
+                .prefs
+                .dock
+                .assistant_width
+                .clamp(dock::ASSISTANT_MIN_WIDTH, dock::MAX_WIDTH);
+            wants[0] = Some(drawn(id, kept));
+        }
+        if let Some(open) = self.open.as_ref() {
+            for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+                // A column with nothing to show is left out, so the canvas takes its place.
+                columns[k] = self
+                    .prefs
+                    .dock
+                    .column(dock_side)
+                    .into_iter()
+                    .filter(|p| match p {
+                        dock::Pane::Panels => !open.project.panels.is_empty(),
+                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
+                        _ => true,
+                    })
+                    .collect();
+                if let (Some(width), false) = (self.prefs.dock.column_width(dock_side), columns[k].is_empty()) {
+                    wants[k + 1] = Some(drawn(dock_panel_id("dock", dock_side, self.dock_gen, false), width));
+                }
+            }
+        }
+        // A few points spare for the panels' borders and rounding to whole pixels.
+        let mins = [dock::ASSISTANT_MIN_WIDTH, dock::MIN_WIDTH, dock::MIN_WIDTH];
+        let asked: Vec<(Option<f32>, f32)> = wants.iter().copied().zip(mins).collect();
+        let fitted = dock::fit(ctx.available_rect().width() - 8.0, &asked);
+        let mut widths = [None; 3];
+        let mut squeezed = [false; 3];
+        for k in 0..3 {
+            widths[k] = fitted.get(k).copied().flatten();
+            squeezed[k] = widths[k] != wants[k];
+        }
+        DockPlan {
+            columns,
+            widths,
+            squeezed,
+        }
+    }
+
+    /// The docked panels, one column on each side, as `plan` lays them out (#2034).
+    fn dock_columns(&mut self, ctx: &egui::Context, plan: &DockPlan, page_actions: &mut Vec<Action>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let t = theme::Theme::of(ctx);
+        dock::publish(ctx, &self.prefs.dock);
+        for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+            let Some(width) = plan.widths[k + 1] else {
+                continue;
+            };
+            let squeezed = plan.squeezed[k + 1];
+            let id = dock_panel_id("dock", dock_side, self.dock_gen, squeezed);
+            let panel = match dock_side {
+                dock::Side::Left => egui::SidePanel::left(id),
+                dock::Side::Right => egui::SidePanel::right(id),
+            }
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .stroke(Stroke::new(1.0_f32, t.border))
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
+            )
+            .show_separator_line(false);
+            // Squeezed by a narrow window: drawn narrower this frame only, under an id of its
+            // own, so the column opens at its kept width again once the window is wide enough.
+            let panel = if squeezed {
+                panel.exact_width(width)
+            } else {
+                panel
+                    .default_width(width)
+                    .width_range(dock::MIN_WIDTH..=dock::MAX_WIDTH)
+            };
+            let shown = panel.show(ctx, |ui| {
+                dock_column(ui, &plan.columns[k], open, &mut self.ed, &mut self.panels, page_actions);
+            });
+            let dragging = ctx.input(|i| i.pointer.any_down());
+            if self
+                .prefs
+                .dock
+                .keep_drawn(Some(dock_side), shown.response.rect.width(), squeezed, dragging)
+            {
+                self.prefs.save();
+            }
+        }
+    }
+
+    /// The user picked or added something whose editor is in the Properties panel (an item on
+    /// the sheet, a comment) while that panel is hidden: show it again, on its side and at its
+    /// width, as other CAD tools do. Only a new pick does it, so Properties can be hidden while
+    /// something stays selected.
+    fn show_hidden_editor(&mut self) {
+        let now = (self.ed.selection.clone(), self.ed.comment.clone());
+        if now == self.editing {
+            return;
+        }
+        let picked = !now.0.is_empty() || now.1.is_some();
+        self.editing = now;
+        if picked && !self.prefs.dock.properties.shown {
+            self.set_pane_shown(dock::Pane::Properties, true);
+            self.ed.message = "The Properties panel is shown again to edit what was picked.".into();
         }
     }
 
@@ -10395,6 +10502,7 @@ mod nudge_tests {
             title: String::new(),
             after_open: None,
             dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
     }
@@ -13908,6 +14016,7 @@ mod menu_action_tests {
             title: String::new(),
             after_open: None,
             dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, id)
     }
@@ -14253,6 +14362,87 @@ mod menu_action_tests {
         assert_eq!(a.prefs.dock.column_width(dock::Side::Left), Some(333.0));
         assert!(!a.prefs.dock.devices.shown);
         assert!(a.show_layers);
+    }
+
+    /// Picking a comment, adding one or selecting an item while the Properties panel is hidden
+    /// shows that panel again, on its side and at its width, so the pick is not lost (#2034).
+    #[test]
+    fn a_pick_shows_the_hidden_properties_panel_again() {
+        let (_tmp, mut a, id) = app();
+        a.ed.selection.clear();
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneProperties);
+        let hidden = a.prefs.dock.properties;
+        assert!(!hidden.shown);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "nothing picked: stays hidden");
+        // A comment picked in the Comments panel, or one just added.
+        a.ed.comment = Some("C1".into());
+        a.show_hidden_editor();
+        let shown = a.prefs.dock.properties;
+        assert!(shown.shown);
+        assert_eq!((shown.side, shown.width), (hidden.side, hidden.width));
+        assert!(a.ed.message.contains("Properties"), "{}", a.ed.message);
+        // Hidden again with the same comment picked: it stays hidden.
+        a.run(Action::PaneProperties);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown);
+        // A symbol selected on the sheet.
+        a.ed.comment = None;
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "a pick taken away shows nothing");
+        a.ed.selection = vec![Selection::Symbol(id)];
+        a.show_hidden_editor();
+        assert!(a.prefs.dock.properties.shown);
+    }
+
+    /// One frame of the side panels in a window `width` points wide; returns the width the
+    /// canvas is left.
+    fn dock_frame(a: &mut App, ctx: &egui::Context, width: f32) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0))),
+            ..Default::default()
+        };
+        let mut canvas = 0.0;
+        let _ = ctx.run(input, |ctx| {
+            let plan = a.dock_plan(ctx);
+            a.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
+            let mut actions = Vec::new();
+            a.dock_columns(ctx, &plan, &mut actions);
+            canvas = ctx.available_rect().width();
+        });
+        canvas
+    }
+
+    /// A narrow window leaves the canvas room by narrowing or leaving out columns for the
+    /// frame, and never keeps the narrowed widths: a wide window draws them as kept (#2034).
+    #[test]
+    fn a_narrow_window_leaves_the_canvas_room_and_keeps_the_widths() {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        a.prefs.show_assistant = true;
+        let kept = a.prefs.dock;
+        for _ in 0..3 {
+            assert!(dock_frame(&mut a, &ctx, 1600.0) > 600.0);
+        }
+        for width in [1000.0, 800.0, 640.0, 500.0] {
+            for _ in 0..3 {
+                let canvas = dock_frame(&mut a, &ctx, width);
+                assert!(canvas >= dock::MIN_CANVAS - 1.0, "{width}: canvas {canvas}");
+            }
+            assert_eq!(a.prefs.dock, kept, "{width}: the kept widths stay");
+        }
+        // Wide again: the columns are back at their kept widths.
+        let canvas = dock_frame(&mut a, &ctx, 1600.0);
+        let _ = dock_frame(&mut a, &ctx, 1600.0);
+        assert_eq!(a.prefs.dock, kept);
+        let want = 1600.0 - kept.assistant_width - dock::LEFT_WIDTH - dock::RIGHT_WIDTH;
+        assert!(
+            (canvas - want).abs() < 2.0,
+            "{canvas}: the columns take their kept room again"
+        );
     }
 }
 

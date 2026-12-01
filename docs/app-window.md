@@ -49,9 +49,17 @@ side of the window (**Move to the left side** / **Move to the right side**) or h
   the room.
 - Drag a column's edge to make it wider or narrower (160 to 620 points). Every panel in the
   column keeps that width; a hidden panel keeps the width it had, and a panel moved to the other
-  side takes the width of the column it joins.
+  side takes the width of the column it joins. The width is kept when you let go of the edge.
+- The canvas always keeps at least 300 points. In a window too narrow for that, the columns and
+  the assistant are drawn narrower, and if that is not enough the right column, then the left
+  one, is left out, for as long as the window stays that narrow. Their kept widths do not
+  change: widen the window and they are back as they were.
 - Panels shows only once the project has a panel layout, and Comments only while the page shown
   has review comments, as before.
+- The thread of a review comment and the fields of the selected item are in Properties. With
+  Properties hidden, selecting an item on the sheet, or picking or adding a comment, shows
+  Properties again, on its side and at its width. Hide it again and it stays hidden until the
+  next pick.
 - The assistant is a column of its own: its heading's **⋯** menu moves it to the other side,
   and its width is kept too. The layer list stays a small window of its own.
 - **Save panel layout**, **Restore panel layout** and **Reset panel layout** (View tab, Panel
@@ -59,7 +67,9 @@ side of the window (**Move to the left side** / **Move to the right side**) or h
   back, or go back to the built-in layout above.
 
 Everything here is kept in the [preferences](preferences.md#panel-layout). Panels that float in
-a window of their own outside the main window are not offered.
+a window of their own outside the main window are not offered yet: the panels work on the open
+project held by the main window, and a second native window that shares it is possible but a
+larger change than docking.
 
 ## The toolbar
 

@@ -63,6 +63,7 @@ pub struct Prefs {
     /// without it opens with the built-in layout.
     pub dock: crate::dock::Dock,
     /// The panel layout kept with View > Save panel layout, for Restore panel layout.
+    #[serde(deserialize_with = "crate::dock::saved_layout")]
     pub saved_layout: Option<crate::dock::PanelLayout>,
 }
 
@@ -841,5 +842,36 @@ mod tests {
         assert!(part.dock.symbols.shown);
         assert_eq!(part.dock.pages, Dock::default().pages);
         Ok(())
+    }
+
+    /// A damaged `[dock]` or `[saved_layout]` (a file edited by hand) falls back to the built-in
+    /// layout only: the recent projects and the assistant settings stay (#2034).
+    #[test]
+    fn a_damaged_panel_layout_keeps_every_other_preference() {
+        use crate::dock::{Dock, Side};
+        let text = "recent = [\"/projects/a\", \"/projects/b\"]\nshow_grid = false\n\n\
+                    [assistant]\nmodel = \"some-model\"\n\n\
+                    [dock]\nassistant_width = \"wide\"\n\n\
+                    [dock.symbols]\nside = \"top\"\nwidth = \"wide\"\n\n\
+                    [dock.pages]\nshown = false\nwidth = 300\n\n\
+                    [dock.comments]\nshown = false\n\n\
+                    [saved_layout]\nlayers = \"yes\"\n\n\
+                    [saved_layout.dock]\nassistant_side = \"up\"\n";
+        let p = Prefs::parse(text);
+        assert_eq!(p.recent, [PathBuf::from("/projects/a"), PathBuf::from("/projects/b")]);
+        assert!(!p.show_grid);
+        assert_eq!(p.assistant.model, "some-model");
+        // The usable values are kept, each damaged one is the built-in one.
+        let d = Dock::default();
+        assert_eq!(p.dock.symbols, d.symbols);
+        assert!(!p.dock.pages.shown);
+        assert_eq!(p.dock.pages.width, 300.0);
+        assert_eq!(p.dock.assistant_width, d.assistant_width);
+        // A panel written without its side keeps its own side, not the left.
+        assert!(!p.dock.comments.shown);
+        assert_eq!(p.dock.comments.side, Side::Right);
+        assert_eq!(p.saved_layout, Some(crate::dock::PanelLayout::default()));
+        // A saved layout that is not a table at all counts as none saved.
+        assert_eq!(Prefs::parse("saved_layout = 3\nshow_grid = false\n").saved_layout, None);
     }
 }

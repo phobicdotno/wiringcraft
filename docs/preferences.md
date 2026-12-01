@@ -94,8 +94,11 @@ open) and `assistant` (the assistant is shown). Restore panel layout puts all of
 
 A file without `[dock]` (from before these keys) opens with the built-in layout: Pages, Panels
 and Devices on the left, Symbols, Properties and Comments on the right. A table or key left out
-takes its default; in a panel table that is there with only some keys, a missing key is
-`shown = true`, `side = "left"` or `width = 230.0`.
+takes its default; in a panel table that is there with only some keys, a missing key takes
+that panel's own default (so `[dock.symbols]` without `side` stays on the right). A value the
+app cannot use (for example `side = "top"` or `width = "wide"`) takes its default too, and
+costs nothing else: the rest of the file, recent projects and assistant settings included, is
+read as written. A `saved_layout` that is not a table counts as no layout saved.
 
 ### `[layers]`
 

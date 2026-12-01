@@ -942,7 +942,7 @@ impl Action {
             ),
             Action::PaneComments => i(
                 "Comments",
-                "Show or hide the panel that lists the review comments on the page shown",
+                "Show or hide the panel that lists the review comments on the page shown (shown while the page has comments)",
                 Icon::Comment,
                 "",
             ),

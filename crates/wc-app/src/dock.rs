@@ -41,6 +41,18 @@ impl Pane {
         }
     }
 
+    /// The panel's table under `[dock]` in the preferences.
+    fn key(self) -> &'static str {
+        match self {
+            Pane::Pages => "pages",
+            Pane::Panels => "panels",
+            Pane::Devices => "devices",
+            Pane::Symbols => "symbols",
+            Pane::Properties => "properties",
+            Pane::Comments => "comments",
+        }
+    }
+
     /// The panel whose heading is `title`, as [`crate::panels::section`] shows it.
     pub fn of_title(title: &str) -> Option<Pane> {
         Pane::ALL.into_iter().find(|p| p.title() == title)
@@ -73,18 +85,11 @@ impl Side {
 }
 
 /// One panel: shown or hidden, its side and its width in points.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct PaneState {
     pub shown: bool,
     pub side: Side,
     pub width: f32,
-}
-
-impl Default for PaneState {
-    fn default() -> Self {
-        Self::at(Side::Left, LEFT_WIDTH)
-    }
 }
 
 impl PaneState {
@@ -102,13 +107,17 @@ pub const LEFT_WIDTH: f32 = 230.0;
 pub const RIGHT_WIDTH: f32 = 280.0;
 pub const ASSISTANT_WIDTH: f32 = 340.0;
 pub const MIN_WIDTH: f32 = 160.0;
+/// The narrowest the assistant may be: its header's buttons need it.
+pub const ASSISTANT_MIN_WIDTH: f32 = 260.0;
 pub const MAX_WIDTH: f32 = 620.0;
 
 /// The side panels' places. The default is the layout the app always had: Pages, Panels and
 /// Devices on the left, Symbols, Properties and Comments on the right, the assistant on the
 /// right edge.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+///
+/// Read leniently (see [`Dock::from_value`]): a value the app cannot use, in a file edited by
+/// hand, falls back to the built-in one, and never costs the other preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Dock {
     pub pages: PaneState,
     pub panels: PaneState,
@@ -213,6 +222,114 @@ impl Dock {
             s.width = w;
         }
     }
+
+    /// The layout kept as `v` under `[dock]`: each value that is there and usable, the built-in
+    /// layout's for the rest (a panel written without its side keeps its own default side).
+    pub fn from_value(v: &toml::Value) -> Dock {
+        let mut d = Dock::default();
+        let Some(t) = v.as_table() else {
+            return d;
+        };
+        for p in Pane::ALL {
+            let Some(pt) = t.get(p.key()).and_then(toml::Value::as_table) else {
+                continue;
+            };
+            let s = d.pane_mut(p);
+            if let Some(shown) = pt.get("shown").and_then(toml::Value::as_bool) {
+                s.shown = shown;
+            }
+            if let Some(side) = pt.get("side").and_then(side_value) {
+                s.side = side;
+            }
+            if let Some(w) = pt.get("width").and_then(width_value) {
+                s.width = w;
+            }
+        }
+        if let Some(side) = t.get("assistant_side").and_then(side_value) {
+            d.assistant_side = side;
+        }
+        if let Some(w) = t.get("assistant_width").and_then(width_value) {
+            d.assistant_width = w;
+        }
+        d
+    }
+
+    /// The width kept for a column (`None`: the assistant) after it was drawn `drawn` wide.
+    /// Only a width the user dragged to counts, once the drag is over: not one the window
+    /// squeezed it to this frame, and not every frame of a drag. True when that changed a
+    /// kept width, so the preferences are saved.
+    pub fn keep_drawn(&mut self, column: Option<Side>, drawn: f32, squeezed: bool, dragging: bool) -> bool {
+        if squeezed || dragging {
+            return false;
+        }
+        match column {
+            Some(side) => self.set_column_width(side, drawn),
+            None => self.set_assistant_width(drawn),
+        }
+    }
+}
+
+/// A side as kept in the preferences, `None` for anything else.
+fn side_value(v: &toml::Value) -> Option<Side> {
+    match v.as_str()? {
+        "left" => Some(Side::Left),
+        "right" => Some(Side::Right),
+        _ => None,
+    }
+}
+
+/// A width as kept in the preferences (a whole or a decimal number), kept in range.
+fn width_value(v: &toml::Value) -> Option<f32> {
+    let w = match v {
+        toml::Value::Float(f) => *f as f32,
+        toml::Value::Integer(i) => *i as f32,
+        _ => return None,
+    };
+    w.is_finite().then(|| clamp_width(w))
+}
+
+impl<'de> Deserialize<'de> for Dock {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Dock::from_value(&toml::Value::deserialize(d)?))
+    }
+}
+
+/// The narrowest the canvas is squeezed to by the docked columns and the assistant.
+pub const MIN_CANVAS: f32 = 300.0;
+
+/// The widths to draw the columns at this frame, in a window that has `avail` points across
+/// for them and the canvas: `wants` are their widths (`None`: not shown) and the narrowest
+/// each may be drawn, the first kept longest. When they leave the canvas less than
+/// [`MIN_CANVAS`], every column is narrowed alike (none below its narrowest); when that is not
+/// enough, the last ones are left out. Only this frame: the kept widths do not change.
+pub fn fit(avail: f32, wants: &[(Option<f32>, f32)]) -> Vec<Option<f32>> {
+    let mut out: Vec<Option<f32>> = wants.iter().map(|(w, _)| *w).collect();
+    let min = |i: usize| wants.get(i).map_or(MIN_WIDTH, |(_, m)| *m);
+    let room = (avail - MIN_CANVAS).max(0.0);
+    loop {
+        let shown: Vec<usize> = (0..out.len()).filter(|i| out[*i].is_some()).collect();
+        let total: f32 = out.iter().flatten().sum();
+        if total <= room {
+            return out;
+        }
+        if shown.iter().map(|i| min(*i)).sum::<f32>() <= room {
+            let slack: f32 = shown
+                .iter()
+                .filter_map(|i| out[*i].map(|w| (w - min(*i)).max(0.0)))
+                .sum();
+            let cut = ((total - room) / slack.max(f32::EPSILON)).min(1.0);
+            for i in &shown {
+                if let Some(w) = out[*i].as_mut() {
+                    *w -= (*w - min(*i)).max(0.0) * cut;
+                }
+            }
+            return out;
+        }
+        let Some(&last) = shown.last() else {
+            return out;
+        };
+        out[last] = None;
+    }
 }
 
 /// A width from the preferences (perhaps edited by hand) as a column may be.
@@ -226,12 +343,44 @@ pub fn clamp_width(w: f32) -> f32 {
 
 /// The whole panel layout, as Save panel layout keeps it: the docked panels, the layer list
 /// and the assistant.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct PanelLayout {
     pub dock: Dock,
     pub layers: bool,
     pub assistant: bool,
+}
+
+impl PanelLayout {
+    /// The layout kept as `v` under `[saved_layout]`, as leniently as [`Dock::from_value`].
+    pub fn from_value(v: &toml::Value) -> PanelLayout {
+        let mut l = PanelLayout::default();
+        let Some(t) = v.as_table() else {
+            return l;
+        };
+        if let Some(d) = t.get("dock") {
+            l.dock = Dock::from_value(d);
+        }
+        if let Some(b) = t.get("layers").and_then(toml::Value::as_bool) {
+            l.layers = b;
+        }
+        if let Some(b) = t.get("assistant").and_then(toml::Value::as_bool) {
+            l.assistant = b;
+        }
+        l
+    }
+}
+
+impl<'de> Deserialize<'de> for PanelLayout {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(PanelLayout::from_value(&toml::Value::deserialize(d)?))
+    }
+}
+
+/// `[saved_layout]` from the preferences: a damaged one is the built-in layout, and one that
+/// is not a table at all counts as none saved.
+pub fn saved_layout<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PanelLayout>, D::Error> {
+    let v = Option::<toml::Value>::deserialize(d)?;
+    Ok(v.filter(toml::Value::is_table).map(|v| PanelLayout::from_value(&v)))
 }
 
 impl Default for PanelLayout {
@@ -435,6 +584,73 @@ mod tests {
         click(&ctx, "Hide", &dock)?;
         assert_eq!(take_cmd(&ctx), Some(DockCmd::Hide(Pane::Symbols)));
         Ok(())
+    }
+
+    /// A narrow window narrows the columns, then leaves the last ones out, so the canvas keeps
+    /// at least [`MIN_CANVAS`]; a wide one draws them as kept (#2034).
+    #[test]
+    fn the_columns_leave_the_canvas_room() {
+        let wants = [
+            (Some(340.0), ASSISTANT_MIN_WIDTH),
+            (Some(230.0), MIN_WIDTH),
+            (Some(280.0), MIN_WIDTH),
+        ];
+        // Room for all: as kept.
+        assert_eq!(fit(1400.0, &wants), [Some(340.0), Some(230.0), Some(280.0)]);
+        // Squeezed: every column narrower, none below its narrowest, the canvas keeps its room.
+        let got = fit(1100.0, &wants);
+        let total: f32 = got.iter().flatten().sum();
+        assert!(total <= 800.0 + 0.01, "{got:?}");
+        assert!(
+            got[0].is_some_and(|w| (ASSISTANT_MIN_WIDTH..340.0).contains(&w)),
+            "{got:?}"
+        );
+        assert!(got[1..].iter().all(|w| w.is_some_and(|w| w >= MIN_WIDTH)), "{got:?}");
+        // Too narrow for three: the last is left out this frame, then the next.
+        assert_eq!(fit(800.0, &wants)[2], None);
+        assert!(fit(800.0, &wants)[1].is_some());
+        assert_eq!(fit(600.0, &wants), [Some(300.0), None, None]);
+        assert_eq!(fit(500.0, &wants), [None, None, None]);
+        // A column not shown takes no room.
+        assert_eq!(
+            fit(
+                700.0,
+                &[(None, ASSISTANT_MIN_WIDTH), (Some(230.0), MIN_WIDTH), (None, MIN_WIDTH)]
+            ),
+            [None, Some(230.0), None]
+        );
+    }
+
+    /// A panel table written without `side` keeps that panel's own default side, not the left.
+    #[test]
+    fn a_panel_without_its_side_keeps_its_own_side() -> Result<(), String> {
+        let v: toml::Value =
+            toml::from_str("[comments]\nshown = false\n[pages]\nwidth = 250\n").map_err(|e| e.to_string())?;
+        let d = Dock::from_value(&v);
+        assert!(!d.comments.shown);
+        assert_eq!(d.comments.side, Side::Right);
+        assert_eq!(d.comments.width, RIGHT_WIDTH);
+        assert_eq!(d.pages.side, Side::Left);
+        assert_eq!(d.pages.width, 250.0);
+        Ok(())
+    }
+
+    /// A drawn width is kept only once a drag of the column's edge is over, never one the
+    /// window squeezed it to (#2034).
+    #[test]
+    fn only_a_dragged_width_is_kept() {
+        let mut d = Dock::default();
+        assert!(
+            !d.keep_drawn(Some(Side::Left), 170.0, true, false),
+            "squeezed by the window"
+        );
+        assert!(!d.keep_drawn(Some(Side::Left), 300.0, false, true), "still dragging");
+        assert!(!d.keep_drawn(None, 400.0, true, false));
+        assert_eq!(d, Dock::default());
+        assert!(d.keep_drawn(Some(Side::Left), 300.0, false, false));
+        assert_eq!(d.column_width(Side::Left), Some(300.0));
+        assert!(d.keep_drawn(None, 400.0, false, false));
+        assert_eq!(d.assistant_width, 400.0);
     }
 
     #[test]
