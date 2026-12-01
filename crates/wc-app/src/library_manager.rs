@@ -3,7 +3,8 @@
 //!
 //! - **Library sources**: the project's `[[library]]` sources in order, to add (as
 //!   `wiringcraft-cli lib add` does, through [`wc_library::add_source`]), remove, move up and
-//!   down (the first source that has an item wins) and sync (git sources).
+//!   down (the first source that has an item wins) and sync (git sources). The syncs run are
+//!   kept by the app ([`Syncs`]), so closing the window neither forgets nor silences one.
 //! - **Symbols**: every symbol of every source and the project's own copies, grouped by
 //!   category and searchable; a project copy can be renamed, moved to another category or
 //!   deleted (when no page uses it), and any symbol opened in the symbol editor.
@@ -11,7 +12,7 @@
 //! Every change is one undo step of the project and is saved with it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use eframe::egui::{self, RichText};
@@ -213,6 +214,97 @@ pub enum Outcome {
     },
 }
 
+/// A finished sync: the project folder it was started for, and what it did (or why not).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncDone {
+    pub dir: PathBuf,
+    pub message: String,
+    /// The sync went through, so the project's library is read again.
+    pub ok: bool,
+}
+
+/// The git syncs running off the window thread. Kept by the app, not the window, so closing
+/// and opening the Library manager again neither forgets one (its Sync button stays off) nor
+/// drops its outcome. Keyed by source name, ignoring ASCII case, as the cache folder is.
+#[derive(Default)]
+pub struct Syncs {
+    running: Vec<RunningSync>,
+}
+
+type SyncResult = Result<String, String>;
+
+struct RunningSync {
+    name: String,
+    dir: PathBuf,
+    done: mpsc::Receiver<SyncResult>,
+}
+
+impl Syncs {
+    /// Whether a sync of the source named `name` runs.
+    pub fn running(&self, name: &str) -> bool {
+        self.running.iter().any(|r| r.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn any(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    /// Start syncing `source` of the project in `dir` (a git clone or fetch) off the window
+    /// thread. Refused while a sync of a source with that name runs.
+    pub fn start(&mut self, dir: &Path, source: &LibrarySource) -> Result<(), String> {
+        let (dir, s) = (dir.to_path_buf(), source.clone());
+        self.start_with(&source.name, dir.clone(), move || {
+            wc_library::sync_source(&dir, &s).map_err(|e| e.to_string())
+        })
+    }
+
+    /// [`Syncs::start`] with the work given, for tests.
+    pub fn start_with(
+        &mut self,
+        name: &str,
+        dir: PathBuf,
+        job: impl FnOnce() -> SyncResult + Send + 'static,
+    ) -> Result<(), String> {
+        if self.running(name) {
+            return Err(format!(
+                "{name} is syncing already; it can be synced again once that is done."
+            ));
+        }
+        let (tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+        });
+        self.running.push(RunningSync {
+            name: name.to_owned(),
+            dir,
+            done,
+        });
+        Ok(())
+    }
+
+    /// The syncs that finished since the last call, in the order they were started.
+    pub fn poll(&mut self) -> Vec<SyncDone> {
+        let mut finished = Vec::new();
+        self.running.retain(|r| {
+            let (message, ok) = match r.done.try_recv() {
+                Ok(Ok(line)) => (format!("Synced: {line}"), true),
+                Ok(Err(e)) => (format!("{} was not synced: {e}", r.name), false),
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    (format!("{} was not synced: the sync stopped.", r.name), false)
+                }
+            };
+            finished.push(SyncDone {
+                dir: r.dir.clone(),
+                message,
+                ok,
+            });
+            false
+        });
+        finished
+    }
+}
+
 /// The window's state.
 #[derive(Default)]
 pub struct LibraryManager {
@@ -228,8 +320,6 @@ pub struct LibraryManager {
     pub new_reference: String,
     /// What the last change did, or why it was refused.
     pub message: String,
-    /// A git sync running off the window thread: the source's name and its outcome.
-    sync: Option<(String, mpsc::Receiver<Result<String, String>>)>,
     /// The symbols tab's search text.
     pub query: String,
     /// The symbols listed, and the project and library versions they were read for.
@@ -264,10 +354,10 @@ impl LibraryManager {
     }
 
     /// Show the window; returns false once it is closed, and what it asks of the app.
-    pub fn show(&mut self, ctx: &egui::Context, open: &mut Open) -> (bool, Outcome) {
+    /// `syncs` are the app's running syncs (see [`Syncs`]).
+    pub fn show(&mut self, ctx: &egui::Context, open: &mut Open, syncs: &mut Syncs) -> (bool, Outcome) {
         let mut keep = true;
         let mut out = Outcome::None;
-        self.poll_sync(open);
         egui::Window::new("Library manager")
             .open(&mut keep)
             .collapsible(false)
@@ -280,7 +370,7 @@ impl LibraryManager {
                 });
                 ui.separator();
                 match self.tab {
-                    Tab::Sources => self.sources_tab(ui, open),
+                    Tab::Sources => self.sources_tab(ui, open, syncs),
                     Tab::Symbols => out = self.symbols_tab(ui, open),
                 }
                 if !self.message.is_empty() {
@@ -288,43 +378,19 @@ impl LibraryManager {
                     ui.label(RichText::new(&self.message).small());
                 }
             });
-        if self.sync.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        }
         (keep, out)
     }
 
-    fn poll_sync(&mut self, open: &mut Open) {
-        let Some((name, rx)) = &self.sync else { return };
-        match rx.try_recv() {
-            Ok(r) => {
-                self.message = match r {
-                    Ok(line) => format!("Synced: {line}"),
-                    Err(e) => format!("{name} was not synced: {e}"),
-                };
-                self.sync = None;
-                open.refresh_library();
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.message = format!("{name} was not synced: the sync stopped.");
-                self.sync = None;
-            }
-        }
-    }
-
-    /// Start syncing source `k` (a git clone or fetch) off the window thread.
-    pub fn start_sync(&mut self, open: &Open, k: usize) {
-        let Some(source) = open.project.meta.libraries.get(k).cloned() else {
+    /// Start syncing source `k` (a git clone or fetch) off the window thread; the app reports
+    /// its outcome, here or on the main window's message line once this window is closed.
+    pub fn start_sync(&mut self, open: &Open, k: usize, syncs: &mut Syncs) {
+        let Some(source) = open.project.meta.libraries.get(k) else {
             return;
         };
-        let dir = open.dir.clone();
-        let (tx, rx) = mpsc::channel();
-        self.message = format!("Syncing {}…", source.name);
-        self.sync = Some((source.name.clone(), rx));
-        std::thread::spawn(move || {
-            let _ = tx.send(wc_library::sync_source(&dir, &source).map_err(|e| e.to_string()));
-        });
+        self.message = match syncs.start(&open.dir, source) {
+            Ok(()) => format!("Syncing {}…", source.name),
+            Err(e) => e,
+        };
     }
 
     /// The Add source form as a source.
@@ -361,7 +427,7 @@ impl LibraryManager {
         }
     }
 
-    fn sources_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+    fn sources_tab(&mut self, ui: &mut egui::Ui, open: &mut Open, syncs: &mut Syncs) {
         let faint = Theme::of(ui.ctx()).faint;
         ui.label(RichText::new(ORDER_NOTE).color(faint));
         ui.add_space(4.0);
@@ -405,7 +471,7 @@ impl LibraryManager {
                         }
                         if s.kind == "git"
                             && ui
-                                .add_enabled(self.sync.is_none(), egui::Button::new("Sync"))
+                                .add_enabled(!syncs.running(&s.name), egui::Button::new("Sync"))
                                 .on_hover_text("Clone or fetch this git source into the local cache")
                                 .clicked()
                         {
@@ -428,7 +494,7 @@ impl LibraryManager {
             Some((_, "up" | "down" | "remove")) if self.shared => self.message = SHARED_NOTE.into(),
             Some((k, "up")) => move_source(open, k, true),
             Some((k, "down")) => move_source(open, k, false),
-            Some((k, "sync")) => self.start_sync(open, k),
+            Some((k, "sync")) => self.start_sync(open, k, syncs),
             Some((k, "remove")) => {
                 let name = sources.get(k).map(|s| s.name.clone()).unwrap_or_default();
                 remove_source(open, k);
@@ -691,11 +757,12 @@ mod tests {
 
     /// The texts a frame of the window paints (two frames, so the layout has settled).
     fn texts(ctx: &egui::Context, m: &mut LibraryManager, o: &mut Open) -> Vec<String> {
+        let mut syncs = Syncs::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            m.show(ctx, o);
+            m.show(ctx, o, &mut syncs);
         });
         ctx.run(egui::RawInput::default(), |ctx| {
-            m.show(ctx, o);
+            m.show(ctx, o, &mut syncs);
         })
         .shapes
         .into_iter()
@@ -848,11 +915,9 @@ mod tests {
         m.category = "My relays".into();
         m.apply(&mut o, "my.coil", Change::Category);
         assert_eq!(o.symbols.get("my.coil").map(|s| s.category.as_str()), Some("My relays"));
-        let file = wc_core::store::read_vendored_symbol(&o.dir, "my.coil").map_err(|e| e.to_string())?;
-        assert_eq!(file.category, "My relays");
         assert_eq!(
             o.project.lock.symbols.get("my.coil").map(|e| e.hash.clone()),
-            Some(file.hash())
+            o.symbols.get("my.coil").map(|s| s.hash())
         );
 
         // Used on page 2: not deleted, and the page is named.
@@ -984,6 +1049,112 @@ mod tests {
         whole_on_disk(&dir)?;
         let saved = wc_core::store::load(&dir).map_err(|e| e.to_string())?;
         assert!(saved.lock.symbols.contains_key("wc.coil"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_category_reaches_the_symbol_file_only_with_the_save() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        assert_eq!(o.symbols.get("wc.coil").map(|s| s.category.as_str()), Some("My relays"));
+        // Not saved yet: the file is still the version the saved lock pins.
+        assert_eq!(read(&o.dir)?, before);
+        whole_on_disk(&o.dir)?;
+        // Saved: the file and the lock both have the new version.
+        o.save()?;
+        let after = read(&o.dir)?;
+        assert_eq!(after.category, "My relays");
+        assert_eq!(
+            o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
+            Some(after.hash())
+        );
+        whole_on_disk(&o.dir)?;
+
+        // Another category, then Don't save: the project as last saved opens whole.
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
+    fn a_copy_a_library_sources_part_names_is_not_renamed_while_no_source_has_the_symbol() -> Result<(), String> {
+        let (tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        // my.coil is only the project's: no library source has a symbol with that id.
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, "Renamed wc.coil to my.coil.");
+        // A library source's part names it.
+        let lib = wc_library::Library::open(&o.dir, &o.project).map_err(|e| e.to_string())?;
+        let Some(any) = lib.index(ItemKind::Part).keys().next().cloned() else {
+            unreachable!("the starter library has parts")
+        };
+        let (mut part, _) = lib.part(&any).map_err(|e| e.to_string())?;
+        part.id = "shop.relay".into();
+        part.symbol = Some("my.coil".into());
+        let shop = tmp.path().join("shop");
+        std::fs::create_dir_all(shop.join("symbols")).map_err(|e| e.to_string())?;
+        wc_library::write_part(&shop, &part).map_err(|e| e.to_string())?;
+        m.new_name = "shop".into();
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        assert!(m.message.starts_with("Added shop"), "{}", m.message);
+
+        m.rename = "your.coil".into();
+        m.apply(&mut o, "my.coil", Change::Rename);
+        assert!(
+            m.message.contains("part shop.relay of library shop names it"),
+            "{}",
+            m.message
+        );
+        assert!(o.project.lock.symbols.contains_key("my.coil"));
+        assert!(!o.project.lock.symbols.contains_key("your.coil"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_sync_of_a_source_is_refused_while_one_runs() -> Result<(), String> {
+        let mut syncs = Syncs::default();
+        let (go, wait) = mpsc::channel::<()>();
+        let dir = PathBuf::from("project");
+        syncs.start_with("shop", dir.clone(), move || {
+            let _ = wait.recv();
+            Ok("shop: updated".into())
+        })?;
+        assert!(syncs.running("shop"));
+        // The same source (in any letter case, as its cache folder) does not start again.
+        let again = syncs.start_with("SHOP", dir.clone(), || Ok(String::new()));
+        assert!(again.is_err_and(|e| e.contains("syncing already")));
+        assert!(syncs.poll().is_empty());
+        let _ = go.send(());
+        let mut done = Vec::new();
+        for _ in 0..500 {
+            done = syncs.poll();
+            if !done.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            done,
+            [SyncDone {
+                dir,
+                message: "Synced: shop: updated".into(),
+                ok: true
+            }]
+        );
+        assert!(!syncs.running("shop"));
         Ok(())
     }
 

@@ -150,6 +150,40 @@ fn git_source_clones_then_updates() -> Result<()> {
 }
 
 #[test]
+fn a_git_sync_is_refused_while_another_sync_of_the_source_holds_its_lock() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(io)?;
+    let upstream = tmp.path().join("upstream");
+    let cache = tmp.path().join("cache");
+    std::fs::create_dir(&upstream).map_err(io)?;
+    run_git(&upstream, &["init", "-q", "-b", "main"])?;
+    commit_file(&upstream, "v1")?;
+    let loc = upstream.to_string_lossy().into_owned();
+    let shop = src("shop", "git", &loc, None);
+
+    // Another sync (the app's or `lib sync`'s, here this test) holds the source's lock: the
+    // sync is refused with a message saying why, and nothing is cloned.
+    let held = lock_git_cache("shop", Some(&cache))?;
+    let (name, message) = source_message(sync_one_in(tmp.path(), &shop, Some(&cache)));
+    assert_eq!(name, "shop");
+    assert!(message.contains("another sync of this source is running"), "{message}");
+    assert!(!cache.join("git/shop").exists());
+    // Another source is not held up by it.
+    let other = src("other", "git", &loc, None);
+    assert_eq!(
+        sync_one_in(tmp.path(), &other, Some(&cache))?,
+        format!("other: cloned {loc}")
+    );
+
+    // Once that sync is done, the source syncs, and lets go of the lock again when done.
+    drop(held);
+    let first = sync_one_in(tmp.path(), &shop, Some(&cache)).map_err(|e| format!("{e:?}"));
+    assert_eq!(first, Ok(format!("shop: cloned {loc}")));
+    let again = sync_one_in(tmp.path(), &shop, Some(&cache)).map_err(|e| format!("{e:?}"));
+    assert_eq!(again, Ok(format!("shop: updated from {loc}")));
+    Ok(())
+}
+
+#[test]
 fn git_source_follows_a_changed_location() -> Result<()> {
     let tmp = tempfile::tempdir().map_err(io)?;
     let cache = tmp.path().join("cache");
