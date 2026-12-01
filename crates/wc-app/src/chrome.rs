@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2};
 
-use crate::actions::{Action, RIBBON, TOOLBAR};
+use crate::actions::{Action, HOME_TAB, RIBBON, TOOLBAR};
 use crate::icons;
 use crate::prefs::Chrome;
 use crate::theme::Theme;
@@ -53,164 +53,216 @@ impl ChromeState {
     /// does not have (an edited or older file) opens the first one, not an empty ribbon.
     pub fn with_ribbon_tab(ribbon_tab: usize) -> Self {
         Self {
-            ribbon_tab: if ribbon_tab < RIBBON.len() { ribbon_tab } else { 0 },
+            ribbon_tab: if ribbon_tab < RIBBON.len() { ribbon_tab } else { HOME_TAB },
             open_recent: None,
         }
     }
 }
 
-const MENUS: &[(&str, &[Option<Action>])] = &[
+/// One entry of a classic menu.
+#[derive(Clone, Copy, Debug)]
+enum Item {
+    /// A command.
+    Do(Action),
+    /// A line between two groups of entries.
+    Line,
+    /// A muted heading over the group of entries under it.
+    Heading(&'static str),
+    /// A submenu.
+    Sub(&'static str, &'static [Item]),
+}
+
+use Item::{Do, Heading, Line, Sub};
+
+/// File > Import, grouped by what comes in (#2055).
+const IMPORT_MENU: &[Item] = &[
+    Heading("Projects and drawings"),
+    Do(Action::ImportEplan),
+    Do(Action::ImportSwe),
+    Do(Action::ImportArchive),
+    Do(Action::ImportPageDwg),
+    Do(Action::ImportPageDxf),
+    Do(Action::ImportPdf),
+    Do(Action::ImportAml),
+    Line,
+    Heading("Libraries and parts"),
+    Do(Action::ImportSweLibrary),
+    Do(Action::ImportPartsEdz),
+    Do(Action::ImportPartsBmecat),
+    Do(Action::ImportPartsCsv),
+    Line,
+    Heading("Data"),
+    Do(Action::ImportPlcCsv),
+    Do(Action::ImportWagoConfigurator),
+];
+
+/// File > Export, grouped by what goes out (#2055).
+const EXPORT_MENU: &[Item] = &[
+    Heading("Documents"),
+    Do(Action::ExportPdf),
+    Do(Action::ExportDrawings),
+    Line,
+    Heading("Data"),
+    Do(Action::ExportAml),
+    Do(Action::ExportCutList),
+    Do(Action::ExportWagoMarking),
+    Do(Action::ExportWagoConfigurator),
+];
+
+const MENUS: &[(&str, &[Item])] = &[
     (
         "File",
         &[
-            Some(Action::NewProject),
-            Some(Action::Open),
-            Some(Action::OpenRecent),
-            Some(Action::OpenArchive),
-            Some(Action::Save),
-            Some(Action::SaveAs),
-            Some(Action::CloseProject),
-            None,
-            Some(Action::ProjectProps),
-            Some(Action::Translations),
-            None,
-            Some(Action::Check),
-            Some(Action::LiveCheck),
-            Some(Action::Reports),
-            Some(Action::PlcRacks),
-            Some(Action::ExportPdf),
-            Some(Action::ExportDrawings),
-            Some(Action::ExportAml),
-            Some(Action::ExportWagoMarking),
-            Some(Action::ExportWagoConfigurator),
-            Some(Action::ExportCutList),
-            Some(Action::ImportWagoConfigurator),
-            None,
-            Some(Action::ImportEplan),
-            Some(Action::ImportSwe),
-            Some(Action::ImportSweLibrary),
-            Some(Action::ImportAml),
-            Some(Action::ImportPageDwg),
-            Some(Action::ImportPageDxf),
-            Some(Action::ImportPlcCsv),
-            Some(Action::ImportPdf),
-            Some(Action::ImportArchive),
-            Some(Action::ImportPartsEdz),
-            Some(Action::ImportPartsBmecat),
-            Some(Action::ImportPartsCsv),
-            None,
-            Some(Action::Exit),
+            Do(Action::NewProject),
+            Do(Action::Open),
+            Do(Action::OpenArchive),
+            Do(Action::OpenRecent),
+            Do(Action::Save),
+            Do(Action::SaveAs),
+            Do(Action::CloseProject),
+            Line,
+            Sub("Import", IMPORT_MENU),
+            Sub("Export", EXPORT_MENU),
+            Line,
+            Do(Action::ProjectProps),
+            Do(Action::Translations),
+            Line,
+            Do(Action::Exit),
         ],
     ),
     (
         "Edit",
         &[
-            Some(Action::Undo),
-            Some(Action::Redo),
-            None,
-            Some(Action::Cut),
-            Some(Action::Copy),
-            Some(Action::Paste),
-            Some(Action::Duplicate),
-            Some(Action::SelectAll),
-            Some(Action::Find),
-            None,
-            Some(Action::Rotate),
-            Some(Action::Mirror),
-            Some(Action::Delete),
-            None,
-            Some(Action::NumberWires),
-            Some(Action::PotentialSpecs),
-            Some(Action::TerminalStrips),
+            Do(Action::Undo),
+            Do(Action::Redo),
+            Line,
+            Do(Action::Cut),
+            Do(Action::Copy),
+            Do(Action::Paste),
+            Do(Action::Duplicate),
+            Do(Action::SelectAll),
+            Line,
+            Do(Action::Rotate),
+            Do(Action::Mirror),
+            Do(Action::Delete),
         ],
     ),
     (
         "Insert",
         &[
-            Some(Action::Select),
-            Some(Action::PlaceSymbol),
-            Some(Action::DrawWire),
-            Some(Action::ToggleAutoWire),
-            None,
-            Some(Action::InsertMacro),
-            Some(Action::SaveMacro),
+            Do(Action::Select),
+            Do(Action::PlaceSymbol),
+            Do(Action::DrawWire),
+            Do(Action::ToggleAutoWire),
+            Line,
+            Do(Action::InsertMacro),
+            Do(Action::SaveMacro),
         ],
     ),
     (
         "Page",
         &[
-            Some(Action::AddPage),
-            Some(Action::CoverPage),
-            Some(Action::PageTemplate),
-            Some(Action::DuplicatePage),
-            Some(Action::SavePageMacro),
-            Some(Action::PageProps),
-            Some(Action::RenumberPages),
-            None,
-            Some(Action::PageUp),
-            Some(Action::PageDown),
-            None,
-            Some(Action::PrevPage),
-            Some(Action::NextPage),
-            None,
-            Some(Action::DeletePage),
-            None,
-            Some(Action::NewPanel),
-            Some(Action::NewDoorPanel),
-            Some(Action::ArrangePanel),
-            Some(Action::CopyPanel),
-            Some(Action::DeletePanel),
+            Do(Action::AddPage),
+            Do(Action::CoverPage),
+            Do(Action::PageTemplate),
+            Do(Action::DuplicatePage),
+            Do(Action::SavePageMacro),
+            Do(Action::PageProps),
+            Do(Action::RenumberPages),
+            Line,
+            Do(Action::PageUp),
+            Do(Action::PageDown),
+            Line,
+            Do(Action::PrevPage),
+            Do(Action::NextPage),
+            Line,
+            Do(Action::DeletePage),
+            Line,
+            Do(Action::NewPanel),
+            Do(Action::NewDoorPanel),
+            Do(Action::ArrangePanel),
+            Do(Action::CopyPanel),
+            Do(Action::DeletePanel),
         ],
     ),
     (
         "View",
         &[
-            Some(Action::ZoomIn),
-            Some(Action::ZoomOut),
-            Some(Action::ZoomFit),
-            None,
-            Some(Action::ToggleGrid),
-            Some(Action::Layers),
-            Some(Action::ToggleChrome),
-            Some(Action::ToggleTheme),
-            None,
-            Some(Action::Assistant),
+            Do(Action::ZoomIn),
+            Do(Action::ZoomOut),
+            Do(Action::ZoomFit),
+            Line,
+            Do(Action::ToggleGrid),
+            Do(Action::Layers),
+            Do(Action::ToggleChrome),
+            Do(Action::ToggleTheme),
+            Line,
+            Do(Action::Assistant),
         ],
     ),
     (
         "Library",
         &[
-            Some(Action::LibraryStatus),
-            Some(Action::LibraryUpdate),
-            None,
-            Some(Action::NewSymbol),
-            Some(Action::EditSymbol),
-            Some(Action::ImportSymbols),
+            Do(Action::LibraryStatus),
+            Do(Action::LibraryUpdate),
+            Line,
+            Do(Action::NewSymbol),
+            Do(Action::EditSymbol),
+            Do(Action::ImportSymbols),
+        ],
+    ),
+    (
+        "Tools",
+        &[
+            Do(Action::Check),
+            Do(Action::LiveCheck),
+            Line,
+            Do(Action::Reports),
+            Do(Action::PlcRacks),
+            Line,
+            Do(Action::NumberWires),
+            Do(Action::TerminalStrips),
+            Do(Action::PotentialSpecs),
+            Line,
+            Do(Action::Find),
         ],
     ),
     (
         "Versions",
         &[
-            Some(Action::Commit),
-            Some(Action::NewBranch),
-            Some(Action::History),
-            None,
-            Some(Action::CommentTool),
-            Some(Action::PageHistory),
-            None,
-            Some(Action::ShareSession),
-            Some(Action::JoinSession),
+            Do(Action::Commit),
+            Do(Action::NewBranch),
+            Do(Action::History),
+            Line,
+            Do(Action::CommentTool),
+            Do(Action::PageHistory),
+            Line,
+            Do(Action::ShareSession),
+            Do(Action::JoinSession),
         ],
     ),
     (
         "Help",
         &[
-            Some(Action::ReportProblem),
-            Some(Action::RequestFunction),
-            Some(Action::ReportMissing),
+            Do(Action::ReportProblem),
+            Do(Action::RequestFunction),
+            Do(Action::ReportMissing),
         ],
     ),
 ];
+
+/// Every command in the menu entries `items`, submenus included, in menu order.
+#[cfg(test)]
+fn menu_actions(items: &[Item]) -> Vec<Action> {
+    items
+        .iter()
+        .flat_map(|i| match i {
+            Do(a) => vec![*a],
+            Sub(_, sub) => menu_actions(sub),
+            Line | Heading(_) => Vec::new(),
+        })
+        .collect()
+}
 
 /// WiringCraft's mark: a sheet corner with a wire running through two nodes.
 pub fn logo(p: &egui::Painter, rect: Rect, t: &Theme) {
@@ -275,42 +327,57 @@ pub fn menu_bar(ui: &mut egui::Ui, state: &mut ChromeState, status: &dyn Status,
         for (name, items) in MENUS {
             ui.menu_button(*name, |ui| {
                 ui.set_min_width(230.0);
-                for item in *items {
-                    match item {
-                        None => {
-                            ui.separator();
-                        }
-                        Some(Action::OpenRecent) => {
-                            let info = Action::OpenRecent.info();
-                            ui.menu_button(info.label, |ui| {
-                                ui.set_min_width(200.0);
-                                if let Some(d) = recent_list(ui, status.recent()) {
-                                    state.open_recent = Some(d);
-                                    ui.close_menu();
-                                }
-                            })
-                            .response
-                            .on_hover_text(tip_hint(ui.ctx().os(), info.tip));
-                        }
-                        Some(a) => {
-                            let info = a.info();
-                            let button = egui::Button::new(info.label)
-                                .shortcut_text(shortcut_hint(ui.ctx().os(), info.shortcut))
-                                .selected(status.active(*a));
-                            if ui
-                                .add_enabled(status.enabled(*a), button)
-                                .on_hover_text(tip_hint(ui.ctx().os(), info.tip))
-                                .clicked()
-                            {
-                                out.push(*a);
-                                ui.close_menu();
-                            }
-                        }
-                    }
-                }
+                menu_items(ui, items, state, status, out);
             });
         }
     });
+}
+
+/// The entries of one open menu or submenu.
+fn menu_items(ui: &mut egui::Ui, items: &[Item], state: &mut ChromeState, status: &dyn Status, out: &mut Vec<Action>) {
+    for item in items {
+        match item {
+            Line => {
+                ui.separator();
+            }
+            Heading(text) => {
+                let t = Theme::of(ui.ctx());
+                ui.add(egui::Label::new(egui::RichText::new(*text).size(10.5).color(t.muted)).selectable(false));
+            }
+            Sub(name, sub) => {
+                ui.menu_button(*name, |ui| {
+                    ui.set_min_width(230.0);
+                    menu_items(ui, sub, state, status, out);
+                });
+            }
+            Do(Action::OpenRecent) => {
+                let info = Action::OpenRecent.info();
+                ui.menu_button(info.label, |ui| {
+                    ui.set_min_width(200.0);
+                    if let Some(d) = recent_list(ui, status.recent()) {
+                        state.open_recent = Some(d);
+                        ui.close_menu();
+                    }
+                })
+                .response
+                .on_hover_text(tip_hint(ui.ctx().os(), info.tip));
+            }
+            Do(a) => {
+                let info = a.info();
+                let button = egui::Button::new(info.label)
+                    .shortcut_text(shortcut_hint(ui.ctx().os(), info.shortcut))
+                    .selected(status.active(*a));
+                if ui
+                    .add_enabled(status.enabled(*a), button)
+                    .on_hover_text(tip_hint(ui.ctx().os(), info.tip))
+                    .clicked()
+                {
+                    out.push(*a);
+                    ui.close_menu();
+                }
+            }
+        }
+    }
 }
 
 /// A square icon button. Returns true when clicked.
@@ -743,15 +810,15 @@ mod tests {
         (rects, out)
     }
 
-    /// The Start tab's buttons, in the order the ribbon lays them out.
+    /// The Home tab's buttons, in the order the ribbon lays them out.
     fn start_order() -> Vec<Action> {
-        RIBBON[0].1.iter().flat_map(|(_, a)| a.iter().copied()).collect()
+        RIBBON[HOME_TAB].1.iter().flat_map(|(_, a)| a.iter().copied()).collect()
     }
 
-    /// Where Undo is among the Start tab's buttons.
+    /// Where Undo is among the Home tab's buttons.
     fn undo_index() -> usize {
         let at = start_order().iter().position(|a| *a == Action::Undo);
-        assert!(at.is_some(), "the Start tab has no Undo");
+        assert!(at.is_some(), "the Home tab has no Undo");
         at.unwrap_or_default()
     }
 
@@ -787,14 +854,14 @@ mod tests {
 
     /// The button at the other width where Undo is at `from`, if another one is there.
     fn other_where_undo_was(from: f32, to: f32) -> Option<Action> {
-        let at = ribbon_icons(0, from).get(undo_index())?.center();
-        let there = ribbon_icons(0, to).iter().position(|r| r.contains(at))?;
+        let at = ribbon_icons(HOME_TAB, from).get(undo_index())?.center();
+        let there = ribbon_icons(HOME_TAB, to).iter().position(|r| r.contains(at))?;
         start_order().get(there).copied().filter(|a| *a != Action::Undo)
     }
 
     /// The first window width in `widths` (stepped by 10 points) where widening by 10 points
     /// puts another button where Undo was. Found rather than fixed, so a new button on the
-    /// Start tab does not break the tests that need such a pair.
+    /// Home tab does not break the tests that need such a pair.
     fn undo_moving_width(widths: std::ops::Range<u32>) -> Option<f32> {
         widths
             .step_by(10)
@@ -873,9 +940,10 @@ mod tests {
             })
         };
         assert!(painted_name(&out).is_none(), "the list is closed at first");
-        let at = start_order().iter().position(|a| *a == Action::OpenRecent);
+        let file: Vec<Action> = RIBBON[0].1.iter().flat_map(|(_, a)| a.iter().copied()).collect();
+        let at = file.iter().position(|a| *a == Action::OpenRecent);
         let Some(button) = at.and_then(|i| rects.get(i)) else {
-            unreachable!("the Start tab has no Recent projects button")
+            unreachable!("the File tab has no Recent projects button")
         };
         let mut shown = None;
         for events in click(button.center()) {
@@ -930,7 +998,7 @@ mod tests {
         let small = small.unwrap_or(740.0);
         // Widened and narrowed.
         for (from, to) in [(narrow, wide), (small, small + 10.0), (small + 10.0, small)] {
-            let at = ribbon_icons(0, from)[undo].center();
+            let at = ribbon_icons(HOME_TAB, from)[undo].center();
             // At the other width another button sits where Undo was.
             let there = other_where_undo_was(from, to);
             assert!(
@@ -945,7 +1013,7 @@ mod tests {
             };
             let press_then_release_at = |width| {
                 ribbon_frames(
-                    0,
+                    HOME_TAB,
                     &[
                         (from, Vec::new()),
                         (from, vec![egui::Event::PointerMoved(at)]),
@@ -967,9 +1035,9 @@ mod tests {
     fn a_ribbon_release_counts_where_it_happened_not_where_the_pointer_went_after() {
         let undo = undo_index();
         let (narrow, wide) = undo_moving_widths();
-        let at = ribbon_icons(0, narrow)[undo].center();
-        let now = ribbon_icons(0, wide)[undo].center();
-        assert!(!ribbon_icons(0, wide)[undo].contains(at), "Undo moved");
+        let at = ribbon_icons(HOME_TAB, narrow)[undo].center();
+        let now = ribbon_icons(HOME_TAB, wide)[undo].center();
+        assert!(!ribbon_icons(HOME_TAB, wide)[undo].contains(at), "Undo moved");
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -978,7 +1046,7 @@ mod tests {
         };
         // Released where Undo was, then moved over where it is now, in the same frame.
         let (_, out) = ribbon_frames(
-            0,
+            HOME_TAB,
             &[
                 (narrow, Vec::new()),
                 (narrow, vec![egui::Event::PointerMoved(at)]),
@@ -993,7 +1061,7 @@ mod tests {
     fn enter_on_a_focused_ribbon_button_counts_beside_a_cancelled_press() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState::with_ribbon_tab(0);
+        let mut state = ChromeState::with_ribbon_tab(HOME_TAB);
         let mut out = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let rects = ribbon_frame(&ctx, &mut state, 1210.0, Vec::new(), &mut out);
@@ -1050,7 +1118,7 @@ mod tests {
     fn a_tab_and_enter_beside_a_release_off_the_button_do_not_count_as_its_click() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState::with_ribbon_tab(0);
+        let mut state = ChromeState::with_ribbon_tab(HOME_TAB);
         let mut out = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let (narrow, wide) = undo_moving_widths();
@@ -1093,8 +1161,8 @@ mod tests {
     fn a_ribbon_click_is_judged_by_the_release_that_made_it() {
         let undo = undo_index();
         let (narrow, wide) = undo_moving_widths();
-        let at = ribbon_icons(0, narrow)[undo].center();
-        let now = ribbon_icons(0, wide)[undo].center();
+        let at = ribbon_icons(HOME_TAB, narrow)[undo].center();
+        let now = ribbon_icons(HOME_TAB, wide)[undo].center();
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -1104,7 +1172,7 @@ mod tests {
         // Released where Undo was (the click), then pressed again and released over where it
         // is now, all in one frame: the first release is off Undo.
         let (_, out) = ribbon_frames(
-            0,
+            HOME_TAB,
             &[
                 (narrow, Vec::new()),
                 (narrow, vec![egui::Event::PointerMoved(at)]),
@@ -1127,7 +1195,7 @@ mod tests {
     fn a_focused_ribbon_button_keeps_its_focus_when_the_groups_move() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState::with_ribbon_tab(0);
+        let mut state = ChromeState::with_ribbon_tab(HOME_TAB);
         let mut out = Vec::new();
         let mut frame = |width: f32, events: Vec<egui::Event>, out: &mut Vec<Action>| {
             ribbon_frame(&ctx, &mut state, width, events, out);
@@ -1224,8 +1292,8 @@ mod tests {
             ChromeState::with_ribbon_tab(RIBBON.len() - 1).ribbon_tab,
             RIBBON.len() - 1
         );
-        assert_eq!(ChromeState::with_ribbon_tab(RIBBON.len()).ribbon_tab, 0);
-        assert_eq!(ChromeState::with_ribbon_tab(usize::MAX).ribbon_tab, 0);
+        assert_eq!(ChromeState::with_ribbon_tab(RIBBON.len()).ribbon_tab, HOME_TAB);
+        assert_eq!(ChromeState::with_ribbon_tab(usize::MAX).ribbon_tab, HOME_TAB);
     }
 
     #[test]
@@ -1245,17 +1313,17 @@ mod tests {
                 }
             }
         }
-        // The Start tab takes more than one row at that width, and one row in a wide window.
-        let start = ribbon_icons(0, 900.0);
+        // The Home tab takes more than one row at that width, and one row in a wide window.
+        let start = ribbon_icons(HOME_TAB, 900.0);
         assert!(start.iter().any(|r| r.top() > start[0].bottom()), "wraps at 900");
-        let wide = ribbon_icons(0, 3200.0);
+        let wide = ribbon_icons(HOME_TAB, 3200.0);
         assert!(
             wide.iter().all(|r| (r.center().y - wide[0].center().y).abs() < 1.0),
             "one row"
         );
         // Even a window narrower than the widest group keeps that group's buttons on screen.
-        let narrow = ribbon_icons(0, 400.0);
-        assert_eq!(narrow.len(), RIBBON[0].1.iter().map(|(_, a)| a.len()).sum::<usize>());
+        let narrow = ribbon_icons(HOME_TAB, 400.0);
+        assert_eq!(narrow.len(), RIBBON[HOME_TAB].1.iter().map(|(_, a)| a.len()).sum::<usize>());
         for r in narrow {
             assert!(r.left() >= 0.0 && r.right() <= 400.0, "{r:?}");
         }
@@ -1282,6 +1350,204 @@ mod tests {
             wide.iter().all(|r| (r.center().y - wide[1].center().y).abs() < 1.0),
             "one row"
         );
+    }
+
+    /// The entries of classic menu `name`.
+    fn menu(name: &str) -> &'static [Item] {
+        let found = MENUS.iter().find(|(n, _)| *n == name);
+        let Some((_, items)) = found else {
+            unreachable!("no {name} menu")
+        };
+        items
+    }
+
+    /// The commands of submenu `name` in `items`.
+    fn submenu(items: &[Item], name: &str) -> Vec<Action> {
+        let found = items.iter().find_map(|i| match i {
+            Sub(n, sub) if *n == name => Some(menu_actions(sub)),
+            _ => None,
+        });
+        let Some(sub) = found else {
+            unreachable!("no {name} submenu")
+        };
+        sub
+    }
+
+    /// File holds the project commands, Import and Export submenus and Exit; the imports and
+    /// exports are no longer one long list in it (#2055).
+    #[test]
+    fn the_file_menu_groups_the_imports_and_exports_into_submenus() {
+        use Action as A;
+        let file = menu("File");
+        let top: Vec<Action> = file
+            .iter()
+            .filter_map(|i| match i {
+                Do(a) => Some(*a),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            top,
+            [
+                A::NewProject,
+                A::Open,
+                A::OpenArchive,
+                A::OpenRecent,
+                A::Save,
+                A::SaveAs,
+                A::CloseProject,
+                A::ProjectProps,
+                A::Translations,
+                A::Exit
+            ]
+        );
+        assert_eq!(
+            submenu(file, "Import"),
+            [
+                A::ImportEplan,
+                A::ImportSwe,
+                A::ImportArchive,
+                A::ImportPageDwg,
+                A::ImportPageDxf,
+                A::ImportPdf,
+                A::ImportAml,
+                A::ImportSweLibrary,
+                A::ImportPartsEdz,
+                A::ImportPartsBmecat,
+                A::ImportPartsCsv,
+                A::ImportPlcCsv,
+                A::ImportWagoConfigurator
+            ]
+        );
+        assert_eq!(
+            submenu(file, "Export"),
+            [
+                A::ExportPdf,
+                A::ExportDrawings,
+                A::ExportAml,
+                A::ExportCutList,
+                A::ExportWagoMarking,
+                A::ExportWagoConfigurator
+            ]
+        );
+        // Tools sits between Library and Help, with the project-wide commands.
+        let names: Vec<&str> = MENUS.iter().map(|(n, _)| *n).collect();
+        let at = |n: &str| names.iter().position(|m| *m == n);
+        assert!(at("Library") < at("Tools") && at("Tools") < at("Help"), "{names:?}");
+        assert_eq!(
+            menu_actions(menu("Tools")),
+            [
+                A::Check,
+                A::LiveCheck,
+                A::Reports,
+                A::PlcRacks,
+                A::NumberWires,
+                A::TerminalStrips,
+                A::PotentialSpecs,
+                A::Find
+            ]
+        );
+    }
+
+    /// Each command has one place in the menus and one on the ribbon, and the ribbon's File and
+    /// Tools tabs hold what the File menu (less the imports) and the Tools menu do (#2031).
+    #[test]
+    fn every_menu_command_has_one_place_in_each_layout() {
+        let in_menus: Vec<Action> = MENUS.iter().flat_map(|(_, items)| menu_actions(items)).collect();
+        let on_ribbon: Vec<Action> = RIBBON
+            .iter()
+            .flat_map(|(_, groups)| groups.iter().flat_map(|(_, a)| a.iter().copied()))
+            .collect();
+        for (list, what) in [(&in_menus, "the menus"), (&on_ribbon, "the ribbon")] {
+            for (i, a) in list.iter().enumerate() {
+                assert!(!list[i + 1..].contains(a), "{a:?} twice in {what}");
+            }
+        }
+        for a in &in_menus {
+            assert!(on_ribbon.contains(a), "{a:?} is in the menus but not on the ribbon");
+        }
+        let tab = |name: &str| -> Vec<Action> {
+            let found = RIBBON.iter().find(|(n, _)| *n == name);
+            let Some((_, groups)) = found else {
+                unreachable!("no {name} tab")
+            };
+            groups.iter().flat_map(|(_, a)| a.iter().copied()).collect()
+        };
+        let names: Vec<&str> = RIBBON.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names[0], "File");
+        assert_eq!(names[HOME_TAB], "Home");
+        for t in ["View", "Library", "Tools", "Help"] {
+            assert!(names.contains(&t), "no {t} tab: {names:?}");
+        }
+        let mut file_menu = menu_actions(menu("File"));
+        file_menu.retain(|a| !submenu(menu("File"), "Import").contains(a));
+        let mut file_tab = tab("File");
+        file_menu.sort_by_key(|a| a.name());
+        file_tab.sort_by_key(|a| a.name());
+        assert_eq!(file_tab, file_menu);
+        assert_eq!(tab("Tools"), menu_actions(menu("Tools")));
+        assert_eq!(tab("Help"), menu_actions(menu("Help")));
+        assert_eq!(tab("Import"), submenu(menu("File"), "Import"));
+    }
+
+    /// Click the menu entry labelled `label` where the frame painted it, then one more frame;
+    /// returns the commands chosen.
+    fn click_menu(ctx: &egui::Context, state: &mut ChromeState, label: &str) -> Vec<Action> {
+        let frame = |state: &mut ChromeState, events: Vec<egui::Event>, out: &mut Vec<Action>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1400.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::TopBottomPanel::top("menus").show(ctx, |ui| menu_bar(ui, state, &AllOn, out));
+            })
+        };
+        let mut out = Vec::new();
+        let painted = frame(state, Vec::new(), &mut out);
+        let at = painted.shapes.iter().rev().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let Some(at) = at else {
+            unreachable!("no {label} painted")
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+            Vec::new(),
+        ] {
+            let _ = frame(state, events, &mut out);
+        }
+        out
+    }
+
+    /// The new menu paths work as a person clicks them: File > Import > EPLAN project,
+    /// File > Export > PDF and Tools > Number wires.
+    #[test]
+    fn the_import_export_and_tools_entries_are_clicked_by_their_menu_path() {
+        for (path, want) in [
+            (&["File", "Import", "EPLAN project"][..], Action::ImportEplan),
+            (&["File", "Export", "PDF"][..], Action::ExportPdf),
+            (&["Tools", "Number wires"][..], Action::NumberWires),
+        ] {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+            let mut state = ChromeState::default();
+            let mut out = Vec::new();
+            for label in path {
+                out.extend(click_menu(&ctx, &mut state, label));
+            }
+            assert_eq!(out, [want], "{path:?}");
+        }
     }
 
     #[test]
