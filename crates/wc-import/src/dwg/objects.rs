@@ -44,6 +44,9 @@ pub const MAX_OBJECTS: usize = 4_000_000;
 pub const DAMAGED: &str = "damaged objects";
 /// A polyline left out because one of its vertices could not be read.
 pub const BROKEN_POLYLINE: &str = "POLYLINE (a vertex damaged)";
+/// An AutoCAD 2000 polyline whose chain of vertices (each vertex naming the next one) is broken
+/// or loops: its vertices are drawn in handle order, which can put its corners out of order.
+pub const UNCHAINED_POLYLINE: &str = "POLYLINE (vertex chain broken, vertices in handle order)";
 
 /// The skipped-count key for a class section that could not be read: custom entities (types 500
 /// and up) are then not named or counted.
@@ -410,8 +413,10 @@ struct Item {
     entity: Entity,
     /// The block an INSERT shows.
     block: Option<u64>,
-    /// The vertices a POLYLINE owns, in their order.
+    /// The vertices a POLYLINE owns, in their order (from 2004 on).
     vertices: Vec<u64>,
+    /// The first and last vertex of an AutoCAD 2000 POLYLINE, which lists no others.
+    ends: Option<Ends>,
 }
 
 /// What the objects of a file hold, before the entities are put in their blocks.
@@ -428,6 +433,9 @@ struct Decoded {
     layers: HashMap<u64, String>,
     /// Invisible entities, whose vertices and attributes are left out with them.
     hidden: HashSet<u64>,
+    /// The next entity after each AutoCAD 2000 vertex, by the vertex's handle: the chain a
+    /// polyline's vertices are drawn in.
+    next: HashMap<u64, u64>,
 }
 
 const BLOCK_HEADER: u16 = 49;
@@ -885,6 +893,10 @@ fn decode(
         return Ok(());
     };
     let common = entity_common(&mut o)?;
+    // Kept before an invisible or control vertex is left out, so the chain runs past it.
+    if let (10 | 11, Some(next)) = (o.kind, common.next) {
+        out.next.insert(handle, next);
+    }
     if common.invisible {
         out.hidden.insert(handle);
         return Ok(());
@@ -892,6 +904,7 @@ fn decode(
     let mut e = Codes::default();
     let mut block = None;
     let mut vertices = Vec::new();
+    let mut ends = None;
     match o.kind {
         1..=3 => {
             if !text(&mut o, &mut e)? {
@@ -945,13 +958,13 @@ fn decode(
             o.data.bd()?;
             let (_, _, z) = o.data.be()?;
             e.i(70, i64::from(flags & 1)).f(230, z);
-            vertices = owned(&mut o)?;
+            (vertices, ends) = owned(&mut o)?;
         }
         16 => {
             o.data.rc()?;
             let flags = o.data.rc()?;
             e.i(70, i64::from(flags & 1));
-            vertices = owned(&mut o)?;
+            (vertices, ends) = owned(&mut o)?;
         }
         17 | 18 => {
             let (x, y, _) = o.data.bd3()?;
@@ -1012,17 +1025,23 @@ fn decode(
         },
         block,
         vertices,
+        ends,
     });
     Ok(())
 }
 
+/// The first and last vertex an AutoCAD 2000 POLYLINE names.
+type Ends = (u64, u64);
+
 /// The objects a POLYLINE owns (its vertices), in order: a count in the data, their handles in
-/// the handle stream.
-fn owned(o: &mut Object) -> Result<Vec<u64>> {
-    // Up to 2000 a polyline names only its first and last vertex (specification): its vertices
-    // are then taken in handle order, as for a polyline that lists none.
+/// the handle stream. Up to 2000 a polyline names only its first and last vertex
+/// (specification), given as the second value: its vertices are then drawn along the chain of
+/// next-entity handles from the first to the last.
+fn owned(o: &mut Object) -> Result<(Vec<u64>, Option<Ends>)> {
     if o.version < Version::R2004 {
-        return Ok(Vec::new());
+        let first = o.handle_ref()?;
+        let last = o.handle_ref()?;
+        return Ok((Vec::new(), Some((first, last))));
     }
     let n = o.data.bl()?;
     let mut out = Vec::new();
@@ -1030,7 +1049,37 @@ fn owned(o: &mut Object) -> Result<Vec<u64>> {
         // Each handle takes at least a byte, so a damaged count ends with the stream.
         out.push(o.handle_ref()?);
     }
-    Ok(out)
+    Ok((out, None))
+}
+
+/// The vertices of an AutoCAD 2000 polyline from `first` to `last` along the next-entity chain,
+/// with the hidden ones (invisible, spline control points) passed over. `None` when the chain
+/// leaves the polyline's vertices, ends early or loops.
+fn chained<'a>(
+    (first, last): Ends,
+    by_handle: &HashMap<u64, &'a Item>,
+    next: &HashMap<u64, u64>,
+    hidden: &HashSet<u64>,
+) -> Option<Vec<&'a Item>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut at = first;
+    // Each step is a new vertex with a next handle, so the walk ends; the cap says so too.
+    for _ in 0..=next.len() {
+        if !seen.insert(at) {
+            return None;
+        }
+        match by_handle.get(&at) {
+            Some(v) => out.push(*v),
+            None if hidden.contains(&at) && next.contains_key(&at) => {}
+            None => return None,
+        }
+        if at == last {
+            return Some(out);
+        }
+        at = *next.get(&at)?;
+    }
+    None
 }
 
 /// Group codes of an entity being built.
@@ -1060,6 +1109,8 @@ struct Common {
     owner: Owner,
     layer: u64,
     invisible: bool,
+    /// The next entity's handle, up to 2000.
+    next: Option<u64>,
 }
 
 /// Read the data every entity has, from both the data and the handle streams.
@@ -1124,11 +1175,16 @@ fn entity_common(o: &mut Object) -> Result<Common> {
     if !no_xdict {
         o.handles.h()?;
     }
-    // The previous and next entity, up to 2000.
-    if !no_links {
-        o.handles.h()?;
-        o.handles.h()?;
-    }
+    // The previous and next entity, up to 2000: in the handle stream, or (the "no links" flag)
+    // the handles just before and after the entity's own.
+    let next = if !no_links {
+        o.handle_ref()?;
+        Some(o.handle_ref()?).filter(|&h| h != 0)
+    } else if r2000 {
+        o.handle.checked_add(1)
+    } else {
+        None
+    };
     // A colour from a colour book is a reference to its AcDbColor object.
     if color & 0x4000 != 0 {
         o.handles.h()?;
@@ -1152,6 +1208,7 @@ fn entity_common(o: &mut Object) -> Result<Common> {
         owner,
         layer,
         invisible,
+        next,
     })
 }
 
@@ -1374,6 +1431,7 @@ impl Decoded {
             base_errors: _,
             layers,
             hidden,
+            next,
         } = self;
         let kinds: HashMap<u64, &str> = items.iter().map(|i| (i.handle, i.entity.kind.as_str())).collect();
         // Vertices by polyline and attributes by INSERT, in handle order (a polyline then puts
@@ -1422,8 +1480,18 @@ impl Decoded {
                 "POLYLINE" => {
                     entity.kind = "LWPOLYLINE".into();
                     let vertices: Vec<&Item> = own.iter().copied().filter(|c| c.entity.kind == "VERTEX").collect();
-                    // In the order the polyline lists them; handle order when it lists none.
-                    let ordered: Vec<&Item> = if item.vertices.is_empty() {
+                    // In the order the polyline lists them; up to 2000 along the chain from its
+                    // first to its last vertex; handle order when it names none.
+                    let ordered: Vec<&Item> = if let Some(ends) = item.ends.filter(|&(first, _)| first != 0) {
+                        let by_handle: HashMap<u64, &Item> = vertices.iter().map(|v| (v.handle, *v)).collect();
+                        match chained(ends, &by_handle, &next, &hidden) {
+                            Some(chain) => chain,
+                            None => {
+                                *skipped.entry(UNCHAINED_POLYLINE.to_owned()).or_default() += 1;
+                                vertices
+                            }
+                        }
+                    } else if item.vertices.is_empty() {
                         vertices
                     } else {
                         let by_handle: HashMap<u64, &Item> = vertices.iter().map(|v| (v.handle, *v)).collect();
