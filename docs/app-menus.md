@@ -91,6 +91,10 @@ the schematic behind it.
 - ---
 - **Move page up**: swap this page's number with the one before.
 - **Move page down**: swap this page's number with the one after.
+- **New folder...**: put this page in a new folder (book) of the Pages panel; the page stays where it is. A name another folder has, letter case aside, is that folder.
+- **Move to folder**: put this page in one of the folders, or out of every folder (a blank name). It moves directly after the folder's last page, so a folder's pages stay together; the numbers stay in their places, as with Move page up / down. One undo step.
+- **Rename folder...**: rename the folder this page is in, on every page in it. A name another folder has merges the two (the pages go after that folder's pages) and the status line says "Merged into folder X".
+- Folder names are trimmed; a blank name, a line break or another control character, and `/` or `\` (kept for folders inside folders later) are refused with the reason. The cover page stays outside every folder.
 - ---
 - **Previous page**: open the page before this one.
 - **Next page**: open the page after this one.
@@ -186,7 +190,9 @@ Right-click an item on the mounting plate:
 Right-click a page in the left panel. The page is opened first.
 
 - **Cover page**: only on the cover page.
-- **Page properties**, **Duplicate page**, **Move page up**, **Move page down**, **Delete page**: as in the Page menu. Move up is greyed out on the first page, Move down on the last, and Delete when it is the only page.
+- **Page properties**, **Duplicate page**, **Move page up**, **Move page down**, **New folder...**, **Move to folder** (a submenu of the folders, No folder and New folder...), **Rename folder...**, **Delete page**: as in the Page menu. Move up is greyed out on the first page, Move down on the last, Rename folder on a page in no folder, and Delete when it is the only page.
+
+Right-click a folder's row for **Rename folder...**.
 
 Right-click a panel layout under **Panels**:
 

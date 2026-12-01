@@ -36,7 +36,9 @@ number. Only `page add` takes the id alone, and `place`, `box`, `box-edit`, `wir
 | Command | What it does |
 |---|---|
 | `page add <ID> --number <N>` | Add a page. `--title`, `--size` (default `A3`), `--overview`, `--cover`, `--graphic` |
-| `page list` | List the pages: id, number, title, symbol and wire counts, and the `cover`, `overview` or `graphic` mark |
+| `page list` | List the pages: id, number, title, symbol and wire counts, the `cover`, `overview` or `graphic` mark, and `folder <name>` for a page in a folder |
+| `page folder <ID> <FOLDER>` | Put the page in a folder (book), as the app's Pages panel groups them; `--off` takes it out again. The name is trimmed; a blank name, a line break or another control character, and `/` or `\` (kept for folders inside folders later) are refused. A name that differs from a folder's only in letter case is that folder (`power` joins `Power`). A page joining a folder that has pages moves directly after the folder's last page, and a page leaving a folder from its middle moves after the folder's pages, so a folder's pages stay together; the numbers stay in their places, as with the app's Page up / Page down. The cover page is refused |
+| `page folder-rename <FROM> <TO>` | Rename a folder on every page in it. A name another folder already has (letter case aside) merges the two: the pages go after that folder's pages and the command prints `merged into folder <name>` |
 | `page edit <ID>` | Change the `--number` and `--title`. A number another page has is refused |
 | `page copy <ID>` | Copy a page, as the app's Duplicate page does: the copy's devices get the next free tags like theirs (with their description, part and other data) and its wire numbers are cleared. `--id` (the first free `p0001`, ... if left out), `--number` (one more than the largest plain number), `--title` (the title and ` (copy)`). Prints the new page's id |
 | `page renumber` | Number the pages again in their order: `--prefix` (such as `=A1/`), then `--start` (1), `--start` + `--step` (1), ... `--from <ID>` starts at that page, and the pages before it keep their numbers. New numbers that would change the page order or repeat a kept number are refused. Prints how many pages changed |
@@ -61,6 +63,19 @@ wiringcraft-cli page list
 ```
 p0001      1      Cover (0 symbols, 0 wires), cover
 p2         2      Control (0 symbols, 0 wires)
+p3         2.1    Spare (0 symbols, 0 wires)
+```
+
+Folders group pages in the app's Pages panel and in the PDF's table of contents:
+
+```sh
+wiringcraft-cli page folder p2 Controls
+wiringcraft-cli page list
+```
+
+```
+p0001      1      Cover (0 symbols, 0 wires), cover
+p2         2      Control (0 symbols, 0 wires), folder Controls
 p3         2.1    Spare (0 symbols, 0 wires)
 ```
 

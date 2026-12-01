@@ -59,7 +59,15 @@ pull requests, or pushed with no pull request yet.
 
 ## Editing and app
 
-No open gaps are listed here.
+- **Page folders and older versions (#2033):** a page's folder is saved as a `folder` field in
+  its page file. A WiringCraft version from before folders opens such a project, but drops the
+  folders when it saves: every page lands outside every folder. There is no format version that
+  would stop an older version from saving, by design (the field is optional).
+- **Folders inside folders (#2033):** a folder holds pages only. `/` and `\` are refused in
+  folder names so they stay free for nested folders later.
+- **PDF bookmarks by folder (#2033):** the table of contents groups pages by folder, but the
+  PDF writer makes one flat bookmark per page (it has no nested bookmarks), so the bookmarks are
+  not grouped.
 
 Fixed since the first audit: wire route styles (#52), Delete in the wire right-click menu (#88),
 row letters and grid coordinates (#54), slow assistant tools off the window thread (#67),
