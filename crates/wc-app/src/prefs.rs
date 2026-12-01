@@ -351,6 +351,23 @@ fn path() -> Option<PathBuf> {
     None
 }
 
+/// The folder the saved project templates are kept in (File > Save as template).
+#[cfg(not(test))]
+pub fn templates_dir() -> Option<PathBuf> {
+    config_dir().map(|d| wc_core::base::templates_dir(&d))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the templates folder, so they never touch the person's own templates.
+    pub static TEMPLATES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub fn templates_dir() -> Option<PathBuf> {
+    TEMPLATES.with(|t| t.borrow().clone())
+}
+
 /// WiringCraft's own folder for Claude Code to start in. Never the project folder: a project
 /// from someone else could carry settings (`.npmrc`, `.claude/`) that run code when the
 /// connector or Claude Code starts there. The assistant reaches the project only through

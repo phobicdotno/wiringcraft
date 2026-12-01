@@ -50,6 +50,58 @@ use wc_core::project::PageSize;
 /// Title-block fields offered in the project properties, in this order.
 use wc_core::project::TITLE_FIELDS;
 
+/// Why there is no templates folder.
+const NO_TEMPLATES_DIR: &str = "No folder for WiringCraft's settings (HOME is not set), so no templates.";
+
+/// The saved templates in the New project form, and the one being renamed or deleted.
+#[derive(Default)]
+struct TemplatePick {
+    /// (name, folder) of each saved template.
+    list: Vec<(String, PathBuf)>,
+    /// The new name typed for the template picked.
+    rename: String,
+    /// Delete was pressed for this template: the form asks once more, naming its folder.
+    confirm_delete: Option<String>,
+}
+
+impl TemplatePick {
+    /// The templates saved in the templates folder now.
+    fn load() -> Self {
+        Self {
+            list: prefs::templates_dir()
+                .map(|d| wc_core::base::templates(&d))
+                .unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    /// The saved template the Start from field names, if it names one.
+    fn picked(&self, base: &str) -> Option<&str> {
+        self.list
+            .iter()
+            .find(|(_, p)| p.to_str() == Some(base.trim()))
+            .map(|(n, _)| n.as_str())
+    }
+
+    /// Rename the saved template `from` to `to`; Start from follows it.
+    fn rename(&mut self, base: &mut String, from: &str, to: &str) -> Result<(), String> {
+        let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
+        let new = wc_core::base::rename_template(&root, from, to.trim()).map_err(|e| e.to_string())?;
+        *self = Self::load();
+        *base = new.to_string_lossy().into_owned();
+        Ok(())
+    }
+
+    /// Delete the saved template `name`; Start from goes back to blank.
+    fn delete(&mut self, base: &mut String, name: &str) -> Result<(), String> {
+        let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
+        wc_core::base::delete_template(&root, name).map_err(|e| e.to_string())?;
+        *self = Self::load();
+        base.clear();
+        Ok(())
+    }
+}
+
 enum Dialog {
     /// Wire values by potential: one row per potential (name, then the values in
     /// [`wc_core::WireSpec::parts`] order), and whether Apply replaces values wires have.
@@ -72,6 +124,16 @@ enum Dialog {
         /// a blank project.
         base: String,
         /// Why the last Browse could not be used.
+        error: Option<String>,
+        /// The saved templates to start from, listed by name.
+        templates: TemplatePick,
+    },
+    /// File > Save as template: the name the open project is saved under in the templates
+    /// folder.
+    SaveTemplate {
+        name: String,
+        /// The name that is in use and was asked about: Save with it replaces that template.
+        replace: Option<String>,
         error: Option<String>,
     },
     ProjectProps {
@@ -2447,6 +2509,7 @@ impl App {
                     name: String::new(),
                     base: String::new(),
                     error,
+                    templates: TemplatePick::load(),
                 });
             }
             Action::ToggleChrome => {
@@ -2713,6 +2776,13 @@ impl App {
                 self.ed.message = App::SAVE_WAITS.into();
             }
             Action::SaveAs => self.pending = Some(Pending::SaveAs),
+            Action::SaveAsTemplate => {
+                self.dialog = Some(Dialog::SaveTemplate {
+                    name: open.project.meta.name.clone(),
+                    replace: None,
+                    error: None,
+                });
+            }
             Action::Undo | Action::Redo => {
                 let before = panel_pick_before(&self.ed, &open.project);
                 let shown = open.project.pages.get(page).map(|p| p.id.clone());
@@ -3482,6 +3552,7 @@ impl App {
             Dialog::OpenPath(..) => "Open project",
             Dialog::SaveAsPath(..) => "Save project as",
             Dialog::NewProject { .. } => "New project",
+            Dialog::SaveTemplate { .. } => "Save as template",
             Dialog::ProjectProps { .. } => "Project properties",
             Dialog::PotentialSpecs { .. } => "Wire values by potential",
             Dialog::Cover { .. } => "Cover page",
@@ -4037,7 +4108,9 @@ impl App {
                     name,
                     base,
                     error,
+                    templates,
                 } => {
+                    let picked = templates.picked(base).map(str::to_owned);
                     egui::Grid::new("newproj")
                         .num_columns(2)
                         .spacing([8.0, 6.0])
@@ -4061,6 +4134,51 @@ impl App {
                                 }
                             });
                             ui.end_row();
+                            ui.label("Template");
+                            ui.horizontal(|ui| {
+                                let shown = match &picked {
+                                    Some(n) => n.clone(),
+                                    None if base.trim().is_empty() => "Blank".to_owned(),
+                                    None => "The folder or URL below".to_owned(),
+                                };
+                                egui::ComboBox::from_id_salt("newproj_template")
+                                    .selected_text(shown)
+                                    .width(300.0)
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(base.trim().is_empty(), "Blank").clicked() {
+                                            base.clear();
+                                        }
+                                        for (n, p) in &templates.list {
+                                            let on = picked.as_deref() == Some(n.as_str());
+                                            if ui.selectable_label(on, n).clicked()
+                                                && let Some(t) = p.to_str()
+                                            {
+                                                *base = t.to_owned();
+                                                templates.rename = n.clone();
+                                                templates.confirm_delete = None;
+                                            }
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+                            if let Some(n) = &picked {
+                                ui.label("");
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut templates.rename).desired_width(160.0));
+                                    if ui
+                                        .add_enabled(templates.rename.trim() != n, egui::Button::new("Rename"))
+                                        .on_hover_text("Rename the saved template")
+                                        .clicked()
+                                    {
+                                        let to = templates.rename.clone();
+                                        *error = templates.rename(base, n, &to).err();
+                                    }
+                                    if ui.button("Delete…").on_hover_text("Delete the saved template").clicked() {
+                                        templates.confirm_delete = Some(n.clone());
+                                    }
+                                });
+                                ui.end_row();
+                            }
                             ui.label("Start from");
                             ui.horizontal(|ui| {
                                 ui.add(
@@ -4081,9 +4199,29 @@ impl App {
                             });
                             ui.end_row();
                         });
+                    let t = theme::Theme::of(ui.ctx());
+                    if let Some(n) = templates.confirm_delete.clone() {
+                        let folder = templates
+                            .list
+                            .iter()
+                            .find(|(m, _)| *m == n)
+                            .map(|(_, p)| p.display().to_string())
+                            .unwrap_or_default();
+                        ui.label(
+                            RichText::new(format!("Delete the template \"{n}\" and its folder {folder}?"))
+                                .color(t.error),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Delete").clicked() {
+                                *error = templates.delete(base, &n).err();
+                            }
+                            if ui.button("Keep").clicked() {
+                                templates.confirm_delete = None;
+                            }
+                        });
+                    }
                     // The folder follows the name and the location, whichever is typed last.
                     let target = location.path().and_then(|l| prefs::new_project_dir(&l, name));
-                    let t = theme::Theme::of(ui.ctx());
                     if let Some(e) = error {
                         ui.label(RichText::new(e.as_str()).color(t.error));
                     }
@@ -4111,6 +4249,59 @@ impl App {
                             let b = Some(base.trim().to_owned()).filter(|b| !b.is_empty());
                             then = Some(Box::new(move |app: &mut App| app.start_new_project(&d, &n, b.as_deref())));
                             keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::SaveTemplate { name, replace, error } => {
+                    let t = theme::Theme::of(ui.ctx());
+                    let root = prefs::templates_dir();
+                    ui.horizontal(|ui| {
+                        ui.label("Name");
+                        ui.add(egui::TextEdit::singleline(name).desired_width(300.0));
+                    });
+                    match &root {
+                        Some(r) => ui.label(RichText::new(format!("Saved in {}", r.display())).color(t.muted)),
+                        None => ui.label(RichText::new(NO_TEMPLATES_DIR).color(t.error)),
+                    };
+                    ui.label(
+                        RichText::new(
+                            "A copy of the project as it is now, without its history and review comments. \
+                             New project lists it by name under Template.",
+                        )
+                        .color(t.muted),
+                    );
+                    let problem = wc_core::base::template_name_problem(name.trim());
+                    let replacing = replace.as_deref() == Some(name.trim());
+                    if let Some(e) = error {
+                        ui.label(RichText::new(e.as_str()).color(t.error));
+                    } else if let Some(p) = &problem {
+                        ui.label(RichText::new(p.as_str()).color(t.muted));
+                    }
+                    ui.horizontal(|ui| {
+                        let label = if replacing { "Replace" } else { "Save" };
+                        if ui
+                            .add_enabled(problem.is_none() && root.is_some(), egui::Button::new(label))
+                            .clicked()
+                        {
+                            let n = name.trim().to_owned();
+                            let taken = root.as_ref().is_some_and(|r| r.join(&n).exists());
+                            if taken && !replacing {
+                                *error = Some(format!(
+                                    "A template named \"{n}\" is saved already. Replace it, or pick another name."
+                                ));
+                                *replace = Some(n);
+                            } else {
+                                match self.save_as_template(&n, replacing) {
+                                    Ok(dir) => {
+                                        self.ed.message = format!("Saved the template \"{n}\" in {}.", dir.display());
+                                        keep = false;
+                                    }
+                                    Err(e) => *error = Some(e),
+                                }
+                            }
                         }
                         if ui.button("Cancel").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                             keep = false;
@@ -5996,6 +6187,14 @@ impl App {
     /// New project, Create: as [`App::new_project`], except that a base project in a git
     /// repository is fetched on a thread of its own ([`App::fetch`]), with a note and Cancel,
     /// and the project opens once it is there.
+    /// Save the open project as the template `name` (File > Save as template); an existing
+    /// template of that name is only replaced with `replace`.
+    fn save_as_template(&self, name: &str, replace: bool) -> Result<PathBuf, String> {
+        let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
+        let open = self.open.as_ref().ok_or("No project is open.")?;
+        wc_core::base::save_template(&open.dir, &open.project, &root, name, replace).map_err(|e| e.to_string())
+    }
+
     fn start_new_project(&mut self, dir: &std::path::Path, name: &str, base: Option<&str>) {
         // Checked before the project is made: it would open in place of this one.
         if self.held_by_symbol_edits("The project was not made") {
@@ -11035,6 +11234,7 @@ mod nudge_tests {
                 name: String::new(),
                 base: String::new(),
                 error: None,
+                templates: Default::default(),
             },
             || Dialog::SaveMacro {
                 clip: Default::default(),
@@ -11063,6 +11263,57 @@ mod nudge_tests {
         }
     }
 
+    /// File > Save as template saves the open project in the templates folder; New project
+    /// lists it by name and starts a project from it, and renames and deletes it (#2074).
+    #[test]
+    fn a_project_saved_as_a_template_is_offered_by_new_project() -> Result<(), String> {
+        let (tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let root = tmp.path().join("config").join("templates");
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = Some(root.clone()));
+        let symbols = |p: &wc_core::Project| p.pages.iter().map(|g| g.symbols.len()).sum::<usize>();
+        let Some(open) = app.open.as_mut() else { unreachable!("a project is open") };
+        let (name, placed) = (open.project.meta.name.clone(), symbols(&open.project));
+        open.save()?;
+        app.run(Action::SaveAsTemplate);
+        let Some(Dialog::SaveTemplate { name: asked, .. }) = &app.dialog else {
+            unreachable!("Save as template asks for a name")
+        };
+        assert_eq!(*asked, name, "the project's name is offered");
+        app.dialog = None;
+        let dir = app.save_as_template("Panel", false)?;
+        assert_eq!(dir, root.join("Panel"));
+        assert!(app.save_as_template("Panel", false).is_err(), "a saved name is not overwritten unasked");
+        app.save_as_template("Panel", true)?;
+
+        app.run(Action::NewProject);
+        let Some(Dialog::NewProject { base, templates, .. }) = &mut app.dialog else {
+            unreachable!("New project opens its form")
+        };
+        assert_eq!(templates.list, [("Panel".to_owned(), dir.clone())]);
+        assert_eq!(templates.picked(base), None, "Blank to begin with");
+        *base = dir.to_string_lossy().into_owned();
+        assert_eq!(templates.picked(base), Some("Panel"));
+        templates.rename(base, "Panel", "Cabinet")?;
+        assert_eq!(templates.picked(base), Some("Cabinet"));
+        let from = base.clone();
+        app.dialog = None;
+
+        let new = tmp.path().join("Job 1");
+        app.start_new_project(&new, "Job 1", Some(&from));
+        let Some(open) = app.open.as_ref() else { unreachable!("the new project is open") };
+        assert_eq!(open.dir, new);
+        assert_eq!(open.project.meta.name, "Job 1");
+        assert_eq!(symbols(&open.project), placed, "the template's pages came along");
+
+        let mut pick = TemplatePick::load();
+        let mut b = from;
+        pick.delete(&mut b, "Cabinet")?;
+        assert!(pick.list.is_empty() && b.is_empty());
+        assert!(!root.join("Cabinet").exists());
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = None);
+        Ok(())
+    }
+
     /// Escape that cancels one of those dialogs is used up there: a shape half drawn in the
     /// symbol editor behind it is kept.
     #[test]
@@ -11075,6 +11326,7 @@ mod nudge_tests {
                 name: String::new(),
                 base: String::new(),
                 error: None,
+                templates: Default::default(),
             },
             || Dialog::SaveMacro {
                 clip: Default::default(),

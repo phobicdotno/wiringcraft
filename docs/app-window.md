@@ -145,7 +145,7 @@ it. The tabs follow the menus: every command of the menus is on one tab, once. T
 their groups are:
 
 - **File**: Project (New project, Open, Open archive, Recent projects, a drop-down list of the
-  projects opened lately, Project manager, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
+  projects opened lately, Project manager, Save, Save as, Save as template, Close project), Export (PDF, SVG/DXF, AutomationML,
   Cut list, WAGO marking, WAGO configurator), Settings (Project properties, Translations), Exit.
   It is a tab like the others, not a full-window page.
 - **Home**: Draw (Select, Symbol, Wire, Black box, Rotate, Mirror), Insert (Auto-wire, Macro,

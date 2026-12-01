@@ -34,6 +34,20 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
             base.display()
         )));
     }
+    let load = || {
+        let mut project = store::load(base)?;
+        fill(&mut project, name, date);
+        Ok(project)
+    };
+    place(base, dir, load, false)
+}
+
+/// Copy the project folder `base` into `dir` with the project `load` gives saved over it, as
+/// [`create_from`] describes; `load` runs once the folders are checked. Relative library
+/// folders outside `base` are pointed at where they are. With `replace`, a `dir` that holds
+/// something is swapped for the copy once it is complete; without, it must be missing or
+/// empty.
+fn place(base: &Path, dir: &Path, load: impl FnOnce() -> Result<Project>, replace: bool) -> Result<Project> {
     // Its files may be half way through a box-edit: copied as they are, the new project would
     // start with them mismatched and with the journal, which would put the base's values back.
     let journal = base.join(store::BOX_EDIT_JOURNAL);
@@ -57,17 +71,18 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
             base.display()
         )));
     }
+    let mut full = false;
     if target.exists() {
         let mut entries = fs::read_dir(&target).map_err(|e| Error::io(&target, e))?;
-        if entries.next().is_some() {
+        full = entries.next().is_some();
+        if full && !replace {
             return Err(Error::Invalid(format!(
                 "{} is not empty; pick a new or empty folder",
                 dir.display()
             )));
         }
     }
-    let mut project = store::load(base)?;
-    fill(&mut project, name, date);
+    let mut project = load()?;
     keep_libraries(&mut project, &base_full)?;
 
     let parent = target
@@ -86,6 +101,19 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
         .and_then(|()| fail_for_test())
         .and_then(|()| store::save(&staging, &project).map(|_| ()));
     let placed = built.and_then(|()| {
+        if full {
+            // The old copy is moved aside first and put back if the new one cannot take
+            // its place.
+            let old = staging_dir(&target)?;
+            fs::remove_dir(&old).map_err(|e| Error::io(&old, e))?;
+            fs::rename(&target, &old).map_err(|e| Error::io(&target, e))?;
+            if let Err(e) = fs::rename(&staging, &target) {
+                let _ = fs::rename(&old, &target);
+                return Err(Error::io(&target, e));
+            }
+            let _ = fs::remove_dir_all(&old);
+            return Ok(());
+        }
         if target.exists() {
             fs::remove_dir(&target).map_err(|e| Error::io(&target, e))?;
         }
@@ -96,6 +124,93 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
         return Err(e);
     }
     Ok(project)
+}
+
+/// The templates folder inside a per-user settings folder `config`.
+pub fn templates_dir(config: &Path) -> PathBuf {
+    config.join("templates")
+}
+
+/// Why `name` cannot name a saved template, if it cannot: it must be a plain folder name.
+pub fn template_name_problem(name: &str) -> Option<String> {
+    let bad = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
+    if name.trim().is_empty() {
+        Some("Give the template a name.".into())
+    } else if name != name.trim() || name.starts_with('.') || name.ends_with('.') {
+        Some("A template name cannot start or end with a space or a dot.".into())
+    } else if name.chars().any(|c| bad.contains(&c) || c.is_control()) {
+        Some("A template name cannot hold / \\ : * ? \" < > |.".into())
+    } else {
+        None
+    }
+}
+
+/// The saved templates in `templates` (see [`templates_dir`]): each folder holding a project,
+/// as (name, folder), sorted by name. A missing folder has none.
+pub fn templates(templates: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(templates) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_owned();
+            (!name.starts_with('.') && e.path().join(PROJECT_FILE).is_file()).then(|| (name, e.path()))
+        })
+        .collect();
+    out.sort_by_key(|(n, _)| n.to_lowercase());
+    out
+}
+
+/// The folder of the saved template `name` in `templates`, if there is one.
+pub fn find_template(templates: &Path, name: &str) -> Option<PathBuf> {
+    let dir = templates.join(name);
+    (template_name_problem(name).is_none() && dir.join(PROJECT_FILE).is_file()).then_some(dir)
+}
+
+/// Save `project`, open from the folder `dir`, as the template `name` in `templates`: copied
+/// as [`create_from`] copies a base project (no history, no review comments, no links), with
+/// its name, title block and pages as they are. An existing template of that name is only
+/// replaced with `replace`. Returns the template's folder.
+pub fn save_template(dir: &Path, project: &Project, templates: &Path, name: &str, replace: bool) -> Result<PathBuf> {
+    if let Some(p) = template_name_problem(name) {
+        return Err(Error::Invalid(p));
+    }
+    let target = templates.join(name);
+    if !replace && target.exists() {
+        return Err(Error::Invalid(format!("a template named \"{name}\" is already saved")));
+    }
+    let load = || {
+        let mut copy = project.clone();
+        copy.comments.clear();
+        Ok(copy)
+    };
+    place(dir, &target, load, replace)?;
+    Ok(target)
+}
+
+/// Rename the saved template `from` in `templates` to `to`.
+pub fn rename_template(templates: &Path, from: &str, to: &str) -> Result<PathBuf> {
+    if let Some(p) = template_name_problem(to) {
+        return Err(Error::Invalid(p));
+    }
+    let old = find_template(templates, from)
+        .ok_or_else(|| Error::Invalid(format!("no template named \"{from}\" is saved")))?;
+    let new = templates.join(to);
+    // Only the case changed: the same folder on a system that ignores case.
+    if new.exists() && !from.eq_ignore_ascii_case(to) {
+        return Err(Error::Invalid(format!("a template named \"{to}\" is already saved")));
+    }
+    fs::rename(&old, &new).map_err(|e| Error::io(&old, e))?;
+    Ok(new)
+}
+
+/// Delete the saved template `name` from `templates`, folder and all.
+pub fn delete_template(templates: &Path, name: &str) -> Result<()> {
+    let dir = find_template(templates, name)
+        .ok_or_else(|| Error::Invalid(format!("no template named \"{name}\" is saved")))?;
+    fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))
 }
 
 #[cfg(test)]
@@ -412,6 +527,53 @@ mod tests {
         let still = store::load(&b).unwrap();
         assert_eq!(still.meta.name, "ACME base");
         assert_eq!(still.comments.len(), 1);
+    }
+
+    #[test]
+    fn a_project_saved_as_a_template_is_listed_renamed_replaced_and_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
+        base(&b);
+        assert!(templates(&root).is_empty(), "no folder yet: no templates");
+        let mut open = store::load(&b).unwrap();
+        // Unsaved changes of the open project go into the template.
+        open.pages[1].title = "Legend (changed)".into();
+        let dir = save_template(&b, &open, &root, "Panel", false).unwrap();
+        assert_eq!(dir, root.join("Panel"));
+        let saved = store::load(&dir).unwrap();
+        assert_eq!(saved.meta.name, "ACME base");
+        assert_eq!(saved.pages[1].title, "Legend (changed)");
+        assert!(saved.comments.is_empty());
+        assert!(!dir.join(COMMENTS_DIR).exists() && !dir.join(".git").exists());
+        assert!(dir.join("pictures/logo.png").is_file());
+        assert_eq!(templates(&root), [("Panel".to_owned(), dir.clone())]);
+        // A name in use is refused unless replacing is asked for.
+        open.pages[1].title = "Legend v2".into();
+        assert!(save_template(&b, &open, &root, "Panel", false).is_err());
+        assert_eq!(store::load(&dir).unwrap().pages[1].title, "Legend (changed)");
+        save_template(&b, &open, &root, "Panel", true).unwrap();
+        assert_eq!(store::load(&dir).unwrap().pages[1].title, "Legend v2");
+        assert_eq!(templates(&root).len(), 1);
+        for bad in ["", " x", "a/b", "..", "a:b"] {
+            assert!(save_template(&b, &open, &root, bad, false).is_err(), "{bad:?}");
+        }
+        // A new project from it is made as from any base project.
+        let new = tmp.path().join("Job 1");
+        let made = create_from(&find_template(&root, "Panel").unwrap(), &new, "Job 1", "2026-12-01").unwrap();
+        assert_eq!(made.meta.name, "Job 1");
+        assert_eq!(made.pages[1].title, "Legend v2");
+        // Rename and delete.
+        save_template(&b, &open, &root, "Other", false).unwrap();
+        assert!(rename_template(&root, "Panel", "Other").is_err());
+        let renamed = rename_template(&root, "Panel", "Cabinet").unwrap();
+        let names: Vec<_> = templates(&root).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["Cabinet", "Other"]);
+        assert!(store::load(&renamed).is_ok());
+        delete_template(&root, "Cabinet").unwrap();
+        assert!(!renamed.exists());
+        assert!(delete_template(&root, "Cabinet").is_err());
+        assert!(delete_template(&root, "..").is_err());
+        assert_eq!(templates(&root).len(), 1);
     }
 
     #[test]
