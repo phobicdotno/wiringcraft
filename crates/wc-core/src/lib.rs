@@ -43,8 +43,8 @@ pub use geom::{Point, Shape};
 pub use lock::{LockEntry, Lockfile};
 pub use part::{ContactKind, Contacts, Footprint, ModelSize, Part};
 pub use project::{
-    CableCore, Device, DevicePart, Endpoint, Location, Logo, Page, PageSize, PlacedSymbol, Project, ProjectMeta,
-    Underlay, Wire, WireSpec,
+    COVER_STAYS, CableCore, Device, DevicePart, Endpoint, FolderRenamed, Location, Logo, OTHER_SHEETS, Page, PageSize,
+    PlacedSymbol, Project, ProjectMeta, Underlay, Wire, WireSpec, folder_name,
 };
 pub use review::{Comment, Reply};
 pub use revision::{Revision, RevisionCloud};

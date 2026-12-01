@@ -132,6 +132,16 @@ enum Dialog {
         /// worked out again only after a change.
         warnings: Option<(u64, Vec<String>)>,
     },
+    /// New folder, Move to folder and Rename folder for the page with this id. `rename` is the
+    /// folder being renamed; otherwise the page goes into folder `name`, out of every folder
+    /// when it is blank and `new` is false.
+    PageFolder {
+        id: String,
+        rename: Option<String>,
+        new: bool,
+        name: String,
+        error: Option<String>,
+    },
     /// Page > Renumber pages: from the page with this id on (every page when `None`).
     RenumberPages {
         from: Option<String>,
@@ -790,8 +800,13 @@ impl chrome::Status for StatusView<'_> {
             Action::ArrangePanel | Action::DeletePanel | Action::CopyPanel => has && self.ed.panel.is_some(),
             // The panel view shows no schematic page for these to work on (#824).
             Action::SelectAll | Action::Copy | Action::Cut | Action::Paste if self.ed.panel.is_some() => false,
-            Action::PageUp => has && self.ed.page > 0,
-            Action::PageDown => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
+            Action::PageUp => self.open.is_some_and(|o| o.page_step(self.ed.page, true).is_some()),
+            Action::RenamePageFolder => self
+                .open
+                .as_ref()
+                .and_then(|o| o.project.pages.get(self.ed.page))
+                .is_some_and(|p| p.folder.is_some()),
+            Action::PageDown => self.open.is_some_and(|o| o.page_step(self.ed.page, false).is_some()),
             Action::PrevPage => has && self.ed.page > 0,
             Action::NextPage => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
             Action::Save => self.open.is_some_and(|o| o.dirty),
@@ -1067,10 +1082,14 @@ impl App {
             title: String::new(),
             after_open: None,
         };
-        // A project file given on the command line is opened as File > Open archive opens it,
-        // with the most recent project open meanwhile (#1966).
+        // A file given on the command line is opened as File > Open opens it when picked
+        // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
+        // [`App::open_picked`] once the most recent project is open (#1966).
         let (dir, archive) = match dir {
-            Some(f) if f.is_file() => (None, Some(f)),
+            Some(f) if f.is_file() => match open_target(&f) {
+                OpenTarget::Project(d) => (Some(d), None),
+                _ => (None, Some(f)),
+            },
             d => (d, None),
         };
         let dir = dir.or_else(|| prefs.recent.first().cloned());
@@ -1080,7 +1099,7 @@ impl App {
         app.chrome = chrome::ChromeState::with_ribbon_tab(prefs.ribbon_tab);
         app.prefs = prefs;
         if let Some(f) = archive {
-            app.open_archive(&f);
+            app.open_picked(&f);
         }
         app
     }
@@ -1217,29 +1236,21 @@ impl App {
             return;
         }
         if let Pending::Open = p {
+            // Next to the open project, so its siblings show; else the usual projects folder.
             let start = self
                 .open
                 .as_ref()
-                .map(|o| o.dir.display().to_string())
-                .unwrap_or_default();
-            match pick_folder("Open project", &start) {
-                Picked::Path(d) if d.join(wc_core::store::PROJECT_FILE).is_file() => {
-                    let mut prefs = std::mem::take(&mut self.prefs);
-                    self.open_dir(&d, &mut prefs);
-                    self.prefs = prefs;
-                }
-                Picked::Path(d) => {
-                    let why = format!(
-                        "{} has no {}: pick the project's own folder.",
-                        d.display(),
-                        wc_core::store::PROJECT_FILE
-                    );
-                    let field = prefs::FolderField::typed(d.display().to_string());
-                    self.dialog = Some(Dialog::OpenPath(field, Some(why)));
-                }
-                // Without a picker the folder can still be typed, or picked from the recent ones.
+                .and_then(|o| o.dir.parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(prefs::projects_dir);
+            match pick_open_project(&start) {
+                Picked::Path(f) => self.open_picked(&f),
+                // Without a picker the folder or file can still be typed, or picked from the
+                // recent ones.
                 Picked::Failed(e) | Picked::Unsure(e) => {
-                    self.dialog = Some(Dialog::OpenPath(prefs::FolderField::typed(start), Some(e)));
+                    let field = prefs::FolderField::typed(start.display().to_string());
+                    let why = format!("{e} Type the project folder or the file instead.");
+                    self.dialog = Some(Dialog::OpenPath(field, Some(why)));
                 }
                 Picked::Cancelled => {}
             }
@@ -1500,8 +1511,21 @@ impl App {
         }
     }
 
-    /// File > Open archive with the file picked (or typed in the Open form, or given on the
-    /// command line): which import it takes is told from the file ([`imports::archive_kind`]),
+    /// File > Open with the file picked in its file dialog, as [`open_target`] tells (#2054).
+    fn open_picked(&mut self, picked: &Path) {
+        match open_target(picked) {
+            OpenTarget::Project(dir) => {
+                let mut prefs = std::mem::take(&mut self.prefs);
+                self.open_dir(&dir, &mut prefs);
+                self.prefs = prefs;
+            }
+            OpenTarget::Archive(file) => self.open_archive(&file),
+            OpenTarget::Refused(why) => self.dialog = Some(Dialog::Message(why)),
+        }
+    }
+
+    /// File > Open archive with the file picked (or another tool's project file picked in
+    /// File > Open, typed in the Open form, or given on the command line): which import it takes is told from the file ([`imports::archive_kind`]),
     /// then that import's options dialog asks as File > Import does. Nothing is made yet.
     fn open_archive(&mut self, file: &Path) {
         if let Some(why) = self.import_refused() {
@@ -2039,6 +2063,26 @@ impl App {
         self.open
             .as_ref()
             .is_some_and(|o| o.dirty || panels::black_box_draft_pending(o, &self.panels, &self.ed))
+    }
+
+    /// Carry out the page move the Pages panel asked for (a dropped page, or Move to folder), as
+    /// Page up / Page down do: one undo step, and the moved page stays shown when it was.
+    fn apply_page_drop(&mut self) {
+        let Some(d) = self.ed.page_drop.take() else {
+            return;
+        };
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let shown = open.project.pages.get(self.ed.page).map(|p| p.id.clone());
+        match open.place_page(d.page, d.to, d.folder.as_ref().map(|f| f.as_deref())) {
+            Ok(_) => {
+                if let Some(i) = shown.and_then(|id| open.project.pages.iter().position(|p| p.id == id)) {
+                    self.ed.page = i;
+                }
+            }
+            Err(e) => self.ed.message = format!("The page was not moved: {e}"),
+        }
     }
 
     /// Carry out an action. A picker it asks for waits until the frame's actions have run; while
@@ -2644,6 +2688,25 @@ impl App {
                 }
                 Err(e) => self.ed.message = format!("The page was not copied: {e}"),
             },
+            Action::NewPageFolder | Action::MovePageToFolder | Action::RenamePageFolder => {
+                if let Some(p) = open.project.pages.get(page) {
+                    let rename = (a == Action::RenamePageFolder).then(|| p.folder.clone()).flatten();
+                    if a == Action::RenamePageFolder && rename.is_none() {
+                        self.ed.message = "This page is in no folder.".into();
+                    } else {
+                        self.dialog = Some(Dialog::PageFolder {
+                            id: p.id.clone(),
+                            new: a == Action::NewPageFolder,
+                            name: match a {
+                                Action::NewPageFolder => String::new(),
+                                _ => p.folder.clone().unwrap_or_default(),
+                            },
+                            rename,
+                            error: None,
+                        });
+                    }
+                }
+            }
             Action::PageUp | Action::PageDown => {
                 if let Some(i) = open.move_page(page, a == Action::PageUp) {
                     self.ed.page = i;
@@ -3134,6 +3197,9 @@ impl App {
             Dialog::PageProps { .. } => "Page properties",
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
+            Dialog::PageFolder { rename: Some(_), .. } => "Rename folder",
+            Dialog::PageFolder { new: true, .. } => "New folder",
+            Dialog::PageFolder { .. } => "Move to folder",
             Dialog::Text(..) => "Text",
             Dialog::Comment(..) => "Comment",
             Dialog::BoxPin { .. } => "Connection point",
@@ -3619,8 +3685,10 @@ impl App {
                             match path.path() {
                                 Ok(p) => {
                                     then = Some(Box::new(move |app: &mut App| {
+                                        // A typed file goes where the same file picked in
+                                        // File > Open's dialog goes ([`open_target`], #2054).
                                         if p.is_file() {
-                                            app.open_archive(&p);
+                                            app.open_picked(&p);
                                             return;
                                         }
                                         let mut prefs = std::mem::take(&mut app.prefs);
@@ -4450,6 +4518,59 @@ impl App {
                             }
                         }
                         if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::PageFolder {
+                    id,
+                    rename,
+                    new,
+                    name,
+                    error,
+                } => {
+                    let folders = self.open.as_ref().map(|o| o.project.page_folders()).unwrap_or_default();
+                    let enter = ui
+                        .horizontal(|ui| {
+                            ui.label("Folder");
+                            let r = ui.add(
+                                egui::TextEdit::singleline(name)
+                                    .hint_text(if *new || rename.is_some() { "such as Power" } else { "no folder" })
+                                    .desired_width(220.0),
+                            );
+                            r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+                        })
+                        .inner;
+                    if rename.is_none() && !*new && !folders.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for f in &folders {
+                                if ui.small_button(f.as_str()).clicked() {
+                                    *name = f.clone();
+                                }
+                            }
+                        });
+                    }
+                    if let Some(e) = error {
+                        ui.label(RichText::new(e.as_str()).color(theme::Theme::of(ui.ctx()).error));
+                    }
+                    ui.horizontal(|ui| {
+                        if (ui.button("OK").clicked() || enter)
+                            && let Some(o) = self.open.as_mut()
+                        {
+                            match page_folder_ok(o, id, rename.as_deref(), *new, name) {
+                                Ok((i, say)) => {
+                                    if let Some(i) = i {
+                                        self.ed.page = i;
+                                    }
+                                    if !say.is_empty() {
+                                        self.ed.message = say;
+                                    }
+                                    keep = false;
+                                }
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() || escape {
                             keep = false;
                         }
                     });
@@ -5952,6 +6073,87 @@ fn pick_save(title: &str, dir: &Path, name: &str, filter: Option<(&str, &[&str])
 /// Blocks the window while open, like any modal dialog.
 fn pick_open(title: &str, dir: &Path, filter: (&str, &[&str])) -> Picked {
     let mut dialog = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1);
+    if let Some(d) = nearest_dir(dir) {
+        dialog = dialog.set_directory(d);
+    }
+    applog::take_picker_errors();
+    let shown = std::time::Instant::now();
+    let r = dialog.pick_file();
+    picker_outcome(r, shown.elapsed(), &applog::take_picker_errors())
+}
+
+/// File > Open's file dialog title (#2054).
+const OPEN_TITLE: &str = "Open a WiringCraft project or another tool's project file";
+
+/// File > Open's file type filters, in the order the dialog lists them: the first combines
+/// the others (#2054). A project is picked by its `project.toml`; filters go by extension, so
+/// any `.toml` shows and [`open_target`] refuses one with another name.
+const OPEN_FILTERS: &[(&str, &[&str])] = &[
+    ("All openable files", &["toml", "tewzip", "elk", "zip"]),
+    ("WiringCraft project (project.toml)", &["toml"]),
+    ("SolidWorks Electrical archive (*.tewzip)", &["tewzip"]),
+    ("EPLAN project (*.elk, *.zip)", &["elk", "zip"]),
+];
+
+/// What File > Open does with what was picked in its file dialog ([`open_target`]).
+#[derive(Debug, Clone, PartialEq)]
+enum OpenTarget {
+    /// The project in this folder: its `project.toml` was picked.
+    Project(PathBuf),
+    /// Another tool's project file, opened as File > Open archive does ([`App::open_archive`]).
+    Archive(PathBuf),
+    /// Not a file File > Open takes; the message lists the types it does.
+    Refused(String),
+}
+
+/// What File > Open does with `picked` (#2054): a `project.toml` opens its folder, a
+/// SolidWorks Electrical or EPLAN project file goes to File > Open archive (which tells an
+/// EPLAN zip from another zip), and anything else is refused with the types listed. A folder
+/// holding a `project.toml` (some pickers may hand one back) opens as before.
+fn open_target(picked: &Path) -> OpenTarget {
+    let project = wc_core::store::PROJECT_FILE;
+    if picked.is_dir() && picked.join(project).is_file() {
+        return OpenTarget::Project(picked.to_path_buf());
+    }
+    let name = picked
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.eq_ignore_ascii_case(project) {
+        let dir = picked.parent().map(Path::to_path_buf).unwrap_or_default();
+        return OpenTarget::Project(dir);
+    }
+    let ext = picked
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "tewzip" | "elk" | "zip") {
+        return OpenTarget::Archive(picked.to_path_buf());
+    }
+    OpenTarget::Refused(format!(
+        "{} is not a file WiringCraft opens. File > Open takes a WiringCraft project (the {project} in its folder), \
+         a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, .zip).",
+        picked.display()
+    ))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the next File > Open file dialog gives in a test, instead of showing the system's.
+    static PICKED_OPEN: std::cell::Cell<Option<Picked>> = const { std::cell::Cell::new(None) };
+}
+
+/// File > Open's file dialog ([`OPEN_TITLE`], [`OPEN_FILTERS`]), in `dir` or its nearest
+/// existing folder. Blocks the window while open, like any modal dialog.
+fn pick_open_project(dir: &Path) -> Picked {
+    #[cfg(test)]
+    if let Some(p) = PICKED_OPEN.take() {
+        return p;
+    }
+    let mut dialog = rfd::FileDialog::new().set_title(OPEN_TITLE);
+    for (label, extensions) in OPEN_FILTERS {
+        dialog = dialog.add_filter(*label, extensions);
+    }
     if let Some(d) = nearest_dir(dir) {
         dialog = dialog.set_directory(d);
     }
@@ -7587,6 +7789,7 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        self.apply_page_drop();
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
         // An Exit waiting for the typed value wins: opening the project would drop it.
@@ -8256,6 +8459,47 @@ fn only_uncopied(sel: &[Selection]) -> bool {
             .all(|s| matches!(s, Selection::Cloud(_) | Selection::RevisionTable))
 }
 
+/// OK in the folder dialog: rename folder `rename`, or put the page with id `id` in folder
+/// `name` (out of every folder when blank, unless `new` asks for a new folder). A page going
+/// into a folder that has pages goes directly after them; a new folder leaves the page where
+/// it is. Returns the page's index when it moved, and a message for the status line ("merged
+/// into folder X" when a rename joined two folders).
+fn page_folder_ok(
+    o: &mut Open,
+    id: &str,
+    rename: Option<&str>,
+    new: bool,
+    name: &str,
+) -> Result<(Option<usize>, String), String> {
+    if let Some(from) = rename {
+        let done = o.rename_page_folder(from, name)?;
+        let say = if done.merged {
+            format!("Merged into folder {}.", done.name)
+        } else {
+            String::new()
+        };
+        return Ok((None, say));
+    }
+    if new && name.trim().is_empty() {
+        return Err("A folder needs a name.".into());
+    }
+    let page = o
+        .project
+        .pages
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or("that page is no longer in the project")?;
+    let folder = if name.trim().is_empty() {
+        None
+    } else {
+        let name = wc_core::folder_name(name).map_err(|e| state::capital(&e.to_string()))?;
+        Some(o.project.folder_spelling(&name, None))
+    };
+    let to = o.project.folder_place(page, folder.as_deref());
+    o.place_page(page, to, Some(folder.as_deref()))
+        .map(|i| (Some(i), String::new()))
+}
+
 fn held_for(a: Action, ed: &Editor, project: &wc_core::Project) -> Option<String> {
     // With a panel shown Duplicate and Mirror still work on the schematic page under it (Delete
     // and Rotate go to the panel's picked device instead; Select all, Copy, Cut and Paste are
@@ -8349,7 +8593,7 @@ fn welcome(
                             *start = Some(Action::NewProject);
                         }
                         if ui
-                            .add(egui::Button::new("Open folder…").min_size(Vec2::new(114.0, 30.0)))
+                            .add(egui::Button::new("Open…").min_size(Vec2::new(114.0, 30.0)))
                             .clicked()
                         {
                             *start = Some(Action::Open);
@@ -10395,7 +10639,7 @@ mod nudge_tests {
         let sent = click_button(&mut app, &ctx, "Don't save");
         assert!(app.open.is_none(), "Don't save closes the project");
         assert!(!sent.contains(&egui::ViewportCommand::Close), "the window stays open");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
     }
 
     /// File > Close project without unsaved changes closes at once and shows the start screen;
@@ -10410,7 +10654,7 @@ mod nudge_tests {
         assert!(app.open.is_none(), "closed");
         assert!(app.dialog.is_none(), "nothing asked");
         assert!(app.find.is_none(), "the find window went with the project");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
         // With no project open the project's own commands do nothing.
         for a in [Action::Save, Action::AddPage, Action::CloseProject, Action::ExportPdf] {
             app.run(a);
@@ -10815,9 +11059,9 @@ mod nudge_tests {
         app_frame(&mut app, &ctx, Vec::new(), false);
         assert!(matches!(app.pending, Some(Pending::Open)), "then asks for the folder");
         assert!(app.open.as_ref().unwrap().dirty, "with the typed value entered");
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and cancelled");
     }
 
@@ -11367,6 +11611,178 @@ mod nudge_tests {
 
     /// Page > Renumber pages numbers the pages again in their order, in one undo step, and a
     /// refused numbering changes nothing (#1886).
+    #[test]
+    fn pages_go_into_folders_and_are_dragged_to_another_place_in_one_undo_step() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let ids = |app: &App| -> Vec<String> {
+            app.open
+                .as_ref()
+                .unwrap()
+                .project
+                .pages
+                .iter()
+                .map(|p| p.id.clone())
+                .collect()
+        };
+        let numbers = |app: &App| -> Vec<String> {
+            app.open
+                .as_ref()
+                .unwrap()
+                .project
+                .pages
+                .iter()
+                .map(|p| p.number.clone())
+                .collect()
+        };
+        let before = app.open.as_ref().unwrap().project.clone();
+        let (was, nums) = (ids(&app), numbers(&app));
+
+        // Page 2 dragged onto page 4 takes its place, as two Page down steps would (page 1 is
+        // the cover page, which is not dragged).
+        app.ed.page = 1;
+        app.ed.page_drop = panels::drop_page(&before, &was[1], panels::DropOn::Page(3));
+        app.apply_page_drop();
+        assert_eq!(
+            ids(&app),
+            [was[0].clone(), was[2].clone(), was[3].clone(), was[1].clone()]
+        );
+        assert_eq!(numbers(&app), nums, "the numbers stay in their places");
+        assert_eq!(app.ed.page, 3, "the dragged page stays shown");
+        assert!(app.open.as_mut().unwrap().undo());
+        assert_eq!(app.open.as_ref().unwrap().project, before, "one undo step");
+
+        // New folder from the page's menu.
+        app.ed.page = 1;
+        app.run(Action::NewPageFolder);
+        assert!(matches!(app.dialog, Some(Dialog::PageFolder { new: true, .. })));
+        let o = app.open.as_mut().unwrap();
+        assert!(
+            page_folder_ok(o, &was[1], None, true, " ").is_err(),
+            "a new folder needs a name"
+        );
+        page_folder_ok(o, &was[1], None, true, "Motors").unwrap();
+        assert_eq!(o.project.pages[1].folder.as_deref(), Some("Motors"));
+        assert_eq!(
+            panels::page_tree(&o.project),
+            [
+                panels::TreeEntry::Page(0),
+                panels::TreeEntry::Folder("Motors".into(), vec![1]),
+                panels::TreeEntry::Page(2),
+                panels::TreeEntry::Page(3),
+            ]
+        );
+
+        // Page 4 dropped on the folder goes in directly after the folder's last page, so the
+        // folder's pages stay together; dropped on its own row nothing changes.
+        let project = app.open.as_ref().unwrap().project.clone();
+        assert_eq!(panels::drop_page(&project, &was[3], panels::DropOn::Page(3)), None);
+        app.ed.page_drop = panels::drop_page(&project, &was[3], panels::DropOn::Folder("Motors"));
+        app.apply_page_drop();
+        assert_eq!(
+            ids(&app),
+            [was[0].clone(), was[1].clone(), was[3].clone(), was[2].clone()]
+        );
+        assert_eq!(numbers(&app), nums, "the numbers stay in their places");
+        assert_eq!(
+            panels::page_tree(&app.open.as_ref().unwrap().project),
+            [
+                panels::TreeEntry::Page(0),
+                panels::TreeEntry::Folder("Motors".into(), vec![1, 2]),
+                panels::TreeEntry::Page(3),
+            ]
+        );
+
+        // Rename folder renames it on every page in it; Move to folder with a blank name takes
+        // a page out again.
+        app.ed.page = 2;
+        app.run(Action::RenamePageFolder);
+        assert!(matches!(app.dialog, Some(Dialog::PageFolder { rename: Some(ref f), .. }) if f == "Motors"));
+        let o = app.open.as_mut().unwrap();
+        page_folder_ok(o, &was[3], Some("Motors"), false, "Drives").unwrap();
+        assert_eq!(o.project.page_folders(), ["Drives"]);
+        assert_eq!(o.project.pages[1].folder.as_deref(), Some("Drives"));
+        page_folder_ok(o, &was[3], None, false, "").unwrap();
+        assert_eq!(o.project.pages[2].folder, None);
+        // Undo takes the steps back one by one.
+        assert!(o.undo() && o.undo() && o.undo() && o.undo());
+        assert_eq!(o.project, before);
+    }
+
+    /// Folder names with a line break or a slash are refused with the reason, a name differing
+    /// only in letter case is the folder there, Move to folder puts the page after the folder's
+    /// pages, a rename onto another folder's name says it merged them, and the cover page is not
+    /// dragged, put in a folder or given another page's place (#2033).
+    #[test]
+    fn folder_names_merges_and_the_cover_page_in_the_pages_panel() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let o = app.open.as_mut().unwrap();
+        let was: Vec<String> = o.project.pages.iter().map(|p| p.id.clone()).collect();
+        for bad in ["Po\nwer", "a/b", "a\\b"] {
+            let err = page_folder_ok(o, &was[1], None, true, bad).unwrap_err();
+            assert!(err.contains("folder name cannot"), "{err}");
+        }
+        assert!(o.project.page_folders().is_empty(), "nothing changed");
+        page_folder_ok(o, &was[1], None, true, "Power").unwrap();
+        // Move to folder "power": the folder Power, directly after its page.
+        let (at, _) = page_folder_ok(o, &was[3], None, false, "power").unwrap();
+        assert_eq!(at, Some(2));
+        assert_eq!(o.project.pages[2].folder.as_deref(), Some("Power"));
+        page_folder_ok(o, &was[2], None, true, "Controls").unwrap();
+        let (_, say) = page_folder_ok(o, &was[2], Some("Controls"), false, "POWER").unwrap();
+        assert_eq!(say, "Merged into folder Power.");
+        assert_eq!(o.project.page_folders(), ["Power"]);
+        // The cover page.
+        assert!(o.project.set_cover(0, true).is_some());
+        let err = page_folder_ok(o, &was[0], None, false, "Power").unwrap_err();
+        assert!(err.contains("cover page"), "{err}");
+        let project = o.project.clone();
+        for on in [panels::DropOn::Page(0), panels::DropOn::Folder("Power")] {
+            let from = if matches!(on, panels::DropOn::Page(_)) {
+                &was[1]
+            } else {
+                &was[0]
+            };
+            app.ed.page_drop = panels::drop_page(&project, from, on);
+            assert!(app.ed.page_drop.is_some());
+            app.apply_page_drop();
+            assert!(app.ed.message.contains("cover page"), "{}", app.ed.message);
+            assert_eq!(app.open.as_ref().unwrap().project, project, "nothing moved");
+            app.ed.message.clear();
+        }
+    }
+
+    /// A cover page in the middle of the pages keeps its number: a folder move from the menu
+    /// or by a drag that would take a page past it is refused (#2033).
+    #[test]
+    fn a_folder_move_past_a_cover_page_in_the_middle_is_refused() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let o = app.open.as_mut().unwrap();
+        let was: Vec<String> = o.project.pages.iter().map(|p| p.id.clone()).collect();
+        assert!(o.project.set_cover(1, true).is_some());
+        page_folder_ok(o, &was[0], None, true, "Power").unwrap();
+        let project = o.project.clone();
+        let err = page_folder_ok(o, &was[3], None, false, "Power").unwrap_err();
+        assert!(err.contains("cover page"), "{err}");
+        assert_eq!(o.project, project, "nothing moved");
+        app.ed.page_drop = panels::drop_page(&project, &was[3], panels::DropOn::Folder("Power"));
+        assert!(app.ed.page_drop.is_some());
+        app.apply_page_drop();
+        assert!(app.ed.message.contains("cover page"), "{}", app.ed.message);
+        assert_eq!(app.open.as_ref().unwrap().project, project, "nothing moved");
+    }
+
     #[test]
     fn renumber_pages_numbers_the_pages_again_in_one_undo_step() {
         let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
@@ -12081,9 +12497,9 @@ mod nudge_tests {
         assert!(matches!(app.pending, Some(Pending::Open)));
         assert!(!app.fetch_may_open(), "the Open asks first");
         // The file dialog ran, or was cancelled: the pending Open is gone.
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app.ask_pending();
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.fetch_may_open(), "the fetch is taken up again");
     }
 
@@ -12113,9 +12529,9 @@ mod nudge_tests {
         });
         app.run(Action::Open);
         assert!(matches!(app.pending, Some(Pending::Open)));
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and cancelled");
         assert!(app.fetch.is_some(), "the fetch waited");
         assert_eq!(
@@ -12156,9 +12572,9 @@ mod nudge_tests {
         });
         app.run(Action::Open);
         assert!(matches!(app.pending, Some(Pending::Open)));
-        PICKED_FOLDER.set(Some(Picked::Path(picked.clone())));
+        PICKED_OPEN.set(Some(Picked::Path(picked.join(wc_core::store::PROJECT_FILE))));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and answered");
         assert!(app.fetch.is_some(), "the fetch waited");
         assert_eq!(app.open.as_ref().unwrap().dir, picked, "the picked project is open");
@@ -12177,6 +12593,94 @@ mod nudge_tests {
             "the fetched project is in the recent ones"
         );
         assert!(new_dir.join(".git").is_dir(), "its first version is recorded");
+    }
+
+    /// File > Open's file dialog lists the types it opens, "All openable files" first, under a
+    /// title that says what it opens (#2054).
+    #[test]
+    fn the_open_dialog_lists_the_file_types_it_opens() {
+        let labels: Vec<&str> = OPEN_FILTERS.iter().map(|(l, _)| *l).collect();
+        assert_eq!(
+            labels,
+            [
+                "All openable files",
+                "WiringCraft project (project.toml)",
+                "SolidWorks Electrical archive (*.tewzip)",
+                "EPLAN project (*.elk, *.zip)",
+            ]
+        );
+        let all: Vec<&str> = OPEN_FILTERS[1..].iter().flat_map(|(_, e)| e.iter().copied()).collect();
+        assert_eq!(OPEN_FILTERS[0].1, all.as_slice(), "the first combines the others");
+        assert_eq!(OPEN_TITLE, "Open a WiringCraft project or another tool's project file");
+    }
+
+    /// What File > Open does with a picked path, without a window (#2054): a project.toml
+    /// opens its folder, another tool's project file goes to Open archive, anything else is
+    /// refused with the types listed.
+    #[test]
+    fn open_tells_what_to_do_with_the_picked_file() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let project = tmp.path().join("Panel A");
+        std::fs::create_dir(&project)?;
+        std::fs::write(project.join(wc_core::store::PROJECT_FILE), "")?;
+        assert_eq!(
+            open_target(&project.join(wc_core::store::PROJECT_FILE)),
+            OpenTarget::Project(project.clone())
+        );
+        assert_eq!(
+            open_target(&project.join("PROJECT.TOML")),
+            OpenTarget::Project(project.clone()),
+            "the name in any case"
+        );
+        assert_eq!(
+            open_target(&project),
+            OpenTarget::Project(project.clone()),
+            "a project folder"
+        );
+        for name in ["plant.tewzip", "plant.elk", "plant.zip", "PLANT.TEWZIP"] {
+            let f = tmp.path().join(name);
+            assert_eq!(open_target(&f), OpenTarget::Archive(f.clone()), "{name}");
+        }
+        for name in ["notes.txt", "Cargo.toml", "plant"] {
+            let OpenTarget::Refused(why) = open_target(&tmp.path().join(name)) else {
+                unreachable!("{name} is refused")
+            };
+            for listed in ["project.toml", ".tewzip", ".elk", ".zip", name] {
+                assert!(why.contains(listed), "{name}: {why}");
+            }
+        }
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir(&empty)?;
+        assert!(
+            matches!(open_target(&empty), OpenTarget::Refused(_)),
+            "a folder without a project"
+        );
+        Ok(())
+    }
+
+    /// File > Open through its file dialog: an archive picked gets Open archive's options
+    /// dialog for a new project, an unknown file a message listing the types (#2054).
+    #[test]
+    fn open_takes_an_archive_and_refuses_another_file() {
+        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        let archive = tmp.path().join("plant.tewzip");
+        app.run(Action::Open);
+        PICKED_OPEN.set(Some(Picked::Path(archive.clone())));
+        app.ask_pending();
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
+        let Some(Dialog::ImportOptions { file, new_project, .. }) = &app.dialog else {
+            unreachable!("Open archive's options dialog: {:?}", app.dialog.is_some())
+        };
+        assert_eq!(file, &archive);
+        assert!(*new_project, "imported as a new project");
+        app.dialog = None;
+        app.run(Action::Open);
+        PICKED_OPEN.set(Some(Picked::Path(tmp.path().join("notes.txt"))));
+        app.ask_pending();
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        assert!(m.contains("notes.txt") && m.contains(".tewzip"), "{m}");
     }
 
     /// A close asked for while a field has the keyboard waits a frame for the typed value; a
@@ -12603,6 +13107,57 @@ mod nudge_tests {
             assert_eq!(typed_path(&app), Some("x"));
         }
     }
+
+    /// Type `path` into the Open form (shown when no file dialog can open) and press Enter.
+    fn open_typed(app: &mut App, ctx: &egui::Context, path: &Path) {
+        theme::install_fonts(ctx);
+        app.dialog = Some(Dialog::OpenPath(
+            prefs::FolderField::typed(path.to_string_lossy()),
+            None,
+        ));
+        // A frame with the field focused, so Enter makes it lose the focus.
+        app_frame(app, ctx, Vec::new(), false);
+        app_frame(app, ctx, vec![key(Key::Enter, Modifiers::NONE)], false);
+        app_frame(app, ctx, Vec::new(), false);
+    }
+
+    /// A project.toml typed into the Open form opens its project, as when picked in File >
+    /// Open's dialog (#2054).
+    #[test]
+    fn the_open_form_opens_a_typed_project_toml() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let other = tmp.path().join("Panel B");
+        wc_core::store::create(&other, "Panel B").map_err(std::io::Error::other)?;
+        // Saved first, so no unsaved-changes question comes between.
+        let Some(open) = app.open.as_mut() else {
+            unreachable!("the test project is open")
+        };
+        open.save().map_err(std::io::Error::other)?;
+        open_typed(&mut app, &ctx, &other.join(wc_core::store::PROJECT_FILE));
+        let Some(open) = &app.open else {
+            unreachable!("a project is open")
+        };
+        assert_eq!(open.dir, other, "the typed project is open");
+        assert!(!matches!(app.dialog, Some(Dialog::Message(_))), "not refused");
+        Ok(())
+    }
+
+    /// A typed file the Open form does not take gets the message listing what it takes,
+    /// project.toml among them, as when picked in File > Open's dialog (#2054).
+    #[test]
+    fn the_open_form_lists_project_toml_for_an_unknown_typed_file() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let notes = tmp.path().join("notes.txt");
+        std::fs::write(&notes, "")?;
+        open_typed(&mut app, &ctx, &notes);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        for listed in ["notes.txt", "project.toml", ".tewzip", ".elk", ".zip"] {
+            assert!(m.contains(listed), "{listed}: {m}");
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -12920,6 +13475,8 @@ mod menu_action_tests {
     fn undo_and_redo_keep_showing_the_same_page() {
         let (_tmp, mut a, _) = app();
         let id = |a: &App| a.open.as_ref().unwrap().project.pages[a.ed.page].id.clone();
+        // Two ordinary pages: the cover page stays first and nothing moves past it.
+        a.open.as_mut().unwrap().project.pages[0].cover = false;
         // Page 2 moves up to first place, and stays shown.
         a.ed.page = 1;
         let moved = id(&a);

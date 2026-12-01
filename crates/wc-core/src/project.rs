@@ -1874,6 +1874,11 @@ pub struct Page {
     /// Where this page shows the project's revision table (its top-left corner), if it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_table: Option<Point>,
+    /// The folder (book) the Pages panel and the PDF's contents show this page in, such as
+    /// `Power` or `Controls`; `None` for a page outside every folder. The pages of a folder
+    /// keep the page order: a folder only groups them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// A raster picture under a page: a JPEG or PNG file in the project folder, stretched over a
@@ -1916,6 +1921,7 @@ impl Page {
             title_block: BTreeMap::new(),
             clouds: Vec::new(),
             revision_table: None,
+            folder: None,
         }
     }
 
@@ -2318,6 +2324,188 @@ impl Project {
         Some(moved)
     }
 
+    /// The page folders in the order their first page comes in the page order, each once.
+    /// Empty when no page is in a folder.
+    pub fn page_folders(&self) -> Vec<String> {
+        let mut folders: Vec<String> = Vec::new();
+        for f in self.pages.iter().filter_map(|p| p.folder.as_ref()) {
+            if !folders.contains(f) {
+                folders.push(f.clone());
+            }
+        }
+        folders
+    }
+
+    /// The folder name `name` as the project spells it: an existing folder (other than
+    /// `except`) whose name differs from it only in letter case is the same folder, so its
+    /// spelling wins; otherwise `name` as it is.
+    pub fn folder_spelling(&self, name: &str, except: Option<&str>) -> String {
+        let key = name.to_lowercase();
+        self.pages
+            .iter()
+            .filter_map(|p| p.folder.as_deref())
+            .find(|f| Some(*f) != except && f.to_lowercase() == key)
+            .unwrap_or(name)
+            .to_owned()
+    }
+
+    /// Put the page at `index` in folder `folder`, or outside every folder with `None`. The
+    /// name goes through [`folder_name`], and a folder whose name differs only in letter case
+    /// is the same folder ([`Project::folder_spelling`]). The cover page stays outside every
+    /// folder. Returns whether the page's folder changed.
+    pub fn set_page_folder(&mut self, index: usize, folder: Option<&str>) -> crate::Result<bool> {
+        let folder = match folder {
+            Some(f) => Some(self.folder_spelling(&folder_name(f)?, None)),
+            None => None,
+        };
+        let page = self
+            .pages
+            .get_mut(index)
+            .ok_or_else(|| crate::Error::Invalid(format!("there is no page {}", index.saturating_add(1))))?;
+        if page.folder == folder {
+            return Ok(false);
+        }
+        if page.cover && folder.is_some() {
+            return Err(crate::Error::Invalid(COVER_STAYS.into()));
+        }
+        page.folder = folder;
+        Ok(true)
+    }
+
+    /// Put the page at `index` in folder `folder` (`None`: outside every folder) and move it to
+    /// [`Project::folder_place`], so a folder's pages stay together. The name goes through
+    /// [`folder_name`] and [`Project::folder_spelling`]. Returns the page's new index, or `None`
+    /// when the page is already in that folder (letter case aside), when nothing changes.
+    /// Refused, with nothing changed, for the cover page or a move past it ([`COVER_STAYS`]).
+    pub fn move_page_to_folder(&mut self, index: usize, folder: Option<&str>) -> crate::Result<Option<usize>> {
+        let folder = match folder {
+            Some(f) => Some(self.folder_spelling(&folder_name(f)?, None)),
+            None => None,
+        };
+        let page = self
+            .pages
+            .get(index)
+            .ok_or_else(|| crate::Error::Invalid(format!("there is no page {}", index.saturating_add(1))))?;
+        if page.folder == folder {
+            return Ok(None);
+        }
+        if page.cover {
+            return Err(crate::Error::Invalid(COVER_STAYS.into()));
+        }
+        let to = self.folder_place(index, folder.as_deref());
+        self.check_page_move(index, to)?;
+        let at = self.move_page_to(index, to)?;
+        if let Some(p) = self.pages.get_mut(at) {
+            p.folder = folder;
+        }
+        Ok(Some(at))
+    }
+
+    /// Whether the page at `page` may move to index `to`: refused when the move would give the
+    /// cover page another number, that is when the cover page is the page moved or one it
+    /// passes over ([`COVER_STAYS`]).
+    pub fn check_page_move(&self, page: usize, to: usize) -> crate::Result<()> {
+        if page == to {
+            return Ok(());
+        }
+        if self
+            .cover_page()
+            .is_some_and(|c| (page.min(to)..=page.max(to)).contains(&c))
+        {
+            return Err(crate::Error::Invalid(COVER_STAYS.into()));
+        }
+        Ok(())
+    }
+
+    /// The index the page at `page` moves to when it goes into folder `folder` (`None`: out of
+    /// its folder), so a folder's pages stay together in the page order: directly after the
+    /// last other page of the folder it joins, or, leaving a folder, after the last page of
+    /// that folder when it was in the middle of it. A page joining a folder no other page is in
+    /// stays where it is.
+    pub fn folder_place(&self, page: usize, folder: Option<&str>) -> usize {
+        let Some(own) = self.pages.get(page) else {
+            return page;
+        };
+        let group = match folder {
+            Some(f) => Some(f),
+            None => own.folder.as_deref(),
+        };
+        let Some(group) = group else {
+            return page;
+        };
+        let last = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| *i != page && p.folder.as_deref() == Some(group))
+            .map(|(i, _)| i)
+            .max();
+        match last {
+            None => page,
+            Some(last) if folder.is_none() && last < page => page,
+            Some(last) if last > page => last,
+            Some(last) => last + 1,
+        }
+    }
+
+    /// Move the page at `page` to index `to` among the pages, as that many Page up / Page
+    /// down steps would: each step swaps the page's number with its neighbour's, so the numbers
+    /// stay in their places. Returns the page's new index. Refused, with nothing changed, when
+    /// either index is out of range. It does not look at the cover page: every move in the app
+    /// and the folder moves check that first ([`Project::check_page_move`]).
+    pub fn move_page_to(&mut self, page: usize, to: usize) -> crate::Result<usize> {
+        let n = self.pages.len();
+        if page >= n || to >= n {
+            return Err(crate::Error::Invalid(format!(
+                "there is no page {}",
+                page.max(to).saturating_add(1)
+            )));
+        }
+        let id = self.pages[page].id.clone();
+        let mut at = page;
+        while at != to {
+            let other = if to < at { at - 1 } else { at + 1 };
+            let a = self.pages[at].number.clone();
+            let b = std::mem::replace(&mut self.pages[other].number, a);
+            self.pages[at].number = b;
+            self.pages.swap(at, other);
+            at = other;
+        }
+        self.sort_pages();
+        Ok(self.pages.iter().position(|p| p.id == id).unwrap_or(to))
+    }
+
+    /// Rename page folder `from` to `to` on every page in it. The name goes through
+    /// [`folder_name`]; when another folder already has it (letter case aside) the two are
+    /// merged into that one, under its spelling, after its last page. Refused, with nothing
+    /// changed, when the merge would move a page past the cover page ([`COVER_STAYS`]).
+    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> crate::Result<FolderRenamed> {
+        let name = folder_name(to)?;
+        let name = self.folder_spelling(&name, Some(from));
+        let merged = name != from && self.pages.iter().any(|p| p.folder.as_deref() == Some(name.as_str()));
+        let mut pages = 0;
+        if name != from {
+            // Worked on a copy, so a refused move leaves every page as it was.
+            let mut work = self.clone();
+            // Merged pages go after the other folder's, one at a time in their order.
+            while let Some(i) = work.pages.iter().position(|p| p.folder.as_deref() == Some(from)) {
+                let at = if merged {
+                    let to = work.folder_place(i, Some(&name));
+                    work.check_page_move(i, to)?;
+                    work.move_page_to(i, to)?
+                } else {
+                    i
+                };
+                if let Some(p) = work.pages.get_mut(at) {
+                    p.folder = Some(name.clone());
+                }
+                pages += 1;
+            }
+            *self = work;
+        }
+        Ok(FolderRenamed { pages, name, merged })
+    }
+
     /// `number` as a page may carry it: trimmed, not empty, and not the number of another page
     /// (blanks around a saved number do not make it another number).
     /// `own` is the id of the page that gets the number, which may keep the number it has;
@@ -2634,6 +2822,47 @@ impl Project {
     }
 }
 
+/// Why the cover page is not put in a folder or moved by a drag.
+pub const COVER_STAYS: &str = "the cover page stays first and outside every folder";
+
+/// The heading a table of contents grouped by page folder lists the sheets after the pages
+/// under (reports, panel layouts, networks); no folder may have this name ([`folder_name`]).
+pub const OTHER_SHEETS: &str = "Other sheets";
+
+/// What [`Project::rename_page_folder`] did: how many pages it changed, the folder's name
+/// now, and whether that was another folder's name, so the two became one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRenamed {
+    pub pages: usize,
+    pub name: String,
+    pub merged: bool,
+}
+
+/// `name` as a page folder name: trimmed, not empty, without control characters (a line
+/// break among them), and without `/` or `\`, which are kept for folders inside folders.
+pub fn folder_name(name: &str) -> crate::Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(crate::Error::Invalid("a folder needs a name".into()));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(crate::Error::Invalid(
+            "a folder name cannot hold a line break, a tab or another control character".into(),
+        ));
+    }
+    if name.contains(['/', '\\']) {
+        return Err(crate::Error::Invalid(
+            "a folder name cannot hold \"/\" or \"\\\" (they are kept for folders inside folders)".into(),
+        ));
+    }
+    if name.to_lowercase() == OTHER_SHEETS.to_lowercase() {
+        return Err(crate::Error::Invalid(format!(
+            "\"{OTHER_SHEETS}\" is not a folder name: the table of contents lists the sheets after the pages under it"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
 /// Split into alternating text and number chunks so `2` sorts before `10` and `X2` before `X10`.
 /// Every list ordered by number (pages, terminals) uses this.
 pub fn natural_key(s: &str) -> Vec<(String, u64)> {
@@ -2665,6 +2894,196 @@ pub fn natural_key(s: &str) -> Vec<(String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_folders_come_in_page_order_and_rename_on_every_page() -> crate::Result<()> {
+        let mut p = Project::new("t");
+        for (n, folder) in [
+            ("1", None),
+            ("2", Some("Power")),
+            ("3", Some("Controls")),
+            ("4", Some("Power")),
+        ] {
+            let mut page = Page::new(format!("p{n}"), n, "");
+            page.folder = folder.map(str::to_owned);
+            p.pages.push(page);
+        }
+        assert_eq!(p.page_folders(), ["Power", "Controls"]);
+        assert_eq!(p.rename_page_folder("Power", " Mains ")?.pages, 2);
+        assert_eq!(p.page_folders(), ["Mains", "Controls"]);
+        assert!(p.rename_page_folder("Mains", "  ").is_err());
+        assert!(p.set_page_folder(0, Some("Controls"))?);
+        assert!(!p.set_page_folder(0, Some("Controls"))?);
+        assert_eq!(p.page_folders(), ["Controls", "Mains"]);
+        assert!(p.set_page_folder(9, None).is_err());
+        Ok(())
+    }
+
+    fn folder_project(folders: &[Option<&str>]) -> Project {
+        let mut p = Project::new("t");
+        for (k, folder) in folders.iter().enumerate() {
+            let n = (k + 1).to_string();
+            let mut page = Page::new(format!("p{n}"), n.as_str(), "");
+            page.folder = folder.map(str::to_owned);
+            p.pages.push(page);
+        }
+        p
+    }
+
+    fn folders_of(p: &Project) -> Vec<(String, Option<String>)> {
+        p.pages.iter().map(|pg| (pg.id.clone(), pg.folder.clone())).collect()
+    }
+
+    fn numbered(p: &Project) -> Vec<(String, String, Option<String>)> {
+        p.pages
+            .iter()
+            .map(|pg| (pg.id.clone(), pg.number.clone(), pg.folder.clone()))
+            .collect()
+    }
+
+    /// Folder names are trimmed and refused when blank, with a control character or with a
+    /// slash or backslash; letter case aside a name is the folder that already has it (#2033).
+    #[test]
+    fn folder_names_are_checked_and_letter_case_finds_the_folder() -> crate::Result<()> {
+        assert_eq!(folder_name("  Power ")?, "Power");
+        for bad in ["", "  ", "Po\nwer", "Po\twer", "a/b", "a\\b"] {
+            assert!(folder_name(bad).is_err(), "{bad:?}");
+        }
+        let mut p = folder_project(&[None, Some("Power"), None]);
+        assert!(
+            p.set_page_folder(0, Some("Mains\r\n")).is_ok(),
+            "trailing line ends are trimmed"
+        );
+        let Err(e) = p.set_page_folder(2, Some("A/B")) else {
+            unreachable!("a slash is refused")
+        };
+        assert!(e.to_string().contains("\"/\""), "{e}");
+        assert!(p.set_page_folder(2, Some("power"))?);
+        assert_eq!(p.pages[2].folder.as_deref(), Some("Power"), "the folder there is used");
+        let renamed = p.rename_page_folder("Mains", "POWER")?;
+        assert_eq!(
+            renamed,
+            FolderRenamed {
+                pages: 1,
+                name: "Power".into(),
+                merged: true
+            }
+        );
+        assert_eq!(p.page_folders(), ["Power"]);
+        // Only the case of its own name changes: a rename, not a merge.
+        let renamed = p.rename_page_folder("Power", "POWER")?;
+        assert!(!renamed.merged && renamed.pages == 3 && renamed.name == "POWER");
+        assert!(p.rename_page_folder("POWER", "x\ny").is_err());
+        Ok(())
+    }
+
+    /// The cover page stays outside every folder (#2033).
+    #[test]
+    fn the_cover_page_is_not_put_in_a_folder() -> crate::Result<()> {
+        let mut p = folder_project(&[None, Some("Power")]);
+        p.pages[0].cover = true;
+        let Err(e) = p.set_page_folder(0, Some("Power")) else {
+            unreachable!("the cover stays out")
+        };
+        assert_eq!(e.to_string(), COVER_STAYS);
+        assert_eq!(p.pages[0].folder, None);
+        Ok(())
+    }
+
+    /// Letter case aside, folder names with letters outside ASCII are the same folder too
+    /// (#2033).
+    #[test]
+    fn non_ascii_folder_names_match_without_letter_case() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("Æbler"), None, Some("Øst"), None]);
+        assert!(p.set_page_folder(1, Some("æBLER"))?);
+        assert_eq!(p.pages[1].folder.as_deref(), Some("Æbler"));
+        assert_eq!(p.move_page_to_folder(3, Some("ØST"))?, Some(3));
+        assert_eq!(p.pages[3].folder.as_deref(), Some("Øst"));
+        let renamed = p.rename_page_folder("Øst", "ÆBLER")?;
+        assert!(renamed.merged && renamed.name == "Æbler", "{renamed:?}");
+        assert_eq!(p.page_folders(), ["Æbler"]);
+        assert_eq!(p.move_page_to_folder(0, Some("æbler"))?, None, "already there");
+        Ok(())
+    }
+
+    /// A page put in the folder it is in already (letter case aside) stays where it is, with
+    /// its number (#2033).
+    #[test]
+    fn a_page_put_in_its_own_folder_stays() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("Power"), Some("Power"), None]);
+        let before = numbered(&p);
+        assert_eq!(p.move_page_to_folder(0, Some(" power "))?, None);
+        assert_eq!(p.move_page_to_folder(2, None)?, None);
+        assert_eq!(numbered(&p), before);
+        Ok(())
+    }
+
+    /// A folder change or a merge that would move a page past the cover page, and so give it
+    /// another number, is refused with nothing changed, wherever the cover page is (#2033).
+    #[test]
+    fn nothing_moves_past_the_cover_page() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("A"), None, None, Some("B")]);
+        p.pages[1].cover = true;
+        let before = numbered(&p);
+        let Err(e) = p.move_page_to_folder(2, Some("A")) else {
+            unreachable!("p3 would go past the cover")
+        };
+        assert_eq!(e.to_string(), COVER_STAYS);
+        assert!(p.check_page_move(3, 0).is_err());
+        assert!(p.check_page_move(1, 2).is_err(), "the cover itself is not moved");
+        assert!(p.check_page_move(3, 2).is_ok());
+        assert!(p.rename_page_folder("B", "a").is_err());
+        assert_eq!(numbered(&p), before);
+        Ok(())
+    }
+
+    /// "Other sheets" is the contents' heading for the sheets after the pages, so no folder
+    /// has that name (#2033).
+    #[test]
+    fn other_sheets_is_no_folder_name() {
+        for name in [OTHER_SHEETS, " other SHEETS "] {
+            let Err(e) = folder_name(name) else {
+                unreachable!("refused")
+            };
+            assert!(e.to_string().contains(OTHER_SHEETS), "{e}");
+        }
+        assert!(folder_name("Other sheets 2").is_ok());
+    }
+
+    /// A page joining a folder goes directly after the folder's last page, a page leaving one
+    /// from its middle goes after it, and a merge puts the pages after the other folder's, the
+    /// numbers staying in their places (#2033).
+    #[test]
+    fn a_folder_s_pages_stay_together() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("A"), None, Some("B"), Some("A"), None]);
+        // p5 joins A: after p4.
+        assert_eq!(p.folder_place(4, Some("A")), 4);
+        // p2 joins A: after p4, which moves up.
+        assert_eq!(p.folder_place(1, Some("A")), 3);
+        // p1 leaves A, whose last page is p4: it goes after p4.
+        assert_eq!(p.folder_place(0, None), 3);
+        // A folder no other page has: the page stays.
+        assert_eq!(p.folder_place(1, Some("C")), 1);
+        let at = p.move_page_to(1, 3)?;
+        assert_eq!(at, 3);
+        let numbers: Vec<&str> = p.pages.iter().map(|pg| pg.number.as_str()).collect();
+        assert_eq!(numbers, ["1", "2", "3", "4", "5"], "the numbers stay in their places");
+        let ids: Vec<&str> = p.pages.iter().map(|pg| pg.id.as_str()).collect();
+        assert_eq!(ids, ["p1", "p3", "p4", "p2", "p5"]);
+        // B merged into A: its page goes after A's last page.
+        let mut p = folder_project(&[Some("A"), Some("B"), Some("A"), None]);
+        assert!(p.rename_page_folder("B", "a")?.merged);
+        assert_eq!(
+            folders_of(&p),
+            [
+                ("p1".into(), Some("A".into())),
+                ("p3".into(), Some("A".into())),
+                ("p2".into(), Some("A".into())),
+                ("p4".into(), None),
+            ]
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_copied_page_gets_new_tags_and_no_wire_numbers() -> std::result::Result<(), Box<dyn std::error::Error>> {
