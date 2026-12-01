@@ -3314,6 +3314,13 @@ impl App {
                 (Key::Minus, Action::ZoomOut),
                 (Key::PageUp, Action::PrevPage),
                 (Key::PageDown, Action::NextPage),
+                // The View tab's tools and drawing options, on the keys other CAD tools use.
+                (Key::Z, Action::ZoomArea),
+                (Key::P, Action::PanTool),
+                (Key::F3, Action::ToggleObjectSnap),
+                (Key::F7, Action::ToggleGrid),
+                (Key::F8, Action::ToggleOrtho),
+                (Key::F9, Action::ToggleSnap),
             ] {
                 // + often needs Shift, so the zoom-in keys also count with Shift held.
                 // Shift and nothing else: `shift_only` does not look at the Mac's Ctrl key.
@@ -5241,7 +5248,14 @@ impl App {
                 Dialog::Parameters { snap, grid, osnap } => {
                     egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
                         ui.label("Snap step (mm)");
-                        ui.add(egui::DragValue::new(snap).speed(0.1).range(0.1..=100.0));
+                        // Every step the preferences take; a valid step is shown and saved as it
+                        // is, never pulled up to the field's own lower end.
+                        ui.add(
+                            egui::DragValue::new(snap)
+                                .speed(0.1)
+                                .range(prefs::MIN_TYPED_SNAP..=prefs::MAX_SNAP)
+                                .clamp_existing_to_range(false),
+                        );
                         ui.end_row();
                         ui.label("Grid spacing (mm)");
                         ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
@@ -7181,6 +7195,7 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             (Key::F, Action::Find),
             (Key::J, Action::Assistant),
             (Key::D, Action::Duplicate),
+            (Key::G, Action::GoToPage),
         ] {
             if typing && is_text_edit_key(k) {
                 continue;
@@ -7963,6 +7978,7 @@ impl eframe::App for App {
                 self.ed.ortho = self.prefs.ortho;
                 self.ed.object_snap = self.prefs.object_snap();
                 self.ed.line_weights = self.prefs.line_weights;
+                self.ed.nudge_step = self.prefs.snap;
                 canvas::show(
                     ui,
                     open,
@@ -8206,7 +8222,10 @@ impl App {
                 | Action::DrawWire
                 | Action::TextTool
                 | Action::CommentTool
-                | Action::LineTool => false,
+                | Action::LineTool
+                // Z and P too: Pan or Zoom to area would stay on, unseen, after the editor.
+                | Action::ZoomArea
+                | Action::PanTool => false,
                 _ => true,
             })
             .collect()
@@ -11971,6 +11990,83 @@ mod nudge_tests {
         );
         app_frame(&mut app, &ctx, Vec::new(), false);
         assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
+    }
+
+    /// The View actions' keys: Z zoom to area, P pan, F3 object snap, F7 grid, F8 orthomode,
+    /// F9 snap and Ctrl+G go to page (#2069).
+    #[test]
+    fn the_view_actions_have_keys() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let press = |app: &mut App, key: Key, modifiers: Modifiers| {
+            let e = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            app_frame(app, &ctx, vec![e], false);
+        };
+        let none = Modifiers::NONE;
+        press(&mut app, Key::Z, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::ZoomArea));
+        press(&mut app, Key::P, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::Pan));
+        let before = (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on);
+        for k in [Key::F3, Key::F7, Key::F8, Key::F9] {
+            press(&mut app, k, none);
+        }
+        assert_eq!(
+            (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on),
+            (!before.0, !before.1, !before.2, !before.3),
+            "each key turns its option over"
+        );
+        press(&mut app, Key::G, Modifiers::COMMAND);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        assert_eq!(app.prefs.show_grid, !before.1, "Ctrl+G does not turn the grid over");
+        for (k, a) in [
+            ("Z", Action::ZoomArea),
+            ("P", Action::PanTool),
+            ("F3", Action::ToggleObjectSnap),
+            ("F8", Action::ToggleOrtho),
+            ("F9", Action::ToggleSnap),
+            ("Ctrl+G", Action::GoToPage),
+        ] {
+            assert_eq!(a.info().shortcut, k, "the menus show the key of {a:?}");
+        }
+        // With the symbol editor open, Z and P leave the schematic behind it alone: the tool
+        // would stay on unseen after the editor closes.
+        app.dialog = None;
+        app.ed.view_tool = None;
+        let mut editor = symbol_editor::SymbolEditor::new(Vec::new());
+        editor.owner = app.open.as_ref().map(|o| o.dir.clone());
+        app.symbol_editor = Some(editor);
+        press(&mut app, Key::Z, none);
+        press(&mut app, Key::P, none);
+        assert!(app.symbol_editor.is_some(), "the editor is still open");
+        assert_eq!(app.ed.view_tool, None);
+    }
+
+    /// View > Parameters shows a valid snap step below the field's old lower end (0.1) as it is,
+    /// so OK keeps it when only something else changed (#2069).
+    #[test]
+    fn parameters_keep_a_small_valid_snap_step() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.prefs.snap = 0.05;
+        assert!(prefs::valid_snap(0.05));
+        app.run(Action::Parameters);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        let Some(Dialog::Parameters { snap, grid, .. }) = app.dialog.as_ref() else {
+            unreachable!("the Parameters dialog stays open")
+        };
+        let (snap, grid) = (*snap, *grid);
+        assert_eq!(snap, 0.05, "the dialog shows the step as it is");
+        app.dialog = None;
+        app.set_parameters(snap, grid);
+        assert_eq!(app.prefs.snap, 0.05, "OK keeps it");
     }
 
     /// View > Orthomode turns on and off, is kept in the preferences and reaches the canvas

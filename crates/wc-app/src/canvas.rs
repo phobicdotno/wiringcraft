@@ -191,6 +191,9 @@ pub struct Editor {
     /// Lines are drawn at their weights (thick frame lines, wires heavier than graphics);
     /// off, every line of the page is drawn at [`THIN_LINE_PX`]. Exports are not affected.
     pub line_weights: bool,
+    /// How far an arrow key moves the selection or the picked panel device, in mm: the snap
+    /// step, also while snap is off (the app sets it from the preferences).
+    pub nudge_step: f64,
 }
 
 /// The width (screen points) of every page line while line weights are not shown.
@@ -275,6 +278,7 @@ impl Default for Editor {
             object_snap: ObjectSnap::default(),
             snapped_to: None,
             line_weights: true,
+            nudge_step: 2.5,
         }
     }
 }
@@ -1369,6 +1373,9 @@ pub fn show(
     } else {
         Vec::new()
     };
+    // While Pan or Zoom to area is on, a click only pans or zooms: cross-references and
+    // comments are still drawn and hovered but do not open.
+    let clicks = ed.tool == Tool::Select && ed.view_tool.is_none();
     let mut jump = None;
     for m in &marks {
         let (a, b) = crate::edit::text_box(m.at, wc_pdf::XREF_HEIGHT, m.align, &m.text);
@@ -1383,7 +1390,7 @@ pub fn show(
         text_mm(&painter, &xf, m.at, wc_pdf::XREF_HEIGHT, al, &m.text, c);
         if hovered {
             painter.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0_f32, c));
-            if ed.tool == Tool::Select && resp.clicked_by(egui::PointerButton::Primary) {
+            if clicks && resp.clicked_by(egui::PointerButton::Primary) {
                 jump = Some(m.target_page_id.clone());
             }
         }
@@ -1448,7 +1455,7 @@ pub fn show(
             painter.rect_filled(rect, 4.0, t.paper);
             painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, t.faint), egui::StrokeKind::Inside);
             painter.galley(rect.min + Vec2::splat(5.0), galley, t.ink);
-            if ed.tool == Tool::Select && resp.clicked_by(egui::PointerButton::Primary) {
+            if clicks && resp.clicked_by(egui::PointerButton::Primary) {
                 clicked_comment = Some(c.id.clone());
             }
         }
@@ -1458,7 +1465,7 @@ pub fn show(
         ed.comment = Some(id);
         return;
     }
-    if ed.tool == Tool::Select && resp.clicked_by(egui::PointerButton::Primary) {
+    if clicks && resp.clicked_by(egui::PointerButton::Primary) {
         ed.comment = None;
     }
 
@@ -1481,7 +1488,7 @@ pub fn show(
     end_drag_off_select(ed);
     if let Some(vt) = ed.view_tool {
         if vt == ViewTool::ZoomArea {
-            zoom_area_tool(&painter, &resp, ed, &shown, rect.size(), &t);
+            zoom_area_tool(&painter, &resp, ed, &shown, rect.size(), &t, ZOOM_LIMITS);
         }
         return;
     }
@@ -1529,14 +1536,16 @@ pub fn show(
 }
 
 /// View > Zoom to area: a primary-button drag draws a rectangle; on release the view fits it
-/// and the tool ends. A drag smaller than a few points changes nothing.
-fn zoom_area_tool(
+/// and the tool ends. A drag smaller than a few points changes nothing. The panel view uses it
+/// too, with its own zoom `limits`.
+pub(crate) fn zoom_area_tool(
     painter: &egui::Painter,
     resp: &egui::Response,
     ed: &mut Editor,
     shown: &Xf,
     size: Vec2,
     t: &theme::Theme,
+    limits: (f32, f32),
 ) {
     if resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(from) = resp.ctx.input(|i| i.pointer.press_origin())
@@ -1550,11 +1559,15 @@ fn zoom_area_tool(
         ed.zoom_area = Some((from, shown.mm(now)));
     }
     if resp.drag_stopped_by(egui::PointerButton::Primary) {
-        if let Some((a, b)) = ed.zoom_area.take()
-            && shown.len((a.x - b.x).abs()) >= ZOOM_AREA_MIN_PX
+        // The rectangle ends where the button came up, even if the pointer moved on in the
+        // same frame.
+        if let Some((a, b)) = ed.zoom_area.take().map(|(a, b)| match primary_release_pos(&resp.ctx) {
+            Some(up) => (a, shown.mm(up)),
+            None => (a, b),
+        }) && shown.len((a.x - b.x).abs()) >= ZOOM_AREA_MIN_PX
             && shown.len((a.y - b.y).abs()) >= ZOOM_AREA_MIN_PX
         {
-            ed.view.fit_area(a, b, size, ZOOM_LIMITS);
+            ed.view.fit_area(a, b, size, limits);
             ed.view_tool = None;
             ed.message.clear();
         }
@@ -5463,6 +5476,93 @@ mod tests {
         let offset = ed.view.offset;
         drag_from_to(&ctx, &mut o, &mut ed, a, b, 2.0);
         assert_eq!(ed.view.offset, offset);
+    }
+
+    /// Zoom to area fits the rectangle that ends where the button came up, also when the
+    /// pointer moves on in the same frame (#2069).
+    #[test]
+    fn zoom_to_area_ends_at_the_release_position() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        ed.view = View {
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        let (a, b, away) = (
+            egui::pos2(300.0, 200.0),
+            egui::pos2(400.0, 260.0),
+            egui::pos2(900.0, 650.0),
+        );
+        // Where on the page each point is (one point per mm, snapped to 1 mm).
+        let spot = |o: &mut Open, ed: &mut Editor, at| {
+            painted(&ctx, o, ed, 0.6, vec![egui::Event::PointerMoved(at)]);
+            ed.cursor
+                .unwrap_or_else(|| unreachable!("the pointer is on the canvas"))
+        };
+        let (pa, pb) = (spot(&mut o, &mut ed, a), spot(&mut o, &mut ed, b));
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        painted(&ctx, &mut o, &mut ed, 1.0, vec![egui::Event::PointerMoved(a)]);
+        painted(&ctx, &mut o, &mut ed, 1.01, vec![button(a, true)]);
+        for k in 1..=4 {
+            let at = a + (b - a) * (k as f32 / 4.0);
+            painted(
+                &ctx,
+                &mut o,
+                &mut ed,
+                1.02 + 0.02 * f64::from(k),
+                vec![egui::Event::PointerMoved(at)],
+            );
+        }
+        painted(
+            &ctx,
+            &mut o,
+            &mut ed,
+            1.2,
+            vec![button(b, false), egui::Event::PointerMoved(away)],
+        );
+        assert_eq!(ed.view_tool, None, "the zoom is done");
+        let shown = (ed.view.size / 2.0 - ed.view.offset) / ed.view.zoom;
+        let want = Vec2::new(((pa.x + pb.x) / 2.0) as f32, ((pa.y + pb.y) / 2.0) as f32);
+        assert!((shown - want).length() < 2.0, "{shown:?} vs {want:?}");
+        assert!(ed.view.zoom > 4.0, "{}", ed.view.zoom);
+    }
+
+    /// While Pan or Zoom to area is on, a click on a comment or a cross-reference neither
+    /// opens the comment nor changes the page (#2069).
+    #[test]
+    fn a_view_tool_click_opens_no_comment_or_cross_reference() {
+        let (_tmp, mut o, mut ed) = annotated();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.0, vec![]);
+        let texts = painted(&ctx, &mut o, &mut ed, 0.1, vec![]);
+        let at = |want: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == want || (want == "xref" && t.contains("3.")))
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| unreachable!("{want} is drawn"))
+        };
+        let (bubble, xref) = (at("742"), at("xref"));
+        for (k, tool) in [ViewTool::Pan, ViewTool::ZoomArea].into_iter().enumerate() {
+            ed.view_tool = Some(tool);
+            let t = 1.0 + k as f64 * 2.0;
+            click_at(&ctx, &mut o, &mut ed, bubble, t);
+            assert_eq!(ed.comment, None, "{tool:?}");
+            click_at(&ctx, &mut o, &mut ed, xref, t + 1.0);
+            assert_eq!(ed.page, 1, "{tool:?}: still on page 2");
+        }
     }
 
     #[test]

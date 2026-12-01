@@ -594,7 +594,7 @@ impl Action {
                 "Go to page",
                 "Open a page by its number or a part of its title",
                 Icon::PageProps,
-                "",
+                "Ctrl+G",
             ),
             Action::DeletePage => i("Delete page", "Delete this page (asks first)", Icon::PageDelete, ""),
             Action::NewPanel => i(
@@ -633,33 +633,33 @@ impl Action {
             Action::ZoomArea => i(
                 "Zoom to area",
                 "Drag a rectangle round the part of the page to show; the view fits it (Esc cancels)",
-                Icon::ZoomIn,
-                "",
+                Icon::ZoomArea,
+                "Z",
             ),
             Action::PanTool => i(
                 "Pan",
                 "Drag with the left button to move the view, until Esc (the middle and right buttons always pan)",
-                Icon::Select,
-                "",
+                Icon::Pan,
+                "P",
             ),
             Action::ToggleGrid => i("Grid", "Show or hide the grid", Icon::Grid, "G"),
             Action::ToggleSnap => i(
                 "Snap",
                 "Snap clicks and drags to the snap step (set in Parameters), or let them land where the pointer is",
-                Icon::Grid,
-                "",
+                Icon::Snap,
+                "F9",
             ),
             Action::ToggleOrtho => i(
                 "Orthomode",
                 "Keep lines, polylines and dimensions drawn on the canvas horizontal or vertical (wires are always)",
                 Icon::Polyline,
-                "",
+                "F8",
             ),
             Action::ToggleObjectSnap => i(
                 "Object snap",
                 "Let drawing clicks catch pins and graphic endpoints, midpoints and circle centres (the kinds are set in Parameters)",
                 Icon::Circle,
-                "",
+                "F3",
             ),
             Action::ToggleLineWeights => i(
                 "Line weights",
@@ -1227,6 +1227,23 @@ mod tests {
                 assert!(seen.insert(s), "{s} is bound to more than one action ({a:?})");
             }
         }
+    }
+
+    /// The View tab's buttons in one group look different: Snap is not drawn as Grid, Pan not as
+    /// Select, Zoom to area not as Zoom in (#2069).
+    #[test]
+    fn view_tab_buttons_in_a_group_have_their_own_icons() {
+        let Some((_, groups)) = RIBBON.iter().find(|(name, _)| *name == "View") else {
+            unreachable!("the ribbon has a View tab")
+        };
+        for (group, actions) in groups.iter() {
+            let mut seen = HashSet::new();
+            for a in *actions {
+                assert!(seen.insert(a.info().icon), "{group}: {a:?} shares its icon");
+            }
+        }
+        assert_ne!(Action::PanTool.info().icon, Action::Select.info().icon);
+        assert_ne!(Action::ToggleSnap.info().icon, Action::ToggleGrid.info().icon);
     }
 
     #[test]

@@ -110,26 +110,26 @@ Navigation:
 
 - **Previous page**: open the page before this one.
 - **Next page**: open the page after this one.
-- **Go to page**: open a page by its number or a part of its title. The number is matched first (case does not matter), then the first page whose title holds the text; when none does, the dialog stays open and says so.
+- **Go to page** (Ctrl+G): open a page by its number or a part of its title. The number is matched first (case does not matter), then the first page whose title holds the text; when none does, the dialog stays open and says so.
 - ---
 
 Zoom:
 
-- **Zoom to area**: drag a rectangle round the part of the page to show; the view fits it and the tool ends. Escape cancels it.
+- **Zoom to area** (Z): drag a rectangle round the part of the page to show; the view fits the rectangle up to where the button was let go, and the tool ends. Escape cancels it. While it is on, a click selects nothing and opens no cross-reference or comment. In the panel layout view it zooms the same way and moves no device.
 - **Fit page**: show the whole page.
 - **Zoom in**: show the page larger.
 - **Zoom out**: show the page smaller.
-- **Pan**: while it is on, a drag with the left button moves the view instead of drawing or selecting; Escape (or picking a tool) ends it. The middle and right buttons pan at any time.
+- **Pan** (P): while it is on, a drag with the left button moves the view instead of drawing or selecting, and a click opens no cross-reference or comment; Escape (or picking a tool) ends it. In the panel layout view it pans the same way and moves no device. The middle and right buttons pan at any time.
 - ---
 
 Drawing options:
 
-- **Grid**: show or hide the grid.
-- **Snap**: snap clicks and drags to the snap step, or let them land where the pointer is.
-- **Orthomode**: while it is on, each new point of a line, polyline or dimension lines up with the point before it, horizontally or vertically (whichever way the pointer is further along). Rectangles, circles and arcs are not changed, and wires are always orthogonal. Kept in the [preferences](preferences.md).
-- **Object snap**: while it is on, a click with a drawing tool (line, rectangle, circle, arc, polyline, dimension, cloud) near a pin or a graphic's endpoint, midpoint or circle or arc centre lands exactly on that point, and a small square marks the point under the pointer. Which kinds of graphic points it catches is set in Parameters; hidden drawings are not caught. Kept in the [preferences](preferences.md).
-- **Line weights**: show the lines of the page at their weights (thick frame lines, wires heavier than drawings), or draw every line thin. This changes the canvas only: the PDF and other exports are drawn as before. Kept in the [preferences](preferences.md).
-- **Parameters**: set the snap step and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
+- **Grid** (G or F7): show or hide the grid.
+- **Snap** (F9): snap clicks and drags to the snap step, or let them land where the pointer is. The arrow keys move by the snap step either way, on a page and in the panel layout view.
+- **Orthomode** (F8): while it is on, each new point of a line, polyline or dimension lines up with the point before it, horizontally or vertically (whichever way the pointer is further along). Rectangles, circles and arcs are not changed, and wires are always orthogonal. Kept in the [preferences](preferences.md).
+- **Object snap** (F3): while it is on, a click with a drawing tool (line, rectangle, circle, arc, polyline, dimension, cloud) near a pin or a graphic's endpoint, midpoint or circle or arc centre lands exactly on that point, and a small square marks the point under the pointer. Which kinds of graphic points it catches is set in Parameters; hidden drawings are not caught. Kept in the [preferences](preferences.md).
+- **Line weights**: show the lines of the page at their weights (thick frame lines, wires heavier than drawings), or draw every line thin, also the device outlines and wire routes of the panel layout view. This changes the canvas only: the PDF and other exports are drawn as before. Kept in the [preferences](preferences.md).
+- **Parameters**: set the snap step (any step above 0 up to 100 mm; a step from the preferences is shown and kept as it is) and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
 - ---
 - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets.
 - **Layout**: switch between the classic toolbars and the ribbon.
