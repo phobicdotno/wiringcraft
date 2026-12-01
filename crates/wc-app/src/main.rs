@@ -105,6 +105,9 @@ enum Dialog {
         /// none), and as loaded.
         rail_reserve: String,
         loaded_rail_reserve: String,
+        /// The project the form edits when it is not the open one (the project manager's
+        /// Properties): OK saves it there, and nothing else.
+        other: Option<Box<state::Open>>,
     },
     /// The cover page form: changes show on the page as they are typed; `since` is the undo
     /// mark from when it opened, so OK keeps them as one undo step and Cancel takes them back.
@@ -3165,42 +3168,7 @@ impl App {
                 });
             }
             Action::DeletePage => self.dialog = Some(Dialog::DeletePage(page)),
-            Action::ProjectProps => {
-                let locations: Vec<(String, String)> = open
-                    .project
-                    .meta
-                    .locations
-                    .iter()
-                    .map(|l| (l.path.clone(), l.description.clone()))
-                    .collect();
-                self.dialog = Some(Dialog::ProjectProps {
-                    name: open.project.meta.name.clone(),
-                    fields: form_fields(&open.project.meta.title_block),
-                    loaded_locations: locations.clone(),
-                    locations,
-                    revisions: state::RevisionRow::of(&open.project.meta.revisions),
-                    loaded_revisions: state::RevisionRow::of(&open.project.meta.revisions),
-                    pdf_reports: open
-                        .project
-                        .meta
-                        .pdf_reports
-                        .as_ref()
-                        .map(|_| pdf_report_kinds(&open.project.meta)),
-                    loaded_pdf_reports: open
-                        .project
-                        .meta
-                        .pdf_reports
-                        .as_ref()
-                        .map(|_| pdf_report_kinds(&open.project.meta)),
-                    pdf_reports_unknown: pdf_report_choice(&open.project.meta).1,
-                    reserve: reserve_text(open.project.meta.wire_reserve),
-                    loaded_reserve: reserve_text(open.project.meta.wire_reserve),
-                    depth: reserve_text(open.project.meta.duct_depth),
-                    loaded_depth: reserve_text(open.project.meta.duct_depth),
-                    rail_reserve: reserve_text(open.project.meta.rail_reserve),
-                    loaded_rail_reserve: reserve_text(open.project.meta.rail_reserve),
-                });
-            }
+            Action::ProjectProps => self.dialog = Some(project_props_dialog(open)),
             Action::CoverPage => {
                 // Compare page ids: a new cover can take the index the shown page had.
                 let shown = open.project.pages.get(self.ed.page).map(|p| p.id.clone());
@@ -4451,7 +4419,14 @@ impl App {
                     loaded_depth,
                     rail_reserve,
                     loaded_rail_reserve,
+                    other,
                 } => {
+                    if let Some(o) = other.as_deref() {
+                        ui.label(
+                            RichText::new(format!("{} (not opened)", o.dir.display()))
+                                .color(theme::Theme::of(ui.ctx()).muted),
+                        );
+                    }
                     egui::Grid::new("projprops")
                         .num_columns(2)
                         .spacing([8.0, 6.0])
@@ -4597,9 +4572,9 @@ impl App {
                         ui.add(egui::TextEdit::singleline(rail_reserve).hint_text("0").desired_width(60.0))
                             .on_hover_text("The share of each rail's length Arrange devices keeps free for later changes");
                     });
-                    let rev_bad = self
-                        .open
-                        .as_ref()
+                    let rev_bad = other
+                        .as_deref()
+                        .or(self.open.as_ref())
                         .and_then(|o| o.revision_draft_problem(loaded_revisions, revisions));
                     let reserve_bad = parse_reserve(reserve).err();
                     // A depth left as loaded is not checked: a hand-edited one that is no
@@ -4636,6 +4611,28 @@ impl App {
                                     .then(|| parse_rail_reserve(rail_reserve).ok())
                                     .flatten(),
                             };
+                            // Another project's form saves that project, and only its project.toml
+                            // changes (the project manager's Properties).
+                            if let Some(mut o) = other.take() {
+                                then = Some(Box::new(move |app: &mut App| {
+                                    let done = o
+                                        .set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, panel)
+                                        .and_then(|()| o.save().map(|_| ()));
+                                    let note = match done {
+                                        Ok(()) => format!("Saved the properties of {}", o.dir.display()),
+                                        Err(e) => e,
+                                    };
+                                    match app.project_manager.as_mut() {
+                                        Some(pm) => {
+                                            pm.reload();
+                                            pm.note = Some(note);
+                                        }
+                                        None => app.ed.message = note,
+                                    }
+                                }));
+                                keep = false;
+                                return;
+                            }
                             then = Some(Box::new(move |app: &mut App| {
                                 let Some(o) = app.open.as_mut() else {
                                     return;
@@ -8529,8 +8526,35 @@ impl App {
                 self.run(a);
             }
             project_manager::Outcome::Duplicate(d, name) => self.duplicate_project(&d, &name),
+            project_manager::Outcome::Properties(d) => self.project_props_of(&d),
             project_manager::Outcome::Delete(d) => {
                 self.delete_project(&d, |p| trash::delete(p).map_err(|e| e.to_string()));
+            }
+        }
+    }
+
+    /// The project manager's Properties of the project in `d`: the open project's own form when
+    /// it is the open one, otherwise the form for that project, loaded on its own (OK saves it,
+    /// see [`Dialog::with_other`]).
+    fn project_props_of(&mut self, d: &Path) {
+        let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        };
+        if let Some(open) = self.open.as_ref()
+            && same(&open.dir, d)
+        {
+            self.dialog = Some(project_props_dialog(open));
+            return;
+        }
+        match state::Open::load(d) {
+            Ok(other) => {
+                self.dialog = Some(project_props_dialog(&other).with_other(Some(Box::new(other))));
+            }
+            Err(e) => {
+                if let Some(pm) = self.project_manager.as_mut() {
+                    pm.note = Some(format!("{} cannot be read: {e}", d.display()));
+                }
             }
         }
     }
@@ -9590,6 +9614,45 @@ fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
         use winit::platform::macos::EventLoopBuilderExtMacOS;
         builder.with_default_menu(false);
     }))
+}
+
+/// The Project properties form for project `o`, as the open project's
+/// ([`Dialog::with_other`] makes it another project's).
+fn project_props_dialog(o: &state::Open) -> Dialog {
+    let meta = &o.project.meta;
+    let locations: Vec<(String, String)> = meta
+        .locations
+        .iter()
+        .map(|l| (l.path.clone(), l.description.clone()))
+        .collect();
+    Dialog::ProjectProps {
+        name: meta.name.clone(),
+        fields: form_fields(&meta.title_block),
+        loaded_locations: locations.clone(),
+        locations,
+        revisions: state::RevisionRow::of(&meta.revisions),
+        loaded_revisions: state::RevisionRow::of(&meta.revisions),
+        pdf_reports: meta.pdf_reports.as_ref().map(|_| pdf_report_kinds(meta)),
+        loaded_pdf_reports: meta.pdf_reports.as_ref().map(|_| pdf_report_kinds(meta)),
+        pdf_reports_unknown: pdf_report_choice(meta).1,
+        reserve: reserve_text(meta.wire_reserve),
+        loaded_reserve: reserve_text(meta.wire_reserve),
+        depth: reserve_text(meta.duct_depth),
+        loaded_depth: reserve_text(meta.duct_depth),
+        rail_reserve: reserve_text(meta.rail_reserve),
+        loaded_rail_reserve: reserve_text(meta.rail_reserve),
+        other: None,
+    }
+}
+
+impl Dialog {
+    /// A Project properties form set to edit `other` instead of the open project.
+    fn with_other(mut self, project: Option<Box<state::Open>>) -> Self {
+        if let Dialog::ProjectProps { other, .. } = &mut self {
+            *other = project;
+        }
+        self
+    }
 }
 
 /// Other systems have no application menu of their own: nothing to change.
@@ -11637,6 +11700,111 @@ mod nudge_tests {
         assert!(!app.prefs.recent.contains(&copy), "{:?}", app.prefs.recent);
         assert!(app.prefs.recent.contains(&other_dir) && app.prefs.recent.contains(&sibling));
         drop(other_tmp);
+    }
+
+    /// Every file under `dir` with its bytes, for telling what a step changed.
+    fn files_of(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else {
+                    out.insert(
+                        path.strip_prefix(dir).unwrap().to_path_buf(),
+                        std::fs::read(&path).unwrap(),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    /// The project manager's Properties edits a project that is not open: OK saves the fields
+    /// edited into that project's `project.toml` and changes no other file, and the open project
+    /// is left alone (#2071).
+    #[test]
+    fn properties_in_the_project_manager_save_only_that_project_s_project_toml() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        app.open.as_mut().unwrap().save().unwrap();
+        let open_before = app.open.as_ref().unwrap().project.clone();
+        let open_files = files_of(&app.open.as_ref().unwrap().dir);
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        let before = files_of(&other_dir);
+        let meta_before = other.project.meta.clone();
+        app.project_manager = Some(Default::default());
+
+        app.project_props_of(&other_dir);
+        let Some(Dialog::ProjectProps {
+            name, fields, other, ..
+        }) = &mut app.dialog
+        else {
+            unreachable!("the form is open");
+        };
+        assert!(other.is_some(), "the form is for the other project");
+        *name = "Renamed plant".into();
+        let Some((_, customer)) = fields.iter_mut().find(|(k, _)| k == "customer") else {
+            unreachable!("no customer field in {fields:?}");
+        };
+        *customer = "ACME".into();
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        click_button(&mut app, &ctx, "OK");
+        let _ = app_frame_output(&mut app, &ctx, Vec::new(), false);
+        assert!(app.dialog.is_none(), "the form closed");
+
+        // Only project.toml changed, and in it only the fields edited.
+        let after = files_of(&other_dir);
+        let changed: Vec<&PathBuf> = after
+            .iter()
+            .filter(|(p, b)| before.get(*p) != Some(*b))
+            .map(|(p, _)| p)
+            .chain(before.keys().filter(|p| !after.contains_key(*p)))
+            .collect();
+        assert_eq!(changed, [&PathBuf::from("project.toml")], "{changed:?}");
+        let reloaded = state::Open::load(&other_dir).unwrap();
+        let mut want = meta_before;
+        want.name = "Renamed plant".into();
+        want.title_block.insert("customer".into(), "ACME".into());
+        assert_eq!(reloaded.project.meta, want);
+        // The open project is as it was, in memory and on disk.
+        assert_eq!(app.open.as_ref().unwrap().project, open_before);
+        assert_eq!(files_of(&app.open.as_ref().unwrap().dir), open_files);
+        assert!(!app.open.as_ref().unwrap().dirty);
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(note.starts_with("Saved the properties of "), "{note}");
+    }
+
+    /// Properties on the open project's own row is the open project's form.
+    #[test]
+    fn properties_of_the_open_project_in_the_project_manager_is_its_own_form() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        app.open.as_mut().unwrap().save().unwrap();
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        app.project_props_of(&dir);
+        assert!(matches!(app.dialog, Some(Dialog::ProjectProps { other: None, .. })));
+        // A folder that holds no project says why and opens no form.
+        app.dialog = None;
+        app.project_manager = Some(Default::default());
+        app.project_props_of(&dir.join("missing"));
+        assert!(app.dialog.is_none());
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(note.contains("cannot be read"), "{note}");
     }
 
     /// File > Recent projects lists the start screen's recent projects and opens the one picked
