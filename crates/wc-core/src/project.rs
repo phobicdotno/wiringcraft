@@ -2451,8 +2451,8 @@ impl Project {
     /// Move the page at `page` to index `to` among the pages, as that many Page up / Page
     /// down steps would: each step swaps the page's number with its neighbour's, so the numbers
     /// stay in their places. Returns the page's new index. Refused, with nothing changed, when
-    /// either index is out of range. Like Page up / Page down it may pass over the cover page;
-    /// the folder moves check that first ([`Project::check_page_move`]).
+    /// either index is out of range. It does not look at the cover page: every move in the app
+    /// and the folder moves check that first ([`Project::check_page_move`]).
     pub fn move_page_to(&mut self, page: usize, to: usize) -> crate::Result<usize> {
         let n = self.pages.len();
         if page >= n || to >= n {

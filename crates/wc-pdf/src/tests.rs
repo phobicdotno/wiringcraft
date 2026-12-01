@@ -5133,10 +5133,10 @@ fn a_contents_with_a_layout_and_other_sheets_prints_as_before() {
         (GOLD_SHEETS_CSV.to_owned(), GOLD_SHEETS_PDF.to_owned())
     );
 }
-// What the code on main (54c0e8d, before page folders) gives for the same project with this
+// What the code on main (8011d22, before page folders) gives for the same project with this
 // same test.
-const GOLD_SHEETS_CSV: &str = "TBD";
-const GOLD_SHEETS_PDF: &str = "TBD";
+const GOLD_SHEETS_CSV: &str = "116:11eb03bde0fda796";
+const GOLD_SHEETS_PDF: &str = "48947:6ea5a15f97ce1611";
 
 /// With page folders the contents gets one heading per folder with its pages under it, the
 /// pages without a folder first and bare; the sheets after the pages under a heading of their

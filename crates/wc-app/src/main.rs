@@ -781,13 +781,13 @@ impl chrome::Status for StatusView<'_> {
             Action::ArrangePanel | Action::DeletePanel | Action::CopyPanel => has && self.ed.panel.is_some(),
             // The panel view shows no schematic page for these to work on (#824).
             Action::SelectAll | Action::Copy | Action::Cut | Action::Paste if self.ed.panel.is_some() => false,
-            Action::PageUp => has && self.ed.page > 0,
+            Action::PageUp => self.open.is_some_and(|o| o.page_step(self.ed.page, true).is_some()),
             Action::RenamePageFolder => self
                 .open
                 .as_ref()
                 .and_then(|o| o.project.pages.get(self.ed.page))
                 .is_some_and(|p| p.folder.is_some()),
-            Action::PageDown => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
+            Action::PageDown => self.open.is_some_and(|o| o.page_step(self.ed.page, false).is_some()),
             Action::PrevPage => has && self.ed.page > 0,
             Action::NextPage => self.open.is_some_and(|o| self.ed.page + 1 < o.project.pages.len()),
             Action::Save => self.open.is_some_and(|o| o.dirty),
@@ -11329,8 +11329,8 @@ mod nudge_tests {
         }
         let o = app.open.as_mut().unwrap();
         let was: Vec<String> = o.project.pages.iter().map(|p| p.id.clone()).collect();
-        page_folder_ok(o, &was[0], None, true, "Power").unwrap();
         assert!(o.project.set_cover(1, true).is_some());
+        page_folder_ok(o, &was[0], None, true, "Power").unwrap();
         let project = o.project.clone();
         let err = page_folder_ok(o, &was[3], None, false, "Power").unwrap_err();
         assert!(err.contains("cover page"), "{err}");
@@ -12847,6 +12847,8 @@ mod menu_action_tests {
     fn undo_and_redo_keep_showing_the_same_page() {
         let (_tmp, mut a, _) = app();
         let id = |a: &App| a.open.as_ref().unwrap().project.pages[a.ed.page].id.clone();
+        // Two ordinary pages: the cover page stays first and nothing moves past it.
+        a.open.as_mut().unwrap().project.pages[0].cover = false;
         // Page 2 moves up to first place, and stays shown.
         a.ed.page = 1;
         let moved = id(&a);

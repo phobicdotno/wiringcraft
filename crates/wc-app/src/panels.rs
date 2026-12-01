@@ -626,8 +626,8 @@ fn page_row(
                     continue;
                 }
                 let enabled = match a {
-                    Action::PageUp => i > 0,
-                    Action::PageDown => i + 1 < open.project.pages.len(),
+                    Action::PageUp => open.page_step(i, true).is_some(),
+                    Action::PageDown => open.page_step(i, false).is_some(),
                     Action::DeletePage => open.project.pages.len() > 1,
                     Action::RenamePageFolder => p.folder.is_some(),
                     _ => true,
