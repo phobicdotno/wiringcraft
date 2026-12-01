@@ -14,40 +14,42 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 
 - **New project**: create a new project folder, which is also a git repository.
 - **Open**: open a project folder. The typed form it falls back to (when no folder picker can open) also takes a project file, as Open archive does.
-- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. In the ribbon it is a drop-down on the Start tab.
-- **Project manager**: a window with a table of projects: title, description, project number, customer, when each was created and last modified and by whom (from the project's git history; without one, the files' dates and no name), and the number of pages. The **Recent** tab lists the recent projects; **All** lists every project in the projects folders (each folder that is a project, and each project folder right inside one; the default projects folder until others are added with **Add** or **Browse…**, and ✕ takes one off again). The **Filter** box keeps the rows that have every typed word in some column, any case. A column heading sorts by it, a second click the other way, a third not at all. **Open** (or a double click) opens the selected project as Recent projects does; a project whose folder is gone or whose `project.toml` cannot be read shows muted with the reason in its Description column, and **Remove from recent projects** takes it off the recent list. **New project** and **Open archive** are there too. Also on the start screen and on the ribbon's Start tab. Preview, Duplicate, Delete, Properties and Archive come later (see the issue tracker).
-- **Open archive**: open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same. In the ribbon it is on the **Import** tab.
+- **Open archive**: open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same. In the ribbon it is on the **File** tab.
+- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. In the ribbon it is a drop-down on the File tab.
+- **Project manager**: a window with a table of projects: title, description, project number, customer, when each was created and last modified and by whom (from the project's git history; without one, the files' dates and no name), and the number of pages. The **Recent** tab lists the recent projects; **All** lists every project in the projects folders (each folder that is a project, and each project folder right inside one; the default projects folder until others are added with **Add** or **Browse…**, and ✕ takes one off again). The **Filter** box keeps the rows that have every typed word in some column, any case. A column heading sorts by it, a second click the other way, a third not at all. **Open** (or a double click) opens the selected project as Recent projects does; a project whose folder is gone or whose `project.toml` cannot be read shows muted with the reason in its Description column, and **Remove from recent projects** takes it off the recent list. **New project** and **Open archive** are there too. Also on the start screen and on the ribbon's File tab. Preview, Duplicate, Delete, Properties and Archive come later (see the issue tracker).
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
 - **Close project**: close the open project and show the start screen. Unsaved changes are asked about first, as for Open. Not in a shared session.
 - ---
+- **Import**: a submenu, in three groups:
+  - *Projects and drawings*:
+    - **EPLAN project**: import an EPLAN Electric P8 project (`.elk` or a zip of it).
+    - **SolidWorks Electrical project**: import a SolidWorks Electrical project archive (`.tewzip`).
+    - **Project archive**: import the PDF, DXF, AutomationML, CSV and Excel files of another tool's project archive.
+    - **DWG drawing**: import a DWG drawing onto the current page.
+    - **DXF drawing**: import a DXF drawing onto the current page; blocks named like library symbols become symbols.
+    - **PDF pages**: import PDF pages as trace pages.
+    - **AutomationML**: import AutomationML devices and connections as overview pages.
+  - *Libraries and parts*:
+    - **SolidWorks Electrical libraries**: import the parts, cable types and symbols of a SolidWorks Electrical archive into the project.
+    - **Parts from EDZ**: import the parts of an EPLAN Data Exchange file (`.edz`) into a library folder.
+    - **Parts from BMEcat**: import the parts of a BMEcat catalogue (XML) into a library folder.
+    - **Parts from CSV**: import parts from a CSV or Excel list into a library folder.
+  - *Data*:
+    - **PLC addresses**: import PLC addresses from a CSV or Excel list onto the project's devices.
+    - **WAGO articles back**: read a WAGO configurator list with the chosen articles back onto the terminals and strips.
+- **Export**: a submenu, in two groups:
+  - *Documents*:
+    - **PDF**: export all pages and the reports to PDF.
+    - **SVG/DXF**: export every page as an SVG and a DXF drawing.
+  - *Data*:
+    - **AutomationML**: export devices, part data and connections as AutomationML.
+    - **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set in Project properties (Cut list reserve per wire) or with `wiringcraft-cli panel reserve MM`).
+    - **WAGO marking**: export terminal, wire, device and cable markers for WAGO smartScript (CSV).
+    - **WAGO configurator**: export terminal strips with jumpers, accessories and rails for the WAGO configurator (CSV).
+- ---
 - **Project properties**: edit the project's name, title-block fields, locations and revisions, and choose the reports Export PDF prints (every report that has rows unless a choice is made).
 - **Translations**: translate the project's texts into other languages (`translations.toml`).
-- ---
-- **Check**: check the project for problems such as devices drawn twice, contacts without a coil, shorts and open pins.
-- **Check while drawing**: check the project again shortly after each edit and mark problems on the canvas. Click again to turn it off.
-- **Reports**: show the contents, parts, devices, wires, nets, terminals, cables, PLC I/O, PLC cards, locations and networks as tables.
-- **PLC racks**: add and edit the PLC racks and the I/O cards in their slots, laid out on the PLC card overview.
-- **PDF**: export all pages and the reports to PDF.
-- **SVG/DXF**: export every page as an SVG and a DXF drawing.
-- **AutomationML**: export devices, part data and connections as AutomationML.
-- **WAGO marking**: export terminal, wire, device and cable markers for WAGO smartScript (CSV).
-- **WAGO configurator**: export terminal strips with jumpers, accessories and rails for the WAGO configurator (CSV).
-- **Cut list**: export the wires with their lengths from the panel layout, grouped by cross-section, colour and type, for wire processing (CSV, with the project's reserve per wire, set in Project properties (Cut list reserve per wire) or with `wiringcraft-cli panel reserve MM`).
-- **WAGO articles back**: read a WAGO configurator list with the chosen articles back onto the terminals and strips.
-- ---
-- **EPLAN project**: import an EPLAN Electric P8 project (`.elk` or a zip of it).
-- **SolidWorks Electrical project**: import a SolidWorks Electrical project archive (`.tewzip`).
-- **SolidWorks Electrical libraries**: import the parts, cable types and symbols of a SolidWorks Electrical archive into the project.
-- **AutomationML**: import AutomationML devices and connections as overview pages.
-- **DWG drawing**: import a DWG drawing onto the current page.
-- **DXF drawing**: import a DXF drawing onto the current page; blocks named like library symbols become symbols.
-- **PLC addresses**: import PLC addresses from a CSV or Excel list onto the project's devices.
-- **PDF pages**: import PDF pages as trace pages.
-- **Project archive**: import the PDF, DXF, AutomationML, CSV and Excel files of another tool's project archive.
-- **Parts from EDZ**: import the parts of an EPLAN Data Exchange file (`.edz`) into a library folder.
-- **Parts from BMEcat**: import the parts of a BMEcat catalogue (XML) into a library folder.
-- **Parts from CSV**: import parts from a CSV or Excel list into a library folder.
 - ---
 - **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first.
 
@@ -61,15 +63,10 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Paste**: paste at the pointer; devices get the next free tags.
 - **Duplicate**: put a copy of the selection one grid step down and right, selected so it can be moved; devices get the next free tags.
 - **Select all**: select everything on this page.
-- **Find**: find and replace texts, device tags, wire numbers, potentials and descriptions on every page.
 - ---
 - **Rotate**: rotate the selected symbols 90°, the symbol being placed, or the device picked on a panel layout.
 - **Mirror**: mirror the selected symbols left to right, or the symbol being placed.
 - **Delete**: delete the selection.
-- ---
-- **Number wires**: give every connection without a number one, from its page and column (for example 3.4).
-- **Wire values by potential**: give the wires of each potential their cross-section, colour, type and end treatments (24V blue, PE green-yellow); Apply to wires fills them.
-- **Terminal strips**: edit terminal strips: order the terminals on the rail, add spares, set levels; the terminal plan and WAGO export follow.
 
 While the symbol editor is open, Undo, Redo and Delete work on the symbol being drawn, not on
 the schematic behind it.
@@ -127,6 +124,20 @@ the schematic behind it.
 - **New symbol**: draw a new symbol and save it into a library folder.
 - **Edit symbol**: change a library symbol (the selected one, or pick one).
 - **Import symbols**: import DXF, SVG, KiCad (`.kicad_sym`, and old `.lib` libraries) and QElectroTech (`.elmt`) files into a library folder.
+
+### Tools
+
+- **Check**: check the project for problems such as devices drawn twice, contacts without a coil, shorts and open pins.
+- **Check while drawing**: check the project again shortly after each edit and mark problems on the canvas. Click again to turn it off.
+- ---
+- **Reports**: show the contents, parts, devices, wires, nets, terminals, cables, PLC I/O, PLC cards, locations and networks as tables.
+- **PLC racks**: add and edit the PLC racks and the I/O cards in their slots, laid out on the PLC card overview.
+- ---
+- **Number wires**: give every connection without a number one, from its page and column (for example 3.4).
+- **Terminal strips**: edit terminal strips: order the terminals on the rail, add spares, set levels; the terminal plan and WAGO export follow.
+- **Wire values by potential**: give the wires of each potential their cross-section, colour, type and end treatments (24V blue, PE green-yellow); Apply to wires fills them.
+- ---
+- **Find**: find and replace texts, device tags, wire numbers, potentials and descriptions on every page.
 
 ### Versions
 

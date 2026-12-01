@@ -60,7 +60,7 @@ The same folder holds:
 | `project_folders` | list of folders | empty | the folders the project manager's All tab lists projects from; empty means the default projects folder | File > Project manager, All tab (Add, Browse…, ✕) |
 | `recent` | list of folders | empty | recent projects, newest first, at most 8, kept as full paths. The first one opens when the app starts without a folder argument | filled in when you open, create or join a project; shown in Open project and on the start screen |
 | `show_assistant` | true or false | `false` | the assistant panel is shown | View, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
-| `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | File, Check while drawing (ribbon: Pages tab, View) |
+| `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | Tools, Check while drawing (ribbon: Tools tab, Check) |
 | `[layers]` | table | everything shown and unlocked | see below | View, Layers |
 | `[assistant]` | table | see below | the assistant's connection and model | the assistant panel, Settings |
 

@@ -24,7 +24,7 @@ there are unsaved changes.
 
 ## From top to bottom
 
-- **Menus**: File, Edit, Insert, Page, View, Library, Versions and Help.
+- **Menus**: File, Edit, Insert, Page, View, Library, Tools, Versions and Help.
 - **Toolbar or ribbon**: the same commands as the menus, as icons. **Layout** switches between
   the two and the choice is remembered.
 - **Left panel**: pages, panel layouts and devices.
@@ -102,18 +102,27 @@ line and shows no names.
 ## The ribbon
 
 The ribbon shows the same commands as labelled buttons on tabs, with each group's name under
-it. The tabs and their groups are:
+it. The tabs follow the menus: every command of the menus is on one tab, once. The tabs and
+their groups are:
 
-- **Start**: Project (also Recent projects, a drop-down list of the projects opened lately,
-  Project manager,
-  Save as, Close project, Exit, the SVG/DXF, AutomationML and WAGO exports, and WAGO articles
-  back), Edit (also Find), Assistant, Draw, Graphics.
-- **Pages**: Pages (also Move page up or down, Previous and Next page), Terminals (Terminal
-  strips), View (also Check while drawing).
-- **Import**: Projects and pages, Parts.
+- **File**: Project (New project, Open, Open archive, Recent projects, a drop-down list of the
+  projects opened lately, Project manager, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
+  Cut list, WAGO marking, WAGO configurator), Settings (Project properties, Translations), Exit.
+  It is a tab like the others, not a full-window page.
+- **Home**: Draw (Select, Symbol, Wire, Black box, Rotate, Mirror), Insert (Auto-wire, Macro,
+  Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
+  The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
+  one row; narrower, they wrap onto more rows.
+- **Pages**: Pages (also Move page up or down, Previous and Next page), Panels (Panel layout,
+  Door layout, Arrange devices, Copy and Delete panel layout).
+- **View**: Zoom, Show (Grid, Layers), Appearance (Layout, Dark mode), Assistant.
+- **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
+  back): the entries of File > Import.
 - **Library**: Library, Symbols (also Import symbols).
+- **Tools**: Check (Check, Check while drawing), Documents (Reports, PLC racks), Wiring (Number
+  wires, Terminal strips, Wire values by potential), Find: the entries of the Tools menu.
 - **Versions**: Versions, Review, Session.
-- **View**: Appearance (Layout, Dark mode), Assistant.
+- **Help**: Report a problem, Request a function, Something is missing.
 
 ## Left panel
 

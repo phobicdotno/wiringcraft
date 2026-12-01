@@ -1,7 +1,7 @@
 # WAGO smartScript marker export
 
 WiringCraft writes marker lists that WAGO smartScript reads through its Excel/CSV import. The
-app has it under File → WAGO marking (ribbon: Start → Project → WAGO marking); the command line
+app has it under File → Export → WAGO marking (ribbon: File → Export → WAGO marking); the command line
 has `wiringcraft-cli export wago-marking <out>`.
 
 The file is semicolon-separated UTF-8 with a byte-order mark and CRLF line ends, so Excel and

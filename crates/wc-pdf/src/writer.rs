@@ -167,14 +167,19 @@ pub struct Doc {
 pub fn pdf_text(s: &str) -> String {
     let mut out = String::from("<");
     for c in wc_core::font::drawn_text(s).chars() {
-        let b = match c {
-            '\u{2192}' => b'>',
-            _ => wc_core::font::winansi_code(c).unwrap_or(b'?'),
-        };
-        let _ = write!(out, "{b:02X}");
+        let _ = write!(out, "{:02X}", winansi_byte(c));
     }
     out.push('>');
     out
+}
+
+/// The WinAnsi code Helvetica prints `c` with: an arrow becomes '>' and a character WinAnsi has
+/// no code for '?'.
+fn winansi_byte(c: char) -> u8 {
+    match c {
+        '\u{2192}' => b'>',
+        _ => wc_core::font::winansi_code(c).unwrap_or(b'?'),
+    }
 }
 
 /// Encode a PDF text string (bookmark titles, the document title, layer names) as a hex
@@ -258,8 +263,19 @@ impl Doc {
                 }
             }
         }
-        // Soft masks of transparent pictures come last, numbered as they are needed.
+        // The embedded font for text Helvetica cannot print follows, when any page has some.
         let mut next_free = 6 + 3 * n + used.len() + image_obj.len() + shared.len();
+        let font_obj = next_free;
+        let unicode_font = unicode_font_objects(&self.pages, font_obj);
+        let fonts = match &unicode_font {
+            Some(font) => {
+                next_free += font.len();
+                format!("/F1 3 0 R /F2 {font_obj} 0 R")
+            }
+            None => "/F1 3 0 R".to_owned(),
+        };
+        objs.extend(unicode_font.into_iter().flatten());
+        // Soft masks of transparent pictures come last, numbered as they are needed.
         for p in &self.pages {
             for placed in &p.drawn.pictures {
                 let key = std::sync::Arc::as_ptr(&placed.image);
@@ -427,7 +443,7 @@ impl Doc {
             objs.push((
                 page_obj(i),
                 format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << /F1 3 0 R >>{properties}{xobjects} >> /Contents {} 0 R /Annots [{}] >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << {fonts} >>{properties}{xobjects} >> /Contents {} 0 R /Annots [{}] >>",
                     page_obj(i) + 1,
                     annots.join(" ")
                 )
@@ -479,15 +495,141 @@ impl Doc {
     }
 }
 
+/// The objects of the embedded Inter (`/F2`), numbered from `first`: the Type 0 font, its
+/// `CIDFontType2`, the font descriptor, the font file (a subset holding the glyphs the pages
+/// print), the `ToUnicode` map that lets readers copy and search the text, and the
+/// `CIDToGIDMap`. `None` when no
+/// page has text that needs it. A character's code (its CID) is its code point, mapped to its
+/// glyph by the `CIDToGIDMap`: characters that share a glyph (Ω and the ohm sign) keep their
+/// own codes, so each copies as itself.
+fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, Vec<u8>)>> {
+    // Code to the character, its glyph id and its width (per 1000 em).
+    let mut glyphs: BTreeMap<u16, (char, u16, f64)> = BTreeMap::new();
+    for page in pages {
+        for prim in &page.drawn.prims {
+            let Prim::Text { text, .. } = prim else {
+                continue;
+            };
+            for c in text.chars() {
+                if let (Some(g), Ok(code)) = (wc_core::font::unicode_glyph(c), u16::try_from(u32::from(c))) {
+                    glyphs.entry(code).or_insert((c, g.id, g.width));
+                }
+            }
+        }
+    }
+    if glyphs.is_empty() {
+        return None;
+    }
+    let font = wc_core::font::UNICODE_FONT;
+    let ids: BTreeSet<u16> = glyphs.values().map(|&(_, id, _)| id).collect();
+    // The subset of the bundled font always reads; were it ever not to, the whole font goes in.
+    let file = crate::subset::subset(font, &ids).unwrap_or_else(|| font.to_vec());
+    // A subset's name starts with a tag of six capitals that tells it apart from other subsets
+    // of the same font, here from the glyphs it holds.
+    let mut hash: u32 = 0x811c_9dc5;
+    for id in &ids {
+        for b in id.to_be_bytes() {
+            hash = (hash ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+    }
+    let tag: String = (0..6)
+        .map(|k| char::from(b'A' + u8::try_from((hash >> (5 * k)) % 26).unwrap_or(0)))
+        .collect();
+    let name = format!("{tag}+Inter-Regular");
+    let m = crate::subset::metrics(font).unwrap_or(crate::subset::Metrics {
+        bbox: [-750.0, -250.0, 1250.0, 1000.0],
+        ascent: 970.0,
+        descent: -240.0,
+        cap_height: 727.0,
+    });
+    let widths: String = glyphs
+        .iter()
+        .map(|(code, (_, _, w))| format!(" {code} [{w:.0}]"))
+        .collect();
+    // Two bytes per code up to the highest one: the glyph id, 0 (no glyph) for unused codes.
+    let top = glyphs.keys().next_back().map_or(0, |&c| usize::from(c));
+    let mut cid_to_gid = vec![0u8; 2 * (top + 1)];
+    for (&code, &(_, id, _)) in &glyphs {
+        let at = 2 * usize::from(code);
+        if let Some(slot) = cid_to_gid.get_mut(at..at + 2) {
+            slot.copy_from_slice(&id.to_be_bytes());
+        }
+    }
+    let mut cmap = String::from(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+    );
+    let entries: Vec<(&u16, &(char, u16, f64))> = glyphs.iter().collect();
+    for chunk in entries.chunks(100) {
+        let _ = writeln!(cmap, "{} beginbfchar", chunk.len());
+        for (id, (c, _, _)) in chunk {
+            let units: String = c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("{u:04X}")).collect();
+            let _ = writeln!(cmap, "<{id:04X}> <{units}>");
+        }
+        cmap.push_str("endbfchar\n");
+    }
+    cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend");
+    let [x0, y0, x1, y1] = m.bbox;
+    Some(vec![
+        (
+            first,
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{} 0 R] /ToUnicode {} 0 R >>",
+                first + 1,
+                first + 4
+            )
+            .into_bytes(),
+        ),
+        (
+            first + 1,
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /W [{} ] /CIDToGIDMap {} 0 R >>",
+                first + 2,
+                widths,
+                first + 5
+            )
+            .into_bytes(),
+        ),
+        (
+            first + 2,
+            format!(
+                "<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{x0:.0} {y0:.0} {x1:.0} {y1:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile2 {} 0 R >>",
+                m.ascent,
+                m.descent,
+                m.cap_height,
+                first + 3
+            )
+            .into_bytes(),
+        ),
+        (
+            first + 3,
+            stream(
+                format!("<< /Length1 {} /Filter /FlateDecode", file.len()),
+                &miniz_oxide::deflate::compress_to_vec_zlib(&file, 6),
+            ),
+        ),
+        (first + 4, stream("<<".to_owned(), cmap.as_bytes())),
+        (
+            first + 5,
+            stream(
+                "<< /Filter /FlateDecode".to_owned(),
+                &miniz_oxide::deflate::compress_to_vec_zlib(&cid_to_gid, 6),
+            ),
+        ),
+    ])
+}
+
+/// A stream object: `dict` (an open dictionary, without its `>>`) with the length of `data`
+/// added, then `data` between `stream` and `endstream`.
+fn stream(dict: String, data: &[u8]) -> Vec<u8> {
+    let mut body = format!("{dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    body.extend_from_slice(data);
+    body.extend_from_slice(b"\nendstream");
+    body
+}
+
 /// The image XObject holding `img`'s samples as object `obj`, and its soft mask (numbered from
 /// `next_free`, which moves past it) when the picture is transparent.
 fn image_objects(img: &PageImage, obj: usize, next_free: &mut usize) -> Vec<(usize, Vec<u8>)> {
-    let stream = |dict: String, data: &[u8]| {
-        let mut body = format!("{dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-        body.extend_from_slice(data);
-        body.extend_from_slice(b"\nendstream");
-        body
-    };
     let mut out = Vec::new();
     let mut smask = String::new();
     if let Some(alpha) = &img.alpha {
@@ -747,19 +889,58 @@ impl Pen {
         });
         if angle == 0.0 {
             let (px, py) = self.p(at.0 + shift, at.1);
-            let _ = writeln!(self.ops, "BT /F1 {size:.2} Tf {px:.2} {py:.2} Td {} Tj ET", pdf_text(s));
+            self.ops.push_str(&shown(s, size, &format!("{px:.2} {py:.2} Td")));
             return;
         }
         // The page's y runs down and the PDF's up, so a counter-clockwise turn on paper is a
         // counter-clockwise turn in PDF space too; the alignment shift runs along the text.
         let (px, py) = self.p(at.0 + shift * cos, at.1 - shift * sin);
-        let _ = writeln!(
-            self.ops,
-            "BT /F1 {size:.2} Tf {cos:.5} {sin:.5} {:.5} {cos:.5} {px:.2} {py:.2} Tm {} Tj ET",
-            -sin,
-            pdf_text(s)
-        );
+        let place = format!("{cos:.5} {sin:.5} {:.5} {cos:.5} {px:.2} {py:.2} Tm", -sin);
+        self.ops.push_str(&shown(s, size, &place));
     }
+}
+
+/// `s` split into runs for the page's two fonts: `/F1` (Helvetica, WinAnsi codes as
+/// [`pdf_text`] writes them) and `/F2` (the embedded Inter, two-byte glyph ids) for the
+/// characters WinAnsi has no code for and Inter has a glyph for. Each run is a hex string.
+pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
+    let mut runs: Vec<(&'static str, String)> = Vec::new();
+    for c in s.chars() {
+        let glyph = wc_core::font::unicode_glyph(c);
+        let font = if glyph.is_some() { "F2" } else { "F1" };
+        if runs.last().is_none_or(|(f, _)| *f != font) {
+            runs.push((font, String::new()));
+        }
+        let Some((_, hex)) = runs.last_mut() else {
+            continue;
+        };
+        match glyph {
+            // The character's code point is its code in the embedded font (see
+            // `unicode_font_objects`), so two characters sharing a glyph still copy apart.
+            Some(_) => {
+                let _ = write!(hex, "{:04X}", u32::from(c));
+            }
+            None => {
+                let _ = write!(hex, "{:02X}", winansi_byte(c));
+            }
+        }
+    }
+    runs
+}
+
+/// The text object that shows `s` at font size `size`, placed by `place` (a `Td` or `Tm`):
+/// one `Tj` per font run, each starting where the one before it ended.
+fn shown(s: &str, size: f64, place: &str) -> String {
+    let mut out = String::from("BT");
+    for (i, (font, hex)) in text_runs(s).iter().enumerate() {
+        let _ = write!(out, " /{font} {size:.2} Tf");
+        if i == 0 {
+            let _ = write!(out, " {place}");
+        }
+        let _ = write!(out, " <{hex}> Tj");
+    }
+    out.push_str(" ET\n");
+    out
 }
 
 pub use wc_core::font::text_width_mm;

@@ -9,7 +9,7 @@ has. To see an import's result on its own, import into a new project (`wiringcra
 
 ## EPLAN Electric P8
 
-`wiringcraft-cli import eplan <path>`, or in the app **File > EPLAN project** (also on the **Import** ribbon tab).
+`wiringcraft-cli import eplan <path>`, or in the app **File > Import > EPLAN project** (also on the **Import** ribbon tab).
 
 ### What it reads
 
@@ -167,7 +167,7 @@ project as PDF and add it as trace pages with `wiringcraft-cli import pdf`.
 
 ### Projects: `import swe`
 
-`wiringcraft-cli import swe <path>`, or in the app **File > SolidWorks Electrical project**. The
+`wiringcraft-cli import swe <path>`, or in the app **File > Import > SolidWorks Electrical project**. The
 path is a project archive (`.tewzip`) or a project database (`tew_project_data.sqlite`). An
 archive can hold several projects; the first is imported unless you pick another, and the import
 says which one it took. **File > Open archive** imports a `.tewzip` into a new project made next
@@ -205,7 +205,7 @@ connected on the imported drawing.
 
 ### Libraries: `import swe-library`
 
-`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > SolidWorks
+`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > Import > SolidWorks
 Electrical libraries**. It reads the libraries a `.tewzip` archive carries (a project archive or
 a Content Portal download):
 

@@ -1,7 +1,7 @@
 # WAGO configurator export
 
 WiringCraft writes the project's terminal strips as a list for the WAGO configurator
-(smartDESIGNER). The app has it under File → WAGO configurator (ribbon: Start → Project → WAGO
+(smartDESIGNER). The app has it under File → Export → WAGO configurator (ribbon: File → Export → WAGO
 configurator) and asks where to save it, starting at
 `export/wago-configurator.csv`; the command line has `wiringcraft-cli export wago-configurator <out>`.
 The assistant writes the same list with its `export` tool (format `wago-configurator`), straight
@@ -50,7 +50,7 @@ which terminal it was. Export the list again to get the new indexes.
 
 ## Import back
 
-`wiringcraft-cli import wago <file>` (app: File → WAGO articles back; ribbon: Start → Project) reads
+`wiringcraft-cli import wago <file>` (app: File → Import → WAGO articles back; ribbon: Import → Data) reads
 the list after the configurator has filled in the articles, and writes them onto the project's
 devices and jumpers:
 

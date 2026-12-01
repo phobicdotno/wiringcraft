@@ -93,7 +93,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             chrome: Chrome::Classic,
-            ribbon_tab: 0,
+            ribbon_tab: crate::actions::HOME_TAB,
             theme: crate::theme::Mode::Light,
             show_grid: true,
             auto_wire: true,
@@ -485,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_ribbon_tab_is_kept_and_older_files_open_on_the_first() {
+    fn the_open_ribbon_tab_is_kept_and_older_files_open_on_home() {
         let p = Prefs {
             ribbon_tab: 2,
             ..Prefs::default()
@@ -493,7 +493,9 @@ mod tests {
         let back: Prefs = toml::from_str(&toml::to_string_pretty(&p).unwrap()).unwrap();
         assert_eq!(back.ribbon_tab, 2);
         let old: Prefs = toml::from_str("chrome = \"ribbon\"\n").unwrap();
-        assert_eq!(old.ribbon_tab, 0);
+        // Home, the drawing tools, not the File tab before it (#2031).
+        assert_eq!(old.ribbon_tab, crate::actions::HOME_TAB);
+        assert_eq!(crate::actions::RIBBON[old.ribbon_tab].0, "Home");
     }
 
     #[test]

@@ -9,7 +9,7 @@ types, symbols). Their command line options are listed in
 
 ## Projects: `import swe`
 
-`wiringcraft-cli import swe <path>`, or in the app **File > SolidWorks Electrical project** (also on
+`wiringcraft-cli import swe <path>`, or in the app **File > Import > SolidWorks Electrical project** (also on
 the **Import** ribbon tab).
 
 ### What it reads
@@ -130,8 +130,8 @@ with other data. So importing the same project twice into one project is refused
 
 ## Libraries: `import swe-library`
 
-`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > SolidWorks Electrical
-libraries** (on the **Import** ribbon tab under Parts). It reads the libraries a `.tewzip`
+`wiringcraft-cli import swe-library <archive.tewzip>`, or in the app **File > Import > SolidWorks Electrical
+libraries** (on the **Import** ribbon tab under Libraries and parts). It reads the libraries a `.tewzip`
 archive carries, a project archive or a Content Portal download. A bare database is refused.
 
 - Catalog parts, with ids `<manufacturer>.<reference>`, their description, their terminals in

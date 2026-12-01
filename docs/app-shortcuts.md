@@ -31,7 +31,7 @@ project stays open. Save the symbol to the library, or close the symbol editor t
 changes, then close the project or exit.
 
 The projects opened lately are under File > Recent projects and in the ribbon's Recent projects
-list on the Start tab, the same list the start screen shows.
+list on the File tab, the same list the start screen shows.
 
 ## Editing
 

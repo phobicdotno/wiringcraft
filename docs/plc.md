@@ -22,7 +22,7 @@ lives in `devices.json` with the device's description:
 You can set it in two ways:
 
 - In the app, select the symbol and type `Address` and the value under Device properties.
-- From a list: `wiringcraft-cli import plc-csv <file>` (File > PLC addresses in the app).
+- From a list: `wiringcraft-cli import plc-csv <file>` (File > Import > PLC addresses in the app).
 
 Addresses are read in the common spellings: `%IX0.0`, `%I0.0`, `I0.0`, `E0.0` for inputs,
 `%QX0.0`, `Q0.0`, `A0.0` for outputs, and byte, word and double word addresses such as `%IB4`,
@@ -82,7 +82,7 @@ channels are numbered:
 
 Limits: slots 0 to 999, at most 256 channels, a step from 1 to 64.
 
-Edit racks in the app under File > PLC racks, or on the command line:
+Edit racks in the app under Tools > PLC racks, or on the command line:
 
 ```
 $ wiringcraft-cli rack add -A1 --description "Main PLC"
@@ -154,7 +154,7 @@ description, what it is wired to and the page.
 
 ## AutomationML
 
-`wiringcraft-cli aml <file>` (the AutomationML export in the app's File menu) writes the devices,
+`wiringcraft-cli aml <file>` (File → Export → AutomationML in the app) writes the devices,
 their part data, properties and connection points, and the connections between them, as
 AutomationML (CAEX 3.0).
 A PLC point's `Address` goes along as a device attribute. The racks and cards are not part of
