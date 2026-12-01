@@ -1948,6 +1948,31 @@ fn a_device_with_a_footprint_drawing_is_drawn_with_it_on_the_layout() {
     assert!(footprints([&other]).is_empty());
 }
 
+/// The plate's width is dimensioned over it, its height beside it reading upwards, in whole mm
+/// or to 0.1 mm.
+#[test]
+fn a_panel_sheet_dimensions_its_plate() {
+    use wc_core::panel::Panel;
+    let project = wc_core::Project::new("x");
+    let page = Page::new("panel-main", "P1", "Cabinet");
+    let texts = |panel: &Panel| -> Vec<(String, f64)> {
+        let d = layout::draw_panel_page(&project, &page, 0, 1, panel, &BTreeMap::new(), &BTreeMap::new(), "", "");
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                writer::Prim::Text { text, angle, .. } => Some((text.clone(), *angle)),
+                _ => None,
+            })
+            .collect()
+    };
+    let found = texts(&Panel::new("main", "Cabinet", 600.0, 800.0));
+    assert!(found.contains(&("600".to_owned(), 0.0)), "{found:?}");
+    assert!(found.contains(&("800".to_owned(), 90.0)), "{found:?}");
+    let found = texts(&Panel::new("main", "Cabinet", 612.5, 800.04));
+    assert!(found.contains(&("612.5".to_owned(), 0.0)), "{found:?}");
+    assert!(found.contains(&("800".to_owned(), 90.0)), "{found:?}");
+}
+
 #[test]
 fn a_turned_device_is_drawn_turned_with_its_footprint() {
     use wc_core::geom::Rotation;
