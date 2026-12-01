@@ -8435,7 +8435,7 @@ fn welcome(
                             *start = Some(Action::NewProject);
                         }
                         if ui
-                            .add(egui::Button::new("Open folder…").min_size(Vec2::new(114.0, 30.0)))
+                            .add(egui::Button::new("Open…").min_size(Vec2::new(114.0, 30.0)))
                             .clicked()
                         {
                             *start = Some(Action::Open);
@@ -10481,7 +10481,7 @@ mod nudge_tests {
         let sent = click_button(&mut app, &ctx, "Don't save");
         assert!(app.open.is_none(), "Don't save closes the project");
         assert!(!sent.contains(&egui::ViewportCommand::Close), "the window stays open");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
     }
 
     /// File > Close project without unsaved changes closes at once and shows the start screen;
@@ -10496,7 +10496,7 @@ mod nudge_tests {
         assert!(app.open.is_none(), "closed");
         assert!(app.dialog.is_none(), "nothing asked");
         assert!(app.find.is_none(), "the find window went with the project");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
         // With no project open the project's own commands do nothing.
         for a in [Action::Save, Action::AddPage, Action::CloseProject, Action::ExportPdf] {
             app.run(a);
