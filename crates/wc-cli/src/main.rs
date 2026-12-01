@@ -6318,20 +6318,22 @@ fn update_library_part(
             "the project could not be read, so its copy of {part} is not updated: {err}"
         )]);
     }
-    let path = match &lib {
+    let (path, source) = match &lib {
         Some(root) => {
             store::check_id(&part).map_err(e)?;
-            root.join("parts").join(format!("{part}.json"))
+            (root.join("parts").join(format!("{part}.json")), None)
         }
         None => {
             let p = project.as_ref().map_err(Clone::clone)?;
             let library = wc_library::Library::open(dir, p).map_err(e)?;
-            library
+            let found = library
                 .locate(ItemKind::Part, &part)
-                .ok_or_else(|| format!("no part {part:?} in the project's libraries; name its folder with --lib"))?
-                .path
+                .ok_or_else(|| format!("no part {part:?} in the project's libraries; name its folder with --lib"))?;
+            (found.path, Some(found.source))
         }
     };
+    // A git source's clone is reset on the next sync, which would drop the change (#2081).
+    wc_library::refuse_git_clone_write(project.as_ref().ok(), source.as_deref(), &part, &path, what)?;
     // The project's own pinned copy is not a library: changing it there would leave its pin
     // naming other bytes.
     let vendored = store::vendor_path(dir, ItemKind::Part, &part).map_err(e)?;
