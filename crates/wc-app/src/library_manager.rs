@@ -877,10 +877,113 @@ mod tests {
         m.apply(&mut o, "my.coil", Change::Delete);
         assert!(m.message.starts_with("Deleted"), "{}", m.message);
         assert!(!o.project.lock.symbols.contains_key("my.coil"));
-        assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_err());
         o.undo();
         assert!(o.project.lock.symbols.contains_key("my.coil"));
         assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_ok());
+        // The file goes with the save that no longer pins it.
+        o.redo();
+        assert!(
+            wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_ok(),
+            "kept until saved"
+        );
+        o.save()?;
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_err());
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "wc.coil").is_err());
+        whole_on_disk(&o.dir)
+    }
+
+    /// The project as saved on disk opens whole: every symbol its lock pins has its file in the
+    /// pinned version, and every placed symbol is pinned.
+    fn whole_on_disk(dir: &std::path::Path) -> Result<(), String> {
+        let saved = wc_core::store::load(dir).map_err(|e| e.to_string())?;
+        for (id, pin) in &saved.lock.symbols {
+            let file = wc_core::store::read_vendored_symbol(dir, id).map_err(|e| format!("symbol {id}: {e}"))?;
+            if file.hash() != pin.hash || file.id != *id {
+                return Err(format!("symbol {id}: the file is not the pinned version"));
+            }
+        }
+        for page in &saved.pages {
+            for s in &page.symbols {
+                if !saved.lock.symbols.contains_key(&s.symbol) {
+                    return Err(format!("page {} places {}, which is not pinned", page.number, s.symbol));
+                }
+            }
+        }
+        let back = Open::load(dir)?;
+        for page in &back.project.pages {
+            for s in &page.symbols {
+                if !back.symbols.contains_key(&s.symbol) {
+                    return Err(format!("page {} places {}, which does not load", page.number, s.symbol));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The file names in the project's vendored symbol folder, as stored.
+    fn symbol_file_names(dir: &std::path::Path) -> Result<Vec<String>, String> {
+        let path = wc_core::store::vendor_path(dir, ItemKind::Symbol, "x").map_err(|e| e.to_string())?;
+        let Some(folder) = path.parent() else {
+            unreachable!("a vendored file lies in a folder")
+        };
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    #[test]
+    fn a_rename_that_only_changes_letter_case_is_refused_and_nothing_on_disk_changes() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let lock = o.project.lock.symbols.clone();
+        let files = symbol_file_names(&o.dir)?;
+        assert!(files.iter().any(|f| f == "wc.coil.json"), "{files:?}");
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "WC.Coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert!(m.message.contains("only in letter case"), "{}", m.message);
+        assert_eq!(o.project.lock.symbols, lock);
+        assert!(o.symbols.contains_key("wc.coil"));
+        o.save()?;
+        assert_eq!(symbol_file_names(&o.dir)?, files);
+        whole_on_disk(&o.dir)
+    }
+
+    #[test]
+    fn a_rename_or_delete_left_without_saving_keeps_every_pinned_symbol_file() -> Result<(), String> {
+        // Rename, then Don't save: the project as last saved still opens with its symbols.
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, "Renamed wc.coil to my.coil.");
+        let dir = o.dir.clone();
+        drop(o);
+        whole_on_disk(&dir)?;
+        let o = Open::load(&dir)?;
+        assert!(o.project.pages[1].symbols.iter().any(|s| s.symbol == "wc.coil"));
+
+        // Delete an unused pinned copy, then Don't save: still there for the saved lock.
+        let (_tmp2, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.delete_page(1)?;
+        o.save()?;
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        let mut m = LibraryManager::for_project(&o);
+        m.apply(&mut o, "wc.coil", Change::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        let dir = o.dir.clone();
+        drop(o);
+        whole_on_disk(&dir)?;
+        let saved = wc_core::store::load(&dir).map_err(|e| e.to_string())?;
+        assert!(saved.lock.symbols.contains_key("wc.coil"));
         Ok(())
     }
 

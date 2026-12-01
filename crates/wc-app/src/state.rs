@@ -687,6 +687,10 @@ pub struct Open {
     /// failed Undo or Redo (or a command's result) could not be put back. The next Undo, Redo
     /// or save writes them again.
     stale_symbol_files: std::collections::BTreeSet<String>,
+    /// Symbols the Library manager renamed or deleted: their vendored files stay until the
+    /// next successful save, since the saved lock and pages still name them until then (a
+    /// project left without saving must still find every symbol it pins).
+    symbol_files_to_remove: std::collections::BTreeSet<String>,
     /// Vendored files a failed library update could not put back, by path: they may still
     /// hold the library's new version while the lock pins the old one. The next save writes
     /// each again first, and does not go ahead while one cannot be.
@@ -809,6 +813,7 @@ impl Open {
             symbol_versions: BTreeMap::new(),
             part_versions: BTreeMap::new(),
             stale_symbol_files: Default::default(),
+            symbol_files_to_remove: Default::default(),
             unrestored_files: BTreeMap::new(),
             unwritten_files: BTreeMap::new(),
             unwritten_found: BTreeMap::new(),
@@ -2979,10 +2984,9 @@ impl Open {
                 }
             }
             self.symbols.remove(id);
-            // The old file is left for nothing: Undo writes it again from the kept version.
-            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, id) {
-                let _ = std::fs::remove_file(path);
-            }
+            // The saved lock and pages still name the old id: its file stays until a save has
+            // written the new ones, so leaving without saving keeps the project whole.
+            self.symbol_files_to_remove.insert(id.to_owned());
         }
         self.symbols.insert(new.id.clone(), new);
         self.relist_symbols();
@@ -3003,6 +3007,13 @@ impl Open {
             return Err("A black box's own symbol is named after its page and box; it is not renamed here.".into());
         }
         store::check_id(to).map_err(|e| format!("{to:?} cannot be a symbol id: {e}"))?;
+        // Windows and macOS see `relay.json` and `Relay.json` as one file: writing the new one
+        // would replace the old, and removing the old would then take the new with it.
+        if to.eq_ignore_ascii_case(from) {
+            return Err(format!(
+                "Symbol {from} is not renamed to {to}: ids that differ only in letter case name the same file on Windows and macOS. Pick an id that differs in more than case."
+            ));
+        }
         let users = self.symbol_users_besides_pages(from);
         if !users.is_empty() {
             return Err(format!(
@@ -3070,11 +3081,26 @@ impl Open {
         self.symbol_versions.insert(old.hash(), old);
         self.project.lock.symbols.remove(id);
         self.symbols.remove(id);
-        if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, id) {
-            let _ = std::fs::remove_file(path);
-        }
+        // Its file stays until the project is saved without it (see `symbol_files_to_remove`).
+        self.symbol_files_to_remove.insert(id.to_owned());
         self.relist_symbols();
         Ok(())
+    }
+
+    /// After a save: remove the vendored files of symbols renamed or deleted in the Library
+    /// manager, now that the saved lock and pages no longer name them. A file the project
+    /// names again (Undo, or the symbol taken again, in any letter case since Windows and
+    /// macOS file names ignore it) is kept. A file that cannot be removed is only left over.
+    fn remove_dropped_symbol_files(&mut self) {
+        for id in std::mem::take(&mut self.symbol_files_to_remove) {
+            let named = |k: &String| k.eq_ignore_ascii_case(&id);
+            if self.project.lock.symbols.keys().any(named) || self.symbols.keys().any(named) {
+                continue;
+            }
+            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, &id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     pub fn save(&mut self) -> Result<usize, String> {
@@ -3084,6 +3110,7 @@ impl Open {
         self.rewrite_stale_symbol_files()?;
         let n = store::save(&self.dir, &self.project).map_err(|e| e.to_string())?.len();
         self.dirty = false;
+        self.remove_dropped_symbol_files();
         Ok(n)
     }
 

@@ -5,8 +5,11 @@ library items. Open it with **Library > Library manager** in the classic menus, 
 manager** on the ribbon's Library tab. It belongs to the project it was opened in: opening or
 closing a project closes it.
 
-Every change made in the window is one undo step of the project (Edit > Undo takes it back) and
-is written with the project's next save, like any other edit.
+Every change made in the window is one undo step of the project (Edit > Undo takes it back).
+The sources, the lock and the pages are written with the project's next save, like any other
+edit. A symbol copy's file is written at once when it is renamed or its category is set; the
+file of the id a rename replaces, or of a deleted copy, stays until the next save, so a project
+closed without saving still finds every symbol its saved lock pins.
 
 The window has a tab per kind of item. Today it has two: **Library sources** and **Symbols**.
 Manufacturer parts, macros, title blocks, cable types, wire termination types, terminal types
@@ -54,7 +57,8 @@ Pick a symbol to work on it:
   in the symbol editor.
   - **Rename** gives the copy a new id; every placed symbol that uses it follows. An id that the
     project or a library source already has (ignoring case) is refused, and a black box's own
-    symbol is not renamed.
+    symbol is not renamed. A new id that differs from the old one only in letter case is
+    refused too: on Windows and macOS both name the same file.
   - **Set category** moves the copy to another category.
   - **Delete** removes the copy. It is refused while a page places the symbol, and the message
     names those pages.
