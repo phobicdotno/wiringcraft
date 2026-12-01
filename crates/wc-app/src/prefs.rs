@@ -44,6 +44,9 @@ pub struct Prefs {
     /// Lines are drawn at their weights on the canvas (View > Line weights); off, all thin.
     pub line_weights: bool,
     pub recent: Vec<PathBuf>,
+    /// The folders the project manager's All tab lists the projects of (each folder that is a
+    /// project, and each project right inside one). Empty: the default projects folder.
+    pub project_folders: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
     /// The Layers window (View > Layers) is open.
@@ -121,6 +124,7 @@ impl Default for Prefs {
             osnap_centres: true,
             line_weights: true,
             recent: Vec::new(),
+            project_folders: Vec::new(),
             show_assistant: false,
             show_layers: false,
             assistant: wc_agent::Settings::default(),
@@ -155,7 +159,7 @@ fn config_dir_from(
 }
 
 /// The user's home folder, as the system knows it.
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     dirs::home_dir().filter(|h| h.is_absolute())
 }
 
@@ -452,6 +456,41 @@ impl Prefs {
     pub fn forget(&mut self, dir: &Path) {
         self.recent.retain(|d| d != dir);
     }
+
+    /// The folders the project manager's All tab looks in: the ones named, or the default
+    /// projects folder while none is.
+    pub fn projects_folders(&self) -> Vec<PathBuf> {
+        if self.project_folders.is_empty() {
+            vec![projects_dir()]
+        } else {
+            self.project_folders.clone()
+        }
+    }
+
+    /// Add `dir` to the projects folders (made absolute; nothing when it is there already).
+    /// The default folder shown while none was named is kept as one too. A folder that cannot
+    /// be made absolute is refused with the reason, and nothing changes: kept relative, it
+    /// would name another folder when the app starts somewhere else.
+    pub fn add_projects_folder(&mut self, dir: &Path) -> Result<(), String> {
+        let dir = absolute(dir).map_err(|e| format!("{} cannot be added as a projects folder: {e}", dir.display()))?;
+        if self.project_folders.is_empty() {
+            self.project_folders = self.projects_folders();
+        }
+        if !self.project_folders.contains(&dir) {
+            self.project_folders.push(dir);
+        }
+        Ok(())
+    }
+
+    /// Take `dir` off the projects folders. The last one stays: with none named, the default
+    /// projects folder would be looked in again, so taking it off would change nothing.
+    pub fn remove_projects_folder(&mut self, dir: &Path) {
+        let mut folders = self.projects_folders();
+        folders.retain(|d| d != dir);
+        if !folders.is_empty() {
+            self.project_folders = folders;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -558,6 +597,23 @@ mod tests {
             );
         }
         assert_eq!(config_dir_from(None, None, None), None);
+    }
+
+    /// The last projects folder cannot be taken off: with none named the default one would be
+    /// looked in again, so the ✕ would do nothing (#2060 review).
+    #[test]
+    fn the_last_projects_folder_stays() {
+        let mut p = Prefs::default();
+        let default = projects_dir();
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![default.clone()], "the default stays");
+        let other = std::env::temp_dir().join("wc-more-projects");
+        p.add_projects_folder(&other).unwrap();
+        assert_eq!(p.projects_folders(), vec![default.clone(), other.clone()]);
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![other.clone()], "one of two goes");
+        p.remove_projects_folder(&other);
+        assert_eq!(p.projects_folders(), vec![other], "the last one stays");
     }
 
     #[test]
