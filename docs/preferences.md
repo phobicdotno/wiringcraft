@@ -64,6 +64,7 @@ The same folder holds:
 | `osnap_endpoints` | true or false | `true` | object snap catches graphic endpoints (and rectangle corners) | View, Parameters |
 | `osnap_midpoints` | true or false | `true` | object snap catches the middle of each straight side and of an arc | View, Parameters |
 | `osnap_centres` | true or false | `true` | object snap catches circle and arc centres | View, Parameters |
+| `line_weights` | true or false | `true` | lines on the canvas are drawn at their weights; off, every line of the page is drawn thin (exports are not changed) | View, Line weights |
 | `recent` | list of folders | empty | recent projects, newest first, at most 8, kept as full paths. The first one opens when the app starts without a folder argument | filled in when you open, create or join a project; shown in Open project and on the start screen |
 | `show_assistant` | true or false | `false` | the assistant panel is shown | View, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
 | `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | Tools, Check while drawing (ribbon: Tools tab, Check) |
@@ -108,6 +109,7 @@ osnap = true
 osnap_endpoints = true
 osnap_midpoints = true
 osnap_centres = true
+line_weights = true
 recent = ["/home/you/Documents/WiringCraft/Motor control"]
 show_assistant = false
 live_check = true

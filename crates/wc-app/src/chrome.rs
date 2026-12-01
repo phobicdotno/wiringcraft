@@ -206,6 +206,7 @@ const MENUS: &[(&str, &[Item])] = &[
             Do(Action::ToggleSnap),
             Do(Action::ToggleOrtho),
             Do(Action::ToggleObjectSnap),
+            Do(Action::ToggleLineWeights),
             Do(Action::Parameters),
             Line,
             Do(Action::Layers),

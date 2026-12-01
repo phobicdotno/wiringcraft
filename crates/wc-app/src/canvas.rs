@@ -183,6 +183,18 @@ pub struct Editor {
     pub object_snap: ObjectSnap,
     /// The point object snap caught under the pointer, marked on the canvas.
     pub snapped_to: Option<Point>,
+    /// Lines are drawn at their weights (thick frame lines, wires heavier than graphics);
+    /// off, every line of the page is drawn at [`THIN_LINE_PX`]. Exports are not affected.
+    pub line_weights: bool,
+}
+
+/// The width (screen points) of every page line while line weights are not shown.
+pub(crate) const THIN_LINE_PX: f32 = 1.0;
+
+/// The screen width of a page line `mm` thick drawn at least `min` points wide, or
+/// [`THIN_LINE_PX`] while line weights are not shown.
+fn line_width(xf: &Xf, weights: bool, mm: f64, min: f32) -> f32 {
+    if weights { xf.len(mm).max(min) } else { THIN_LINE_PX }
 }
 
 /// Object snap: a drawing tool's click near a pin or, with their kinds on, near a graphic's
@@ -255,6 +267,7 @@ impl Default for Editor {
             ortho: false,
             object_snap: ObjectSnap::default(),
             snapped_to: None,
+            line_weights: true,
         }
     }
 }
@@ -919,7 +932,7 @@ impl Open {
     }
 }
 
-fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32, faint: Color32) {
+fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32, faint: Color32, weights: bool) {
     let total = open.project.pages.len();
     let idx = open.project.pages.iter().position(|q| q.id == page.id).unwrap_or(0);
     for m in wc_pdf::frame_marks(&open.project, page, idx, total, "") {
@@ -929,8 +942,8 @@ fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32,
             continue;
         }
         let stroke = match m.ink {
-            wc_pdf::Ink::Thick => Stroke::new(xf.len(0.5).max(1.0), c),
-            wc_pdf::Ink::Thin => Stroke::new(xf.len(0.25).max(0.6), c),
+            wc_pdf::Ink::Thick => Stroke::new(line_width(xf, weights, 0.5, 1.0), c),
+            wc_pdf::Ink::Thin => Stroke::new(line_width(xf, weights, 0.25, 0.6), c),
             wc_pdf::Ink::Label => Stroke::new(1.0_f32, faint),
         };
         paint_shape(p, xf, &m.shape, stroke);
@@ -1171,7 +1184,8 @@ pub fn show(
         }
     }
 
-    paint_frame(&painter, &xf, open, &page, t.ink, t.faint);
+    paint_frame(&painter, &xf, open, &page, t.ink, t.faint, ed.line_weights);
+    let weights = ed.line_weights;
     paint_logo(
         &painter,
         &xf,
@@ -1190,7 +1204,7 @@ pub fn show(
     {
         let selected = ed.is_selected(&Selection::Graphic(i));
         let c = if selected { t.selection } else { t.ink };
-        paint_shape(&painter, &xf, g, Stroke::new(xf.len(0.25).max(0.8), c));
+        paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
         if selected {
             let (a, b) = crate::edit::graphic_bounds(g);
             let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
@@ -1202,7 +1216,7 @@ pub fn show(
     // A selected one is drawn in the selection colour, as a graphic is.
     let revision_ink = |s: &Selection| {
         let c = if ed.is_selected(s) { t.selection } else { t.ink };
-        Stroke::new(xf.len(0.25).max(0.8), c)
+        Stroke::new(line_width(&xf, weights, 0.25, 0.8), c)
     };
     for (i, c) in page.clouds.iter().enumerate() {
         let ink = revision_ink(&Selection::Cloud(i));
@@ -1223,7 +1237,7 @@ pub fn show(
         };
         let selected = ed.is_selected(&Selection::Wire(w.id.clone()));
         let c = if selected { t.selection } else { t.wire };
-        let stroke = Stroke::new(xf.len(0.35).max(1.2) * if selected { 2.0 } else { 1.0 }, c);
+        let stroke = Stroke::new(line_width(&xf, weights, 0.35, 1.2) * if selected { 2.0 } else { 1.0 }, c);
         painter.add(EShape::line(pts.iter().map(|q| xf.s(*q)).collect(), stroke));
         let core = w.cable.as_ref().map(|c| {
             if c.core.is_empty() {
@@ -1274,7 +1288,7 @@ pub fn show(
         if at.len() < 2 {
             continue;
         }
-        let stroke = Stroke::new(xf.len(0.6).max(1.5), t.wire);
+        let stroke = Stroke::new(line_width(&xf, weights, 0.6, 1.5), t.wire);
         for pair in at.windows(2) {
             if let [a, b] = pair {
                 painter.line_segment([xf.s(*a), xf.s(*b)], stroke);
@@ -1288,7 +1302,7 @@ pub fn show(
     for s in &page.symbols {
         let selected = ed.is_selected(&Selection::Symbol(s.id.clone()));
         let c = if selected { t.selection } else { t.ink };
-        let stroke = Stroke::new(xf.len(0.3).max(1.0), c);
+        let stroke = Stroke::new(line_width(&xf, weights, 0.3, 1.0), c);
         let Some(sym) = open.symbols.get(&s.symbol) else {
             let r = Rect::from_center_size(xf.s(s.at), Vec2::splat(xf.len(8.0)));
             painter.rect_stroke(r, 0.0, Stroke::new(1.5_f32, t.error), egui::StrokeKind::Middle);
@@ -5281,6 +5295,61 @@ mod tests {
             max: p(4.0, 2.0),
         };
         assert_eq!(points(&rect, only(false, true, false)).len(), 4, "a midpoint on each side");
+    }
+
+    /// View > Line weights: shown, the frame and graphics are drawn at their widths, which grow
+    /// with the zoom; hidden, every page line is drawn at the thin width (#2030).
+    #[test]
+    fn line_weights_hidden_draw_every_page_line_thin() {
+        let (_tmp, mut o) = project();
+        o.add_graphic(
+            1,
+            Shape::Line {
+                a: Point::new(40.0, 40.0),
+                b: Point::new(60.0, 40.0),
+            },
+        );
+        let mut ed = Editor {
+            page: 1,
+            ..Editor::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let ink = crate::theme::Theme::of(&ctx).ink;
+        // The widths of the lines of one frame drawn in the ink colour.
+        let widths = |o: &mut Open, ed: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, false, 1.0, true));
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    EShape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(ink) => Some(p.stroke.width),
+                    EShape::LineSegment { stroke, .. } if stroke.color == ink => Some(stroke.width),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+        widths(&mut o, &mut ed);
+        ed.view = View {
+            zoom: 8.0,
+            offset: Vec2::new(-200.0, -200.0),
+            fit: false,
+            ..ed.view
+        };
+        let shown = widths(&mut o, &mut ed);
+        assert!(shown.iter().any(|w| *w > 1.5), "weights shown: {shown:?}");
+        ed.line_weights = false;
+        let hidden = widths(&mut o, &mut ed);
+        assert!(!hidden.is_empty(), "the page is still drawn");
+        assert!(
+            hidden.iter().all(|w| *w == THIN_LINE_PX),
+            "weights hidden: {hidden:?}"
+        );
     }
 
     /// Press the primary button at `from`, drag to `to` over a few frames and release there.

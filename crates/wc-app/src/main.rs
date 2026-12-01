@@ -519,6 +519,7 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::ToggleSnap
             | Action::ToggleOrtho
             | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
@@ -799,6 +800,7 @@ impl chrome::Status for StatusView<'_> {
             Action::ToggleSnap => self.prefs.snap_on,
             Action::ToggleOrtho => self.prefs.ortho,
             Action::ToggleObjectSnap => self.prefs.osnap,
+            Action::ToggleLineWeights => self.prefs.line_weights,
             Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
             Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
@@ -842,6 +844,7 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleSnap
             | Action::ToggleOrtho
             | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
             | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
@@ -2323,6 +2326,15 @@ impl App {
                     "Object snap is on: drawing clicks catch pins and graphic points nearby.".into()
                 } else {
                     "Object snap is off: drawing clicks follow the grid only.".into()
+                };
+            }
+            Action::ToggleLineWeights => {
+                self.prefs.line_weights = !self.prefs.line_weights;
+                self.prefs.save();
+                self.ed.message = if self.prefs.line_weights {
+                    "Line weights are shown on the canvas.".into()
+                } else {
+                    "Line weights are hidden: every line is drawn thin on the canvas (exports are not changed).".into()
                 };
             }
             Action::Parameters => {
@@ -7722,6 +7734,7 @@ impl eframe::App for App {
                 self.ed.grid_step = self.prefs.grid;
                 self.ed.ortho = self.prefs.ortho;
                 self.ed.object_snap = self.prefs.object_snap();
+                self.ed.line_weights = self.prefs.line_weights;
                 canvas::show(
                     ui,
                     open,
@@ -11630,6 +11643,24 @@ mod nudge_tests {
                 centres: false,
             }
         );
+    }
+
+    /// View > Line weights turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn line_weights_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.line_weights && app.ed.line_weights);
+        app.run(Action::ToggleLineWeights);
+        assert!(!app.prefs.line_weights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.line_weights, "the canvas draws every line thin");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(!kept.line_weights, "kept in the preferences");
+        app.run(Action::ToggleLineWeights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.line_weights);
     }
 
     /// View > Go to page opens the page with the number typed, else the first one whose title

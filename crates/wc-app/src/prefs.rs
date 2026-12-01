@@ -41,6 +41,8 @@ pub struct Prefs {
     pub osnap_midpoints: bool,
     /// Object snap catches circle and arc centres (View > Parameters).
     pub osnap_centres: bool,
+    /// Lines are drawn at their weights on the canvas (View > Line weights); off, all thin.
+    pub line_weights: bool,
     pub recent: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
@@ -117,6 +119,7 @@ impl Default for Prefs {
             osnap_endpoints: true,
             osnap_midpoints: true,
             osnap_centres: true,
+            line_weights: true,
             recent: Vec::new(),
             show_assistant: false,
             show_layers: false,

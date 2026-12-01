@@ -79,6 +79,8 @@ pub enum Action {
     ToggleOrtho,
     /// View > Object snap: drawing clicks catch pins and graphic endpoints, midpoints and centres.
     ToggleObjectSnap,
+    /// View > Line weights: page lines drawn at their widths, or all thin (the canvas only).
+    ToggleLineWeights,
     /// View > Parameters: the snap step, the grid spacing and the object snap kinds.
     Parameters,
     Layers,
@@ -237,6 +239,7 @@ impl Action {
         Action::ToggleSnap,
         Action::ToggleOrtho,
         Action::ToggleObjectSnap,
+        Action::ToggleLineWeights,
         Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
@@ -615,6 +618,12 @@ impl Action {
                 "Object snap",
                 "Let drawing clicks catch pins and graphic endpoints, midpoints and circle centres (the kinds are set in Parameters)",
                 Icon::Circle,
+                "",
+            ),
+            Action::ToggleLineWeights => i(
+                "Line weights",
+                "Show lines at their weights on the canvas, or draw every line thin (PDF and other exports are not changed)",
+                Icon::Line,
                 "",
             ),
             Action::Parameters => i(
@@ -1039,6 +1048,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::ToggleSnap,
                     Action::ToggleOrtho,
                     Action::ToggleObjectSnap,
+                    Action::ToggleLineWeights,
                     Action::Parameters,
                 ],
             ),
