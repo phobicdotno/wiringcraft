@@ -100,7 +100,7 @@ pub fn dates_of(dir: &Path) -> Dates {
 
 impl Row {
     /// The project in `dir` as far as it can be read without its pages: the project file and
-    /// a count of the page files. The dates follow with [`Row::date`].
+    /// a count of the page files. The dates follow with [`dates_of`], looked up off the UI thread.
     pub fn read(dir: &Path) -> Self {
         let folder_name = dir
             .file_name()
