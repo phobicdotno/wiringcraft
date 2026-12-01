@@ -11489,7 +11489,7 @@ mod nudge_tests {
             binned.push(p.to_path_buf());
             Ok(())
         });
-        assert_eq!(binned, [copy.clone()], "the folder went to the bin");
+        assert_eq!(binned, std::slice::from_ref(&copy), "the folder went to the bin");
         assert!(!app.prefs.recent.contains(&copy), "{:?}", app.prefs.recent);
         assert!(app.prefs.recent.contains(&other_dir) && app.prefs.recent.contains(&sibling));
         drop(other_tmp);
