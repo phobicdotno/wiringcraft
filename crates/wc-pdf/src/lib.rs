@@ -698,11 +698,11 @@ mod helper_tests {
 
     #[test]
     fn unprintable_names_each_character_once_in_first_seen_order() {
-        // Ω prints with the embedded font; the font has no Chinese, and a bell is no glyph.
-        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{4e2d}", "a\u{7}b"]));
+        // Ω prints with the embedded font; no font has Ethiopic, and a bell is no glyph.
+        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{1200}", "1 \u{1200}", "a\u{7}b"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{4e2d} \\u{7} in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{1200} \\u{7} in its text; they show as ?")
         );
     }
 
@@ -716,10 +716,10 @@ mod helper_tests {
         ];
         assert_eq!(unprintable("7", &drawn(&texts)), None);
         // Other characters keep their warning next to them.
-        let warning = unprintable("7", &drawn(&["\u{200e}10 k\u{4e2d}\t"]));
+        let warning = unprintable("7", &drawn(&["\u{200e}10 k\u{1200}\t"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{4e2d} in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{1200} in its text; they show as ?")
         );
     }
 

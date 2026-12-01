@@ -138,7 +138,8 @@ pub fn strong(size: f32) -> FontId {
     FontId::new(size, strong_family())
 }
 
-/// Install Inter (bundled, SIL Open Font License) as the interface font.
+/// Install Inter (bundled, SIL Open Font License) as the interface font, with the system's CJK
+/// font ([`wc_core::font::cjk_font`]) as a fallback.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -154,6 +155,18 @@ pub fn install_fonts(ctx: &egui::Context) {
     );
     if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
         list.insert(0, "inter".into());
+    }
+    // Chinese, Japanese and Korean from the font the PDF prints them with, when the computer has
+    // one, so the editor shows them as the export does instead of empty boxes.
+    if let Some(cjk) = wc_core::font::cjk_font() {
+        fonts
+            .font_data
+            .insert("cjk".into(), Arc::new(FontData::from_static(&cjk.data)));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push("cjk".into());
+            }
+        }
     }
     let mut strong = vec!["inter-semibold".to_string()];
     strong.extend(

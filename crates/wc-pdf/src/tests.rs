@@ -2893,7 +2893,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{4e2d}", 556.0),
+        ("\u{1200}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4330,7 +4330,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д中"),
+        writer::text_runs("→Д\u{1200}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4471,18 +4471,78 @@ fn a_missing_symbol_is_warned_about_once_per_page_with_its_placements() {
 
 #[test]
 fn text_the_pdf_cannot_print_is_warned_about_once_per_sheet() {
-    // Neither Helvetica nor the embedded Inter has Chinese: it prints as '?', so say so (Latin-1,
-    // the euro and dashes print in Helvetica, Ω and Cyrillic in Inter, and an arrow prints as
-    // '>' on purpose).
+    // No embedded font has Ethiopic: it prints as '?', so say so (Latin-1, the euro and dashes
+    // print in Helvetica, Ω and Cyrillic in Inter, Chinese in the CJK font when there is one, and
+    // an arrow prints as '>' on purpose).
     let mut project = Project::new("Demo");
     project.pages = vec![
-        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 中文 中"),
+        Page::new("p1", "1", "Motor 10 kΩ Ω Жар ሀሁ ሀ"),
         Page::new("p2", "2", "Pumpe – Ålesund 200 € → B"),
     ];
     let (_, report) = export(&project, &BTreeMap::new(), &Options::default());
     assert_eq!(
         report.warnings,
-        vec!["page 1: the PDF cannot print 中 文 in its text; they show as ?".to_string()]
+        vec!["page 1: the PDF cannot print ሀ ሁ in its text; they show as ?".to_string()]
+    );
+}
+
+#[test]
+fn chinese_japanese_and_korean_print_with_the_cjk_font() {
+    // CI installs a CJK font on Linux and asks for it with this variable; elsewhere a computer
+    // without one prints those characters as '?' (see the test above).
+    let Some(cjk) = wc_core::font::cjk_font() else {
+        assert!(
+            std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+            "no CJK font found (set {} to one)",
+            wc_core::font::CJK_FONT_ENV
+        );
+        eprintln!("skipped: no Chinese, Japanese and Korean font on this computer");
+        return;
+    };
+    let mut project = Project::new("Demo");
+    project.pages = vec![
+        Page::new("p1", "1", "配电柜 +K1"),
+        Page::new("p2", "2", "制御盤 배전반 Шкаф"),
+    ];
+    let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("cannot print")),
+        "{:?}",
+        report.warnings
+    );
+    let text = String::from_utf8_lossy(&pdf);
+    // The title runs from Helvetica into the CJK font, by code point.
+    assert_eq!(
+        writer::text_runs("K1 配电"),
+        vec![
+            ("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned()),
+            ("F3", "914D7535".to_owned())
+        ]
+    );
+    assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
+    // Inter for the Cyrillic, the CJK font for the rest, each an embedded subset with a
+    // ToUnicode map, so the text copies and searches as written.
+    assert_eq!(text.matches("/Subtype /Type0").count(), 2);
+    assert_eq!(text.matches("/FontFile2 ").count(), 2);
+    assert!(text.contains(&format!("+{} /CIDSystemInfo", cjk.name)), "{}", cjk.name);
+    assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
+    assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
+    assert!(text.contains(" /F3 "));
+    for c in "配电柜制御盤배전반".chars() {
+        let code = format!("{:04X}", u32::from(c));
+        assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
+        let Some(g) = wc_core::font::unicode_glyph(c) else {
+            unreachable!("the CJK font has {c}");
+        };
+        assert_eq!(g.font, wc_core::font::Embedded::Cjk);
+        assert!(g.width > 500.0 && g.width < 1500.0, "{c}: {g:?}");
+    }
+    // Only the glyphs used go in: the PDF is a small part of the font.
+    assert!(
+        pdf.len() < cjk.data.len() / 4,
+        "{} of {} bytes",
+        pdf.len(),
+        cjk.data.len()
     );
 }
 

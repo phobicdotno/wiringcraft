@@ -1,6 +1,7 @@
 //! Text metrics of the fonts the PDF and the editor print with, so everything that fits text
-//! into a box measures it the same way: Helvetica for what WinAnsi can encode, and the bundled
-//! Inter for every other character it has a glyph for (Cyrillic, Greek, ...).
+//! into a box measures it the same way: Helvetica for what WinAnsi can encode, the bundled Inter
+//! for every other character it has a glyph for (Cyrillic, Greek, ...), and a Chinese, Japanese
+//! and Korean font found on the computer ([`cjk_font`]) for what Inter lacks.
 
 use std::sync::OnceLock;
 
@@ -8,9 +9,20 @@ use std::sync::OnceLock;
 /// font, and the font the PDF embeds (as a subset) for text Helvetica's WinAnsi cannot encode.
 pub static UNICODE_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 
-/// A character's glyph in [`UNICODE_FONT`]: its glyph id and advance width (per 1000 em).
+/// Which embedded font prints a character Helvetica cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Embedded {
+    /// The bundled Inter ([`UNICODE_FONT`]).
+    Inter,
+    /// The Chinese, Japanese and Korean font found on the computer ([`cjk_font`]).
+    Cjk,
+}
+
+/// A character's glyph in an embedded font: the font, its glyph id there and its advance width
+/// (per 1000 em).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnicodeGlyph {
+    pub font: Embedded,
     pub id: u16,
     pub width: f64,
 }
@@ -21,22 +33,182 @@ fn unicode_face() -> Option<&'static ttf_parser::Face<'static>> {
         .as_ref()
 }
 
-/// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
-/// Helvetica whenever it can). `None` for a character WinAnsi encodes, a control character, and
-/// one the bundled font has no glyph for: those print as before (`?`). Only characters of the
-/// Basic Multilingual Plane: the PDF addresses them by their two-byte code point.
-pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
-    if c.is_control() || c == '\u{2192}' || u32::from(c) > 0xFFFF || winansi_code(c).is_some() {
-        return None;
+/// The environment variable that names the Chinese, Japanese and Korean font file to print with
+/// (a TrueType `.ttf`, or the first font of a `.ttc` collection), in place of the ones looked for
+/// in the usual places. Set but empty, no such font is used: those characters print as `?`.
+pub const CJK_FONT_ENV: &str = "WIRINGCRAFT_CJK_FONT";
+
+/// Where the Chinese, Japanese and Korean font is looked for, first found first: fonts with
+/// TrueType outlines that the PDF can embed as a subset (Noto Sans CJK and other OpenType/CFF
+/// fonts are not among them).
+fn cjk_candidates() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(windows) {
+        let dir = std::env::var_os("WINDIR")
+            .map_or_else(|| std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from);
+        for name in ["msyh.ttc", "simsun.ttc", "msgothic.ttc", "malgun.ttf", "mingliub.ttc"] {
+            out.push(dir.join("Fonts").join(name));
+        }
+    } else if cfg!(target_os = "macos") {
+        for path in [
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/Library/Fonts/Arial Unicode.ttf",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+        ] {
+            out.push(path.into());
+        }
+    } else {
+        for path in [
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
+            "/usr/share/fonts/TTF/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+            "/usr/share/fonts/TTF/wqy-microhei.ttc",
+            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+            "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+            "/usr/share/fonts/truetype/arphic/uming.ttc",
+        ] {
+            out.push(path.into());
+        }
     }
-    let face = unicode_face()?;
+    out
+}
+
+/// A Chinese, Japanese and Korean font the PDF can embed: its bytes as one TrueType font (the
+/// first font of a collection, copied out), and its PostScript name.
+#[derive(Debug)]
+pub struct CjkFont {
+    pub data: Vec<u8>,
+    pub name: String,
+    pub path: std::path::PathBuf,
+}
+
+struct Loaded {
+    font: &'static CjkFont,
+    face: ttf_parser::Face<'static>,
+}
+
+fn loaded_cjk() -> Option<&'static Loaded> {
+    static LOADED: OnceLock<Option<&'static Loaded>> = OnceLock::new();
+    *LOADED.get_or_init(|| {
+        let paths = match std::env::var_os(CJK_FONT_ENV) {
+            Some(p) if p.is_empty() => Vec::new(),
+            Some(p) => vec![std::path::PathBuf::from(p)],
+            None => cjk_candidates(),
+        };
+        paths.into_iter().find_map(|path| {
+            // Loaded once for the life of the program, like the bundled font.
+            let font: &'static CjkFont = Box::leak(Box::new(read_cjk_font(&path)?));
+            let face = ttf_parser::Face::parse(&font.data, 0).ok()?;
+            let loaded: &'static Loaded = Box::leak(Box::new(Loaded { font, face }));
+            Some(loaded)
+        })
+    })
+}
+
+/// The Chinese, Japanese and Korean font the PDF prints with, read once from [`CJK_FONT_ENV`] or
+/// the first usable font in the usual places of the system. `None` when there is none: those
+/// characters print as `?`, and the export says so.
+pub fn cjk_font() -> Option<&'static CjkFont> {
+    loaded_cjk().map(|l| l.font)
+}
+
+/// `path` as a [`CjkFont`], when it is a TrueType font (or collection) with TrueType outlines
+/// and a glyph for 中. `None` otherwise.
+pub fn read_cjk_font(path: &std::path::Path) -> Option<CjkFont> {
+    let file = std::fs::read(path).ok()?;
+    let data = first_face(&file)?;
+    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+    let tables = face.raw_face();
+    tables.table(ttf_parser::Tag::from_bytes(b"glyf"))?;
+    tables.table(ttf_parser::Tag::from_bytes(b"loca"))?;
+    face.glyph_index('\u{4e2d}').filter(|g| g.0 != 0)?;
+    let name = face
+        .names()
+        .into_iter()
+        .filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
+        .find_map(|n| n.to_string())
+        .map(|n| {
+            n.chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "CJK".to_owned());
+    Some(CjkFont {
+        data,
+        name,
+        path: path.to_owned(),
+    })
+}
+
+fn be16(d: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(d.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn be32(d: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(d.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// `file` as one font: unchanged when it is a single font, or the first font of a TrueType
+/// collection (`ttcf`) copied out with its own table directory, whose offsets then count from
+/// its start.
+fn first_face(file: &[u8]) -> Option<Vec<u8>> {
+    if file.get(0..4)? != b"ttcf" {
+        return Some(file.to_vec());
+    }
+    let dir = usize::try_from(be32(file, 12)?).ok()?;
+    let count = usize::from(be16(file, dir + 4)?);
+    let mut records: Vec<([u8; 4], u32, &[u8])> = Vec::with_capacity(count);
+    for i in 0..count {
+        let rec = dir + 12 + 16 * i;
+        let tag: [u8; 4] = file.get(rec..rec + 4)?.try_into().ok()?;
+        let sum = be32(file, rec + 4)?;
+        let at = usize::try_from(be32(file, rec + 8)?).ok()?;
+        let len = usize::try_from(be32(file, rec + 12)?).ok()?;
+        records.push((tag, sum, file.get(at..at.checked_add(len)?)?));
+    }
+    let mut out = file.get(dir..dir + 12)?.to_vec();
+    let mut at = 12 + 16 * count;
+    for (tag, sum, data) in &records {
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&sum.to_be_bytes());
+        out.extend_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
+        out.extend_from_slice(&u32::try_from(data.len()).ok()?.to_be_bytes());
+        at += data.len().next_multiple_of(4);
+    }
+    for (_, _, data) in &records {
+        out.extend_from_slice(data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    Some(out)
+}
+
+fn glyph_in(face: &ttf_parser::Face<'_>, font: Embedded, c: char) -> Option<UnicodeGlyph> {
     let id = face.glyph_index(c).filter(|g| g.0 != 0)?;
     let advance = face.glyph_hor_advance(id)?;
     let per_em = f64::from(face.units_per_em());
     (per_em > 0.0).then(|| UnicodeGlyph {
+        font,
         id: id.0,
         width: f64::from(advance) * 1000.0 / per_em,
     })
+}
+
+/// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
+/// Helvetica whenever it can): from the bundled Inter, or else from the Chinese, Japanese and
+/// Korean font ([`cjk_font`]). `None` for a character WinAnsi encodes, a control character, and
+/// one neither font has a glyph for: those print as before (`?`). Only characters of the Basic
+/// Multilingual Plane: the PDF addresses them by their two-byte code point.
+pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
+    if c.is_control() || c == '\u{2192}' || u32::from(c) > 0xFFFF || winansi_code(c).is_some() {
+        return None;
+    }
+    unicode_face()
+        .and_then(|face| glyph_in(face, Embedded::Inter, c))
+        .or_else(|| glyph_in(&loaded_cjk()?.face, Embedded::Cjk, c))
 }
 
 /// Helvetica advance widths (per 1000 em) for the printable ASCII characters, from Adobe's
@@ -104,8 +276,8 @@ pub fn winansi_code(c: char) -> Option<u8> {
 
 /// The width of `s` drawn at `height_mm` (cap height), from the fonts' advance widths: the
 /// glyphs WinAnsi encodes (ASCII, Latin-1 and the rest of WinAnsi) at Helvetica's AFM widths,
-/// the characters the PDF prints with the bundled Inter ([`unicode_glyph`]) at Inter's widths,
-/// and anything else as the `?` it prints as. It measures the text as drawn ([`drawn_text`]): a
+/// the characters the PDF prints with the bundled Inter or the CJK font ([`unicode_glyph`]) at
+/// that font's widths, and anything else as the `?` it prints as. It measures the text as drawn ([`drawn_text`]): a
 /// tab as a space, format characters as nothing.
 pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
     let em = height_mm / 0.72;
@@ -124,8 +296,8 @@ pub fn text_width_mm(s: &str, height_mm: f64) -> f64 {
                     .map_or(556.0, |w| f64::from(*w)),
                 // `pdf_text` writes `>` for an arrow.
                 '\u{2192}' => 584.0,
-                // The rest of WinAnsi at its own widths, then Inter's glyphs; anything else is
-                // written as `?`.
+                // The rest of WinAnsi at its own widths, then Inter's and the CJK font's glyphs;
+                // anything else is written as `?`.
                 _ => WINANSI_HIGH
                     .iter()
                     .find(|(h, _, _)| *h == c)
@@ -190,8 +362,8 @@ pub fn drawn_text(s: &str) -> std::borrow::Cow<'_, str> {
 
 /// Whether the PDF writer prints `c` as itself: printable ASCII, Latin-1 and the rest of WinAnsi
 /// (euro, curly quotes, ellipsis, dashes, bullet, Œ Š Ž ...) in Helvetica, and any other
-/// character the bundled Inter has a glyph for (Cyrillic, Greek, ...). Anything else comes out
-/// as `?` or a stand-in.
+/// character the bundled Inter (Cyrillic, Greek, ...) or the CJK font ([`cjk_font`]: Chinese,
+/// Japanese, Korean) has a glyph for. Anything else comes out as `?` or a stand-in.
 pub fn pdf_prints(c: char) -> bool {
     winansi_code(c).is_some() || unicode_glyph(c).is_some()
 }
@@ -235,8 +407,86 @@ mod tests {
         assert_ne!(i.id, w.id);
         assert!(i.width < w.width);
         // A character the font lacks still prints, and is measured, as `?`.
-        assert!(!pdf_prints('日'));
-        assert!((text_width_mm("日", 0.72) - 0.556).abs() < 1e-9);
+        // Ethiopic is in neither Inter nor a CJK font.
+        assert!(!pdf_prints('\u{1200}'));
+        assert!((text_width_mm("\u{1200}", 0.72) - 0.556).abs() < 1e-9);
+    }
+
+    /// `font` wrapped as the only font of a TrueType collection, its table offsets counted from
+    /// the start of the collection as in a real `.ttc`.
+    fn as_collection(font: &[u8]) -> Vec<u8> {
+        let shift = 16u32;
+        let mut out = b"ttcf".to_vec();
+        out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&shift.to_be_bytes());
+        let mut face = font.to_vec();
+        let count = usize::from(be16(font, 4).unwrap_or_default());
+        for i in 0..count {
+            let at = 12 + 16 * i + 8;
+            let Some(offset) = be32(font, at) else {
+                unreachable!("no table record {i}");
+            };
+            face.splice(at..at + 4, (offset + shift).to_be_bytes());
+        }
+        out.extend_from_slice(&face);
+        out
+    }
+
+    #[test]
+    fn the_first_font_of_a_collection_is_copied_out_as_one_font() {
+        let ttc = as_collection(UNICODE_FONT);
+        let Some(single) = first_face(&ttc) else {
+            unreachable!("the collection's first font is not read");
+        };
+        let (Ok(face), Ok(inter)) = (
+            ttf_parser::Face::parse(&single, 0),
+            ttf_parser::Face::parse(UNICODE_FONT, 0),
+        ) else {
+            unreachable!("the copied font does not parse");
+        };
+        assert_eq!(face.number_of_glyphs(), inter.number_of_glyphs());
+        for c in "AЖΩ".chars() {
+            assert_eq!(face.glyph_index(c), inter.glyph_index(c), "{c}");
+        }
+        // Its tables are where its own directory says, from its own start.
+        assert_eq!(&single[..4], &UNICODE_FONT[..4]);
+        // A single font is taken as it is; anything else is no font.
+        assert_eq!(first_face(UNICODE_FONT).as_deref(), Some(UNICODE_FONT));
+        assert_eq!(first_face(b"ttcf"), None);
+    }
+
+    #[test]
+    fn a_font_without_chinese_is_no_cjk_font() {
+        let Ok(tmp) = tempfile::tempdir() else {
+            unreachable!("no temporary folder");
+        };
+        let dir = tmp.path();
+        let inter = dir.join("Inter.ttc");
+        let _ = std::fs::write(&inter, as_collection(UNICODE_FONT));
+        // Inter reads (as a collection too) but has no 中.
+        assert!(read_cjk_font(&inter).is_none());
+        assert!(read_cjk_font(&dir.join("missing.ttf")).is_none());
+    }
+
+    #[test]
+    fn a_cjk_font_found_on_the_computer_prints_chinese_japanese_and_korean() {
+        let Some(cjk) = cjk_font() else {
+            return;
+        };
+        assert!(
+            cjk.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+            "{}",
+            cjk.name
+        );
+        let Some(g) = unicode_glyph('\u{4e2d}') else {
+            unreachable!("{} has no 中", cjk.path.display());
+        };
+        assert_eq!(g.font, Embedded::Cjk);
+        assert!(pdf_prints('\u{4e2d}'));
+        assert!((text_width_mm("\u{4e2d}", 0.72) - g.width / 1000.0).abs() < 1e-9);
+        // Inter keeps the characters it has.
+        assert_eq!(unicode_glyph('Ж').map(|g| g.font), Some(Embedded::Inter));
     }
 
     #[test]

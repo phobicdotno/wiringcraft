@@ -160,8 +160,26 @@ Characters WinAnsi has no code for, such as Cyrillic (`Ш1`), Greek (`Ω`, `μ`)
 Latin Extended, print with Inter, the interface font (SIL Open Font License). Only the glyphs the
 document uses are embedded (a TrueType subset), with a `ToUnicode` map, so the text can be copied
 and searched. Texts are measured with the same widths, so a Cyrillic title fits its box like a
-Latin one. Characters Inter has no glyph for either (Chinese, Japanese, emoji, control
-characters) print as `?`, and the export warns with the page number and the characters.
+Latin one.
+
+Chinese, Japanese and Korean print with a font found on the computer, embedded the same way (a
+subset with a `ToUnicode` map), so that the repository and the program do not carry a font of
+10 MB or more. It must have TrueType outlines (a `.ttf`, or the first font of a `.ttc`); fonts
+with CFF outlines, such as the OpenType Noto Sans CJK, are not used. The first one found of:
+
+- Linux: WenQuanYi Zen Hei, then WenQuanYi Micro Hei (`fonts-wqy-zenhei`, `fonts-wqy-microhei`
+  on Debian and Ubuntu), Droid Sans Fallback and AR PL UMing.
+- Windows: Microsoft YaHei, SimSun, MS Gothic, Malgun Gothic and MingLiU (`%WINDIR%\Fonts`).
+- macOS: Arial Unicode, then STHeiti.
+
+The environment variable `WIRINGCRAFT_CJK_FONT` names another font file to use instead; set but
+empty, none is used. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
+embedding exception; the Windows and macOS fonts may be embedded in documents). The editor shows
+these characters with the same font, and texts are measured with its widths.
+
+Characters no font has a glyph for (Chinese, Japanese and Korean on a computer without such a
+font, Ethiopic, emoji and others outside the Basic Multilingual Plane, control characters) print
+as `?`, and the export warns with the page number and the characters.
 Bookmarks, layer names and the document title can hold any character.
 
 Revision letters stay Latin-1 only: Cyrillic and Greek print, but their `А`, `В`, `Е`, `Ο` read

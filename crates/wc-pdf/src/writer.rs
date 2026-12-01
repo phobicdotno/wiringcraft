@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use wc_core::font::Embedded;
+
 pub const PT_PER_MM: f64 = 72.0 / 25.4;
 
 /// A clickable rectangle (in page millimetres, y down) that jumps to another page.
@@ -263,18 +265,18 @@ impl Doc {
                 }
             }
         }
-        // The embedded font for text Helvetica cannot print follows, when any page has some.
+        // The embedded fonts for text Helvetica cannot print follow, when any page has some:
+        // Inter as /F2, the CJK font as /F3.
         let mut next_free = 6 + 3 * n + used.len() + image_obj.len() + shared.len();
-        let font_obj = next_free;
-        let unicode_font = unicode_font_objects(&self.pages, font_obj);
-        let fonts = match &unicode_font {
-            Some(font) => {
+        let mut fonts = "/F1 3 0 R".to_owned();
+        for embedded in [Embedded::Inter, Embedded::Cjk] {
+            let font_obj = next_free;
+            if let Some(font) = unicode_font_objects(&self.pages, embedded, font_obj) {
                 next_free += font.len();
-                format!("/F1 3 0 R /F2 {font_obj} 0 R")
+                let _ = write!(fonts, " /{} {font_obj} 0 R", font_resource(embedded));
+                objs.extend(font);
             }
-            None => "/F1 3 0 R".to_owned(),
-        };
-        objs.extend(unicode_font.into_iter().flatten());
+        }
         // Soft masks of transparent pictures come last, numbered as they are needed.
         for p in &self.pages {
             for placed in &p.drawn.pictures {
@@ -495,14 +497,23 @@ impl Doc {
     }
 }
 
-/// The objects of the embedded Inter (`/F2`), numbered from `first`: the Type 0 font, its
+/// The page resource name of an embedded font: `/F2` for Inter, `/F3` for the CJK font.
+pub fn font_resource(font: Embedded) -> &'static str {
+    match font {
+        Embedded::Inter => "F2",
+        Embedded::Cjk => "F3",
+    }
+}
+
+/// The objects of the embedded `font` (Inter as `/F2`, or the CJK font as `/F3`), numbered from
+/// `first`: the Type 0 font, its
 /// `CIDFontType2`, the font descriptor, the font file (a subset holding the glyphs the pages
 /// print), the `ToUnicode` map that lets readers copy and search the text, and the
 /// `CIDToGIDMap`. `None` when no
 /// page has text that needs it. A character's code (its CID) is its code point, mapped to its
 /// glyph by the `CIDToGIDMap`: characters that share a glyph (Ω and the ohm sign) keep their
 /// own codes, so each copies as itself.
-fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, Vec<u8>)>> {
+fn unicode_font_objects(pages: &[PageData], embedded: Embedded, first: usize) -> Option<Vec<(usize, Vec<u8>)>> {
     // Code to the character, its glyph id and its width (per 1000 em).
     let mut glyphs: BTreeMap<u16, (char, u16, f64)> = BTreeMap::new();
     for page in pages {
@@ -511,7 +522,9 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
                 continue;
             };
             for c in text.chars() {
-                if let (Some(g), Ok(code)) = (wc_core::font::unicode_glyph(c), u16::try_from(u32::from(c))) {
+                if let (Some(g), Ok(code)) = (wc_core::font::unicode_glyph(c), u16::try_from(u32::from(c)))
+                    && g.font == embedded
+                {
                     glyphs.entry(code).or_insert((c, g.id, g.width));
                 }
             }
@@ -520,9 +533,16 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
     if glyphs.is_empty() {
         return None;
     }
-    let font = wc_core::font::UNICODE_FONT;
+    let (font, base_name): (&[u8], &str) = match embedded {
+        Embedded::Inter => (wc_core::font::UNICODE_FONT, "Inter-Regular"),
+        Embedded::Cjk => {
+            let cjk = wc_core::font::cjk_font()?;
+            (&cjk.data, &cjk.name)
+        }
+    };
     let ids: BTreeSet<u16> = glyphs.values().map(|&(_, id, _)| id).collect();
-    // The subset of the bundled font always reads; were it ever not to, the whole font goes in.
+    // The subset of the bundled font always reads, and the CJK font was chosen for having
+    // TrueType outlines; were one ever not to, the whole font goes in.
     let file = crate::subset::subset(font, &ids).unwrap_or_else(|| font.to_vec());
     // A subset's name starts with a tag of six capitals that tells it apart from other subsets
     // of the same font, here from the glyphs it holds.
@@ -535,7 +555,7 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
     let tag: String = (0..6)
         .map(|k| char::from(b'A' + u8::try_from((hash >> (5 * k)) % 26).unwrap_or(0)))
         .collect();
-    let name = format!("{tag}+Inter-Regular");
+    let name = format!("{tag}+{base_name}");
     let m = crate::subset::metrics(font).unwrap_or(crate::subset::Metrics {
         bbox: [-750.0, -250.0, 1250.0, 1000.0],
         ascent: 970.0,
@@ -909,14 +929,14 @@ impl Pen {
     }
 }
 
-/// `s` split into runs for the page's two fonts: `/F1` (Helvetica, WinAnsi codes as
-/// [`pdf_text`] writes them) and `/F2` (the embedded Inter, two-byte glyph ids) for the
-/// characters WinAnsi has no code for and Inter has a glyph for. Each run is a hex string.
+/// `s` split into runs for the page's fonts: `/F1` (Helvetica, WinAnsi codes as [`pdf_text`]
+/// writes them), and for the characters WinAnsi has no code for, `/F2` (the embedded Inter) or
+/// `/F3` (the embedded CJK font), with two-byte codes. Each run is a hex string.
 pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
     let mut runs: Vec<(&'static str, String)> = Vec::new();
     for c in s.chars() {
         let glyph = wc_core::font::unicode_glyph(c);
-        let font = if glyph.is_some() { "F2" } else { "F1" };
+        let font = glyph.map_or("F1", |g| font_resource(g.font));
         if runs.last().is_none_or(|(f, _)| *f != font) {
             runs.push((font, String::new()));
         }
