@@ -22,6 +22,11 @@ use crate::{Error, Project, Result};
 /// comments.
 const SKIPPED: &[&str] = &[".git", COMMENTS_DIR];
 
+/// Folders of a project that do not go into a template saved from it: those of [`SKIPPED`]
+/// and the generated output in `export/` (drawings, cut lists and other exports), which each
+/// project makes for itself. A base project given as a folder keeps its `export/`.
+const SKIPPED_IN_TEMPLATES: &[&str] = &[".git", COMMENTS_DIR, "export"];
+
 /// Create a project in `dir`, named `name` and dated `date` (as the title block shows it, for
 /// example `2026-11-18`), from the base project in `base`. `dir` must not exist yet or be an
 /// empty folder, and must lie outside the base project. The project is put together in a
@@ -39,15 +44,21 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
         fill(&mut project, name, date);
         Ok(project)
     };
-    place(base, dir, load, false)
+    place(base, dir, load, false, SKIPPED)
 }
 
 /// Copy the project folder `base` into `dir` with the project `load` gives saved over it, as
 /// [`create_from`] describes; `load` runs once the folders are checked. Relative library
 /// folders outside `base` are pointed at where they are. With `replace`, a `dir` that holds
 /// something is swapped for the copy once it is complete; without, it must be missing or
-/// empty.
-fn place(base: &Path, dir: &Path, load: impl FnOnce() -> Result<Project>, replace: bool) -> Result<Project> {
+/// empty. The top-level folders named in `skip` are left out.
+fn place(
+    base: &Path,
+    dir: &Path,
+    load: impl FnOnce() -> Result<Project>,
+    replace: bool,
+    skip: &[&str],
+) -> Result<Project> {
     // Its files may be half way through a box-edit: copied as they are, the new project would
     // start with them mismatched and with the journal, which would put the base's values back.
     let journal = base.join(store::BOX_EDIT_JOURNAL);
@@ -97,7 +108,7 @@ fn place(base: &Path, dir: &Path, load: impl FnOnce() -> Result<Project>, replac
             return Err(Error::io(&staging, e));
         }
     }
-    let built = copy_tree(base, &staging, true)
+    let built = copy_tree(base, &staging, skip)
         .and_then(|()| fail_for_test())
         .and_then(|()| store::save(&staging, &project).map(|_| ()));
     let placed = built.and_then(|()| {
@@ -107,8 +118,15 @@ fn place(base: &Path, dir: &Path, load: impl FnOnce() -> Result<Project>, replac
             let old = staging_dir(&target)?;
             fs::remove_dir(&old).map_err(|e| Error::io(&old, e))?;
             fs::rename(&target, &old).map_err(|e| Error::io(&target, e))?;
-            if let Err(e) = fs::rename(&staging, &target) {
-                let _ = fs::rename(&old, &target);
+            if let Err(e) = test_fault(&FAIL_INSTALL).and_then(|()| fs::rename(&staging, &target)) {
+                if let Err(back) = test_fault(&FAIL_RESTORE).and_then(|()| fs::rename(&old, &target)) {
+                    // Neither is in place: the old copy is kept where it was moved to.
+                    return Err(Error::Invalid(format!(
+                        "{} could not be put in place ({e}), and the old copy could not be put back ({back}); the old copy is kept in {}",
+                        target.display(),
+                        old.display()
+                    )));
+                }
                 return Err(Error::io(&target, e));
             }
             let _ = fs::remove_dir_all(&old);
@@ -146,21 +164,30 @@ pub fn template_name_problem(name: &str) -> Option<String> {
 }
 
 /// The saved templates in `templates` (see [`templates_dir`]): each folder holding a project,
-/// as (name, folder), sorted by name. A missing folder has none.
-pub fn templates(templates: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = fs::read_dir(templates) else {
-        return Vec::new();
+/// as (name, folder), sorted by name. A missing folder has none; a folder that cannot be read,
+/// or an entry in it that cannot, is an error naming the path, not a shorter list.
+pub fn templates(templates: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(templates) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::io(templates, e)),
     };
-    let mut out: Vec<(String, PathBuf)> = entries
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.to_owned();
-            (!name.starts_with('.') && e.path().join(PROJECT_FILE).is_file()).then(|| (name, e.path()))
-        })
-        .collect();
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| Error::io(templates, e))?;
+        let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
+        if !kind.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !name.starts_with('.') && entry.path().join(PROJECT_FILE).is_file() {
+            out.push((name, entry.path()));
+        }
+    }
     out.sort_by_key(|(n, _)| n.to_lowercase());
-    out
+    Ok(out)
 }
 
 /// The folder of the saved template `name` in `templates`, if there is one.
@@ -171,13 +198,27 @@ pub fn find_template(templates: &Path, name: &str) -> Option<PathBuf> {
 
 /// Save `project`, open from the folder `dir`, as the template `name` in `templates`: copied
 /// as [`create_from`] copies a base project (no history, no review comments, no links), with
-/// its name, title block and pages as they are. An existing template of that name is only
-/// replaced with `replace`. Returns the template's folder.
+/// its name, title block and pages as they are, but without its generated `export/` folder.
+/// An existing template of that name is only replaced with `replace`; a link in its place is
+/// refused, never replaced through. Returns the template's folder.
 pub fn save_template(dir: &Path, project: &Project, templates: &Path, name: &str, replace: bool) -> Result<PathBuf> {
     if let Some(p) = template_name_problem(name) {
         return Err(Error::Invalid(p));
     }
     let target = templates.join(name);
+    // Looked at before anything follows it: a link would make Replace swap out the folder it
+    // leads to.
+    match fs::symlink_metadata(&target) {
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(Error::Invalid(format!(
+                "{} is a link, not a template folder; it is not replaced",
+                target.display()
+            )));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::io(&target, e)),
+    }
     if !replace && target.exists() {
         return Err(Error::Invalid(format!("a template named \"{name}\" is already saved")));
     }
@@ -186,7 +227,7 @@ pub fn save_template(dir: &Path, project: &Project, templates: &Path, name: &str
         copy.comments.clear();
         Ok(copy)
     };
-    place(dir, &target, load, replace)?;
+    place(dir, &target, load, replace, SKIPPED_IN_TEMPLATES)?;
     Ok(target)
 }
 
@@ -231,6 +272,33 @@ fn fail_for_test() -> Result<()> {
 fn fail_for_test() -> Result<()> {
     Ok(())
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: putting the new copy of a replaced folder in place fails once.
+    static FAIL_INSTALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: putting the old copy back after that fails once.
+    static FAIL_RESTORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: fail once when `flag` is set.
+#[cfg(test)]
+fn test_fault(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>) -> std::io::Result<()> {
+    if flag.with(|f| f.replace(false)) {
+        return Err(std::io::Error::other("test failure"));
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn test_fault<T>(_: &T) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(test))]
+const FAIL_INSTALL: () = ();
+#[cfg(not(test))]
+const FAIL_RESTORE: () = ();
 
 /// Give a project loaded from a base project its own name and date and drop its comments.
 pub fn fill(project: &mut Project, name: &str, date: &str) {
@@ -398,20 +466,21 @@ fn staging_dir(target: &Path) -> Result<PathBuf> {
 }
 
 /// Copy the files and folders of `from` into `to`. Links are not followed or copied, so
-/// nothing from outside the base project comes along.
-fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<()> {
+/// nothing from outside the base project comes along. The folders named in `skip` are left out
+/// at this level only.
+fn copy_tree(from: &Path, to: &Path, skip: &[&str]) -> Result<()> {
     fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
     let entries = fs::read_dir(from).map_err(|e| Error::io(from, e))?;
     for entry in entries {
         let entry = entry.map_err(|e| Error::io(from, e))?;
         let name = entry.file_name();
-        if top && SKIPPED.iter().any(|s| name == *s) {
+        if skip.iter().any(|s| name == *s) {
             continue;
         }
         let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
         let target = to.join(&name);
         if kind.is_dir() {
-            copy_tree(&entry.path(), &target, false)?;
+            copy_tree(&entry.path(), &target, &[])?;
         } else if kind.is_file() {
             fs::copy(entry.path(), &target).map_err(|e| Error::io(&target, e))?;
         }
@@ -534,7 +603,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
         base(&b);
-        assert!(templates(&root).is_empty(), "no folder yet: no templates");
+        assert!(templates(&root).unwrap().is_empty(), "no folder yet: no templates");
         let mut open = store::load(&b).unwrap();
         // Unsaved changes of the open project go into the template.
         open.pages[1].title = "Legend (changed)".into();
@@ -546,14 +615,14 @@ mod tests {
         assert!(saved.comments.is_empty());
         assert!(!dir.join(COMMENTS_DIR).exists() && !dir.join(".git").exists());
         assert!(dir.join("pictures/logo.png").is_file());
-        assert_eq!(templates(&root), [("Panel".to_owned(), dir.clone())]);
+        assert_eq!(templates(&root).unwrap(), [("Panel".to_owned(), dir.clone())]);
         // A name in use is refused unless replacing is asked for.
         open.pages[1].title = "Legend v2".into();
         assert!(save_template(&b, &open, &root, "Panel", false).is_err());
         assert_eq!(store::load(&dir).unwrap().pages[1].title, "Legend (changed)");
         save_template(&b, &open, &root, "Panel", true).unwrap();
         assert_eq!(store::load(&dir).unwrap().pages[1].title, "Legend v2");
-        assert_eq!(templates(&root).len(), 1);
+        assert_eq!(templates(&root).unwrap().len(), 1);
         for bad in ["", " x", "a/b", "..", "a:b"] {
             assert!(save_template(&b, &open, &root, bad, false).is_err(), "{bad:?}");
         }
@@ -566,14 +635,14 @@ mod tests {
         save_template(&b, &open, &root, "Other", false).unwrap();
         assert!(rename_template(&root, "Panel", "Other").is_err());
         let renamed = rename_template(&root, "Panel", "Cabinet").unwrap();
-        let names: Vec<_> = templates(&root).into_iter().map(|(n, _)| n).collect();
+        let names: Vec<_> = templates(&root).unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["Cabinet", "Other"]);
         assert!(store::load(&renamed).is_ok());
         delete_template(&root, "Cabinet").unwrap();
         assert!(!renamed.exists());
         assert!(delete_template(&root, "Cabinet").is_err());
         assert!(delete_template(&root, "..").is_err());
-        assert_eq!(templates(&root).len(), 1);
+        assert_eq!(templates(&root).unwrap().len(), 1);
     }
 
     #[test]
@@ -835,6 +904,95 @@ mod tests {
         let mode = fs::metadata(&private).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         assert_eq!(store::load(&private).unwrap().meta.name, "Private");
+    }
+
+    /// Replacing a template whose new copy cannot be put in place and whose old copy cannot be
+    /// put back either reports both and keeps the old copy, naming where it is. When the old
+    /// copy goes back, it is where it was and only the first error is reported.
+    #[test]
+    fn a_replaced_template_that_cannot_be_put_back_is_kept_and_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
+        base(&b);
+        let mut open = store::load(&b).unwrap();
+        let dir = save_template(&b, &open, &root, "Panel", false).unwrap();
+        open.pages[1].title = "Legend v2".into();
+
+        // The old copy goes back: as before.
+        FAIL_INSTALL.with(|f| f.set(true));
+        let err = save_template(&b, &open, &root, "Panel", true).unwrap_err().to_string();
+        assert!(!err.contains("kept in"), "{err}");
+        assert_eq!(store::load(&dir).unwrap().pages[1].title, "Legend for {name}");
+
+        // Neither goes in: both errors and the old copy's folder are reported, and it is there.
+        FAIL_INSTALL.with(|f| f.set(true));
+        FAIL_RESTORE.with(|f| f.set(true));
+        let err = save_template(&b, &open, &root, "Panel", true).unwrap_err().to_string();
+        assert!(!dir.exists());
+        let kept: Vec<PathBuf> = fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(kept.len(), 1, "only the old copy is left: {kept:?}");
+        assert!(err.contains(&kept[0].display().to_string()), "{err}");
+        assert_eq!(err.matches("test failure").count(), 2, "{err}");
+        assert_eq!(store::load(&kept[0]).unwrap().pages[1].title, "Legend for {name}");
+    }
+
+    /// Listing templates: a missing folder has none; one that cannot be read is an error that
+    /// names it, not an empty list.
+    #[test]
+    fn a_templates_folder_that_cannot_be_read_is_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(templates(&tmp.path().join("missing")).unwrap().is_empty());
+        let file = tmp.path().join("templates");
+        fs::write(&file, "not a folder").unwrap();
+        let err = templates(&file).unwrap_err().to_string();
+        assert!(err.contains(&file.display().to_string()), "{err}");
+    }
+
+    /// A template saved from a project leaves its generated `export/` folder behind and keeps
+    /// its pictures; a new project from a base folder still gets the base's `export/`.
+    #[test]
+    fn a_template_leaves_the_export_folder_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
+        base(&b);
+        fs::create_dir_all(b.join("export/drawings")).unwrap();
+        fs::write(b.join("export/drawings/page1.pdf"), "pdf").unwrap();
+        let open = store::load(&b).unwrap();
+        let dir = save_template(&b, &open, &root, "Panel", false).unwrap();
+        assert!(dir.join("pictures/logo.png").is_file());
+        assert!(!dir.join("export").exists());
+        let new = tmp.path().join("new");
+        create_from(&b, &new, "New", "2026-12-01").unwrap();
+        assert!(new.join("export/drawings/page1.pdf").is_file());
+    }
+
+    /// A template name taken by a link is refused, also with Replace: the folder the link leads
+    /// to is left as it is. A real template folder is still replaced.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_a_template_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, root) = (tmp.path().join("base"), templates_dir(&tmp.path().join("config")));
+        base(&b);
+        let other = tmp.path().join("other");
+        store::create(&other, "Other").unwrap();
+        fs::write(other.join("notes.txt"), "mine").unwrap();
+        fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&other, root.join("Panel")).unwrap();
+        let open = store::load(&b).unwrap();
+        let err = save_template(&b, &open, &root, "Panel", true).unwrap_err().to_string();
+        assert!(err.contains("link"), "{err}");
+        assert_eq!(store::load(&other).unwrap().meta.name, "Other");
+        assert_eq!(fs::read_to_string(other.join("notes.txt")).unwrap(), "mine");
+        assert!(
+            fs::symlink_metadata(root.join("Panel"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let dir = save_template(&b, &open, &root, "Cabinet", false).unwrap();
+        save_template(&b, &open, &root, "Cabinet", true).unwrap();
+        assert_eq!(store::load(&dir).unwrap().meta.name, "ACME base");
     }
 
     #[test]

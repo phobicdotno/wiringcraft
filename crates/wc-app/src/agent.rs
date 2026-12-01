@@ -12595,6 +12595,26 @@ mod tests {
         assert!(!a.assistant.command_running());
     }
 
+    /// Save as template waits for a running command, as Save does: from the menu and from a
+    /// dialog opened before the command started.
+    #[test]
+    fn save_as_template_waits_while_a_command_runs() {
+        let (tmp, mut a) = app(vec![]);
+        let root = tmp.path().join("config").join("templates");
+        crate::prefs::TEMPLATES.with(|t| *t.borrow_mut() = Some(root.clone()));
+        let _ = command_around(&mut a, |a| {
+            assert!(a.assistant.command_running());
+            a.run(Action::SaveAsTemplate);
+            assert!(a.dialog.is_none(), "no template dialog");
+            assert_eq!(a.ed.message, App::SAVE_WAITS);
+            assert_eq!(a.save_as_template("T", false).unwrap_err(), App::SAVE_WAITS);
+        });
+        assert!(!root.join("T").exists(), "no template was saved");
+        a.save_as_template("T", false).unwrap();
+        crate::prefs::TEMPLATES.with(|t| *t.borrow_mut() = None);
+        assert!(root.join("T").is_dir());
+    }
+
     #[test]
     fn the_translations_dialog_does_not_save_while_a_command_runs() {
         use wc_core::translate::TRANSLATIONS_FILE;

@@ -62,15 +62,25 @@ struct TemplatePick {
     rename: String,
     /// Delete was pressed for this template: the form asks once more, naming its folder.
     confirm_delete: Option<String>,
+    /// Why the templates folder could not be listed (with its path): the form shows it, so a
+    /// folder that cannot be read does not look like one with no templates.
+    error: Option<String>,
 }
 
 impl TemplatePick {
     /// The templates saved in the templates folder now.
     fn load() -> Self {
+        let (list, error) = match prefs::templates_dir().map(|d| wc_core::base::templates(&d)) {
+            None => (Vec::new(), None),
+            Some(Ok(list)) => (list, None),
+            Some(Err(e)) => (
+                Vec::new(),
+                Some(format!("The saved templates could not be listed: {e}")),
+            ),
+        };
         Self {
-            list: prefs::templates_dir()
-                .map(|d| wc_core::base::templates(&d))
-                .unwrap_or_default(),
+            list,
+            error,
             ..Default::default()
         }
     }
@@ -2781,6 +2791,11 @@ impl App {
                 self.ed.message = App::SAVE_WAITS.into();
             }
             Action::SaveAs => self.pending = Some(Pending::SaveAs),
+            // The command changes files in the project folder that the open project does not
+            // hold yet: a template now could mix the two.
+            Action::SaveAsTemplate if self.assistant.command_running() => {
+                self.ed.message = App::SAVE_WAITS.into();
+            }
             Action::SaveAsTemplate => {
                 self.dialog = Some(Dialog::SaveTemplate {
                     name: open.project.meta.name.clone(),
@@ -4166,6 +4181,11 @@ impl App {
                                     });
                             });
                             ui.end_row();
+                            if let Some(e) = &templates.error {
+                                ui.label("");
+                                ui.colored_label(ui.visuals().error_fg_color, e);
+                                ui.end_row();
+                            }
                             if let Some(n) = &picked {
                                 ui.label("");
                                 ui.horizontal(|ui| {
@@ -6200,6 +6220,10 @@ impl App {
     /// Save the open project as the template `name` (File > Save as template); an existing
     /// template of that name is only replaced with `replace`.
     fn save_as_template(&self, name: &str, replace: bool) -> Result<PathBuf, String> {
+        // Also when the dialog was opened before the command started.
+        if self.assistant.command_running() {
+            return Err(App::SAVE_WAITS.to_owned());
+        }
         let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
         let open = self.open.as_ref().ok_or("No project is open.")?;
         wc_core::base::save_template(&open.dir, &open.project, &root, name, replace).map_err(|e| e.to_string())
@@ -7454,7 +7478,10 @@ fn focus_on_open(ui: &egui::Ui, field: &egui::Response) {
 /// Whether `a` saves the open project: what was typed in a field and not entered yet is
 /// entered first.
 fn saves_project(a: Action) -> bool {
-    matches!(a, Action::Save | Action::SaveAs | Action::NewProject)
+    matches!(
+        a,
+        Action::Save | Action::SaveAs | Action::SaveAsTemplate | Action::NewProject
+    )
 }
 
 /// Add the panel layout `make` builds from a free id (`panel<n>`) and its `n`, as one undo
@@ -11362,6 +11389,26 @@ mod nudge_tests {
         Ok(())
     }
 
+    /// A templates folder that cannot be read is told in the New project form, with its path,
+    /// instead of showing no templates.
+    #[test]
+    fn new_project_tells_when_the_templates_cannot_be_listed() -> Result<(), String> {
+        let (tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let root = tmp.path().join("templates");
+        std::fs::write(&root, "not a folder").map_err(|e| e.to_string())?;
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = Some(root.clone()));
+        app.run(Action::NewProject);
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = None);
+        let Some(Dialog::NewProject { templates, .. }) = &app.dialog else {
+            unreachable!("New project opens its form")
+        };
+        let Some(e) = &templates.error else {
+            unreachable!("the listing error is kept for the form")
+        };
+        assert!(e.contains(&root.display().to_string()), "{e}");
+        Ok(())
+    }
+
     /// Escape that cancels one of those dialogs is used up there: a shape half drawn in the
     /// symbol editor behind it is kept.
     #[test]
@@ -12294,6 +12341,21 @@ mod nudge_tests {
         panels::black_box_form_mut(&mut app.panels).unwrap().rows[0].name = "A".into();
         assert!(!app.open.as_ref().unwrap().dirty, "only the form holds the change");
         (tmp, app, ctx, id)
+    }
+
+    /// Save as template applies a black box form changed and not applied first, as Save does:
+    /// the template holds the renamed point.
+    #[test]
+    fn save_as_template_applies_a_black_box_form_not_applied() {
+        let (tmp, mut app, _ctx, id) = black_box_draft_app();
+        let root = tmp.path().join("config").join("templates");
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = Some(root.clone()));
+        app.run(Action::SaveAsTemplate);
+        assert!(matches!(app.dialog, Some(Dialog::SaveTemplate { .. })));
+        let saved = app.save_as_template("Boxed", false);
+        prefs::TEMPLATES.with(|t| *t.borrow_mut() = None);
+        let dir = saved.unwrap();
+        assert_eq!(box_points_on_disk(&dir, app.ed.page, &id), ["A"]);
     }
 
     /// The point names of the black box `id` in the project saved in `dir`.

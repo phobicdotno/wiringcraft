@@ -22,7 +22,7 @@ page, `p0001`, number 1, marked as the cover page.
 except its review comments, its history and symbolic links: pages, settings, title block, library sources,
 pictures, macros (`macros/`), device data (`devices.json`) and the vendored library items
 (`vendor/`). `{name}` and `{date}` in its title block and page titles become the new project's
-name and today's date. A name that is neither a folder nor a URL names a template saved with the
+name and today's date. A name that is neither a folder (an ordinary file does not count) nor a URL names a template saved with the
 app's File > Save as template (in `templates` in the settings folder: `$XDG_CONFIG_HOME`,
 `%APPDATA%` or `~/.config`, then `wiringcraft`), as in `--template "Panel standard"`.
 

@@ -68,6 +68,19 @@ fn new_starts_from_a_saved_template_by_name() -> TestResult {
     assert_eq!(made.meta.name, "Job");
     assert_eq!(made.meta.title_block["customer"], "ACME");
 
+    // An ordinary file of that name does not hide the saved template; only a folder would.
+    std::fs::write(tmp.path().join("Panel"), "not a project")?;
+    let second = tmp.path().join("job2");
+    let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .current_dir(tmp.path())
+        .env("XDG_CONFIG_HOME", &config)
+        .arg("new")
+        .arg(&second)
+        .args(["--no-git", "--name", "Job 2", "--template", "Panel"])
+        .output()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(wc_core::store::load(&second)?.meta.title_block["customer"], "ACME");
+
     // An unknown name is neither a folder nor a saved template.
     let out = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
         .current_dir(tmp.path())

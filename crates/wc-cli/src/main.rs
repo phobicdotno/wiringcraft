@@ -7581,9 +7581,10 @@ fn is_link(path: &Path) -> Result<bool, String> {
 }
 
 /// `new --template NAME`: the folder of the template saved as NAME with the app's File > Save
-/// as template, when NAME is neither a git URL nor an existing folder.
+/// as template, when NAME is neither a git URL nor an existing folder (an ordinary file of
+/// that name does not hide the template).
 fn saved_template(name: &str) -> Option<String> {
-    if wc_vcs::base::is_url(name) || Path::new(name).exists() {
+    if wc_vcs::base::is_url(name) || Path::new(name).is_dir() {
         return None;
     }
     // The app's settings folder: `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, each only
