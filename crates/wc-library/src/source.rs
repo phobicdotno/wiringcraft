@@ -79,6 +79,35 @@ fn cache_root_from(wc_cache: Option<OsString>, xdg_cache: Option<OsString>, home
     Some(PathBuf::from(home?).join(".cache").join("wiringcraft"))
 }
 
+/// The git source whose local clone holds `path`: the name of the folder under `<cache>/git`
+/// ([`cache_root`]) that `path` is in, or `None` when it is in no git source's clone, when it
+/// does not exist, or when there is no cache folder. `lib sync` brings that clone back to the
+/// remote with `git reset --hard`, so nothing may be written there that should last (#2081).
+/// Any other failure to resolve either path is an error that names the path.
+pub fn git_cache_source(path: &Path) -> std::result::Result<Option<String>, String> {
+    git_cache_source_in(path, cache_root().as_deref())
+}
+
+/// [`git_cache_source`] with the cache folder given instead of read from the environment.
+fn git_cache_source_in(path: &Path, cache: Option<&Path>) -> std::result::Result<Option<String>, String> {
+    // A missing cache or file is in no clone; anything else that stops the lookup is reported.
+    let resolve = |p: &Path| match p.canonicalize() {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", p.display())),
+    };
+    let Some(cache) = cache else { return Ok(None) };
+    let (Some(clones), Some(path)) = (resolve(&cache.join("git"))?, resolve(path)?) else {
+        return Ok(None);
+    };
+    Ok(path
+        .strip_prefix(&clones)
+        .ok()
+        .and_then(|rest| rest.components().next())
+        .and_then(|c| c.as_os_str().to_str())
+        .map(str::to_owned))
+}
+
 fn git_cache_dir(name: &str, cache: Option<&Path>) -> Result<PathBuf> {
     wc_core::store::check_id(name).map_err(|e| Error::Source {
         name: name.into(),

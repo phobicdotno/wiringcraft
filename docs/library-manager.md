@@ -113,7 +113,10 @@ says which one wins.
   the same import as `wiringcraft-cli import footprint-dxf` and `import model-step`. As there,
   the drawing or model size is stored with the part **in the library source the project takes
   it from**, and the project's copy follows as one undo step. A part only the project has (one
-  made with New part) is in no library, so attaching to it is refused with that reason.
+  made with New part) is in no library, so attaching to it is refused with that reason. A
+  part from a **git** source is refused too: the next sync resets that source's local copy,
+  so the attachment would be lost; the message says to add it in the source's repository and
+  sync (#2081).
 
 A new copy and Save changes are written to the copy's file by the project's next save, like the
 lock that pins them (Undo and Redo change them in the project only until then). A deleted

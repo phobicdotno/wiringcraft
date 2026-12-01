@@ -18,7 +18,7 @@ use wc_core::lock::ItemKind;
 use wc_core::{LockEntry, Part, Project, Symbol, store};
 
 pub use diff::{diff_parts, diff_symbols};
-pub use source::{Source, cache_root, redact_location};
+pub use source::{Source, cache_root, git_cache_source, redact_location};
 
 /// How many times [`Library::open`] ran in this process, see [`times_opened`].
 static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -68,6 +68,39 @@ fn kind_name(kind: ItemKind) -> &'static str {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Refuse to change part `id` in place at `path`, found in library source `source` of
+/// `project`, when that is a git source's local clone: `lib sync` resets the clone to the
+/// remote, so the change (`what`, such as "footprint") would be lost from the library on the
+/// next sync (#2081). The error says to make the change in the source's repository instead.
+/// A folder source of the project is never refused; a path outside the project's sources is
+/// refused when it is inside a git source's clone in the cache ([`git_cache_source`]).
+pub fn refuse_git_clone_write(
+    project: Option<&Project>,
+    source: Option<&str>,
+    id: &str,
+    path: &Path,
+    what: &str,
+) -> std::result::Result<(), String> {
+    let listed = project
+        .zip(source)
+        .and_then(|(p, name)| p.meta.libraries.iter().find(|s| s.name == name));
+    let git = match listed {
+        Some(s) if s.kind == "git" => Some(s.name.clone()),
+        // A folder source is the user's own folder, even one kept under the cache's `git`
+        // folder: `lib sync` does not touch it.
+        Some(_) => None,
+        // A folder named with `--lib`, outside the project's sources: refused when it is
+        // inside a git source's clone.
+        None => git_cache_source(path)?,
+    };
+    match git {
+        Some(name) => Err(format!(
+            "part {id} comes from git library source {name:?}, whose local copy is reset to the remote on the next sync, so the {what} would be lost there; add the {what} to the part in that source's repository (commit and push there), then sync and update"
+        )),
+        None => Ok(()),
+    }
+}
 
 /// Where one item version lives.
 #[derive(Debug, Clone, PartialEq)]

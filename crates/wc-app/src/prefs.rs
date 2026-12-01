@@ -480,6 +480,12 @@ impl Prefs {
         self.recent.retain(|d| d != dir);
     }
 
+    /// Take `dir` and every recent project inside it out of the recent projects (the project
+    /// manager's Delete, which bins the whole folder).
+    pub fn forget_within(&mut self, dir: &Path) {
+        self.recent.retain(|d| !d.starts_with(dir));
+    }
+
     /// The folders the project manager's All tab looks in: the ones named, or the default
     /// projects folder while none is.
     pub fn projects_folders(&self) -> Vec<PathBuf> {
@@ -747,6 +753,25 @@ mod tests {
         // Forgetting a folder that is not in the list changes nothing.
         p.forget(Path::new("/not/in/the/list"));
         assert_eq!(p.recent.len(), 1);
+    }
+
+    /// A deleted folder takes the recent projects inside it along, and only those.
+    #[test]
+    fn a_deleted_folder_forgets_the_recent_projects_inside_it() {
+        let mut p = Prefs::default();
+        for d in ["work", "work/plant-a", "work-b", "other/plant-c"] {
+            p.remember(PathBuf::from("projects").join(d));
+        }
+        let Ok(base) = absolute(Path::new("projects")) else {
+            unreachable!("a relative path can be made absolute")
+        };
+        p.forget_within(&base.join("work"));
+        let left: Vec<PathBuf> = p
+            .recent
+            .iter()
+            .filter_map(|d| d.strip_prefix(&base).ok().map(Path::to_path_buf))
+            .collect();
+        assert_eq!(left, [PathBuf::from("other/plant-c"), PathBuf::from("work-b")]);
     }
 
     #[test]

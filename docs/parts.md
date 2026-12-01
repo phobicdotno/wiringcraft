@@ -70,6 +70,12 @@ and takes it from the library source the import writes to, they update the proje
 copy too (unless that copy has local changes, which a warning names). The device's size on a
 cabinet layout can then change without `lib update`.
 
+Both write the part's file in the library source, so they are refused for a part from a **git**
+source (and for a `--lib` folder inside a git source's local copy): `lib sync` resets that copy
+to the remote, which would drop the drawing or model from the library. Add it to the part in
+that source's repository instead (commit and push there), then `lib sync` and `lib update`.
+The app's Attach footprint drawing and Attach 3D model buttons refuse it the same way (#2081).
+
 ## The parts list (bill of materials)
 
 `wiringcraft-cli report parts` (and `pdf --report parts`) lists one row per part with its quantity,
