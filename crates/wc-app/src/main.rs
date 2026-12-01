@@ -6036,7 +6036,7 @@ fn pick_open_project(dir: &Path) -> Picked {
     }
     let mut dialog = rfd::FileDialog::new().set_title(OPEN_TITLE);
     for (label, extensions) in OPEN_FILTERS {
-        dialog = dialog.add_filter(*label, *extensions);
+        dialog = dialog.add_filter(*label, extensions);
     }
     if let Some(d) = nearest_dir(dir) {
         dialog = dialog.set_directory(d);
