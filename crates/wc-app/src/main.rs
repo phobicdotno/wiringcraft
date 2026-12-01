@@ -169,6 +169,11 @@ enum Dialog {
         focused: bool,
         error: Option<String>,
     },
+    /// View > Parameters: the snap step and grid spacing being edited (mm).
+    Parameters {
+        snap: f64,
+        grid: f64,
+    },
     /// The project's texts with their translations, saved to `translations.toml`.
     Translations(translations_form::Form),
     /// The language to export the PDF in: an index into `langs` (the dictionary's languages,
@@ -509,6 +514,7 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::ZoomArea
             | Action::PanTool
             | Action::ToggleGrid
+            | Action::ToggleSnap
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
@@ -556,6 +562,18 @@ fn find_page(pages: &[wc_core::Page], typed: &str) -> Result<usize, String> {
 }
 
 impl App {
+    /// View > Parameters' OK: keep the snap step and grid spacing that can be used; a value
+    /// that cannot keeps the one before.
+    fn set_parameters(&mut self, snap: f64, grid: f64) {
+        if prefs::valid_snap(snap) {
+            self.prefs.snap = snap;
+        }
+        if prefs::valid_grid(grid) {
+            self.prefs.grid = grid;
+        }
+        self.prefs.save();
+    }
+
     /// View > Go to page: show the page `typed` names ([`find_page`]), as a click in the page
     /// tree does, or say why not.
     fn go_to_page(&mut self, typed: &str) -> Result<(), String> {
@@ -774,6 +792,7 @@ impl chrome::Status for StatusView<'_> {
             Action::RevisionTableTool => self.ed.tool == Tool::RevisionTable,
             Action::BlackBoxTool => self.ed.tool == Tool::BlackBox,
             Action::ToggleGrid => self.prefs.show_grid,
+            Action::ToggleSnap => self.prefs.snap_on,
             Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
             Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
@@ -814,6 +833,8 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleChrome
             | Action::ToggleTheme
             | Action::ToggleGrid
+            | Action::ToggleSnap
+            | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
             | Action::LiveCheck
@@ -2269,6 +2290,21 @@ impl App {
                 self.prefs.show_grid = !self.prefs.show_grid;
                 self.prefs.save();
             }
+            Action::ToggleSnap => {
+                self.prefs.snap_on = !self.prefs.snap_on;
+                self.prefs.save();
+                self.ed.message = if self.prefs.snap_on {
+                    format!("Snap is on: clicks and drags snap to {} mm.", self.prefs.snap)
+                } else {
+                    "Snap is off: clicks and drags land where the pointer is.".into()
+                };
+            }
+            Action::Parameters => {
+                self.dialog = Some(Dialog::Parameters {
+                    snap: self.prefs.snap,
+                    grid: self.prefs.grid,
+                });
+            }
             Action::Layers => self.set_layers_open(!self.show_layers),
             Action::ToggleAutoWire => {
                 self.prefs.auto_wire = !self.prefs.auto_wire;
@@ -3195,6 +3231,7 @@ impl App {
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
             Dialog::GoToPage { .. } => "Go to page",
+            Dialog::Parameters { .. } => "Parameters",
             Dialog::Text(..) => "Text",
             Dialog::Comment(..) => "Comment",
             Dialog::BoxPin { .. } => "Connection point",
@@ -5009,6 +5046,25 @@ impl App {
                                 level_separator: level_separator.clone(),
                             };
                             then = Some(Box::new(move |app: &mut App| app.ask(Pending::Marking(options))));
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Parameters { snap, grid } => {
+                    egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
+                        ui.label("Snap step (mm)");
+                        ui.add(egui::DragValue::new(snap).speed(0.1).range(0.1..=100.0));
+                        ui.end_row();
+                        ui.label("Grid spacing (mm)");
+                        ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
+                        ui.end_row();
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            self.set_parameters(*snap, *grid);
                             keep = false;
                         }
                         if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -7630,12 +7686,13 @@ impl eframe::App for App {
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
                 self.ed.auto_wire = self.prefs.auto_wire;
                 self.ed.layers = self.prefs.layers.clone();
+                self.ed.grid_step = self.prefs.grid;
                 canvas::show(
                     ui,
                     open,
                     &mut self.ed,
                     self.prefs.show_grid,
-                    self.prefs.snap,
+                    self.prefs.snap_step(),
                     keyboard_edits,
                 );
                 let held = open
@@ -11447,6 +11504,38 @@ mod nudge_tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.dir, first, "not joined while the Open waits");
         assert!(open.dirty, "nothing was saved without asking");
+    }
+
+    /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and
+    /// grid spacing it can use, which the canvas then draws and snaps with (#2030).
+    #[test]
+    fn snap_toggle_and_parameters_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.snap_on);
+        app.run(Action::ToggleSnap);
+        assert!(!app.prefs.snap_on);
+        assert_eq!(app.prefs.snap_step(), 0.0);
+        app.run(Action::ToggleSnap);
+        assert!(app.prefs.snap_on);
+        app.run(Action::Parameters);
+        assert!(matches!(app.dialog, Some(Dialog::Parameters { .. })));
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Parameters { .. })),
+            "the dialog draws"
+        );
+        app.dialog = None;
+        app.set_parameters(1.0, 10.0);
+        assert_eq!((app.prefs.snap, app.prefs.grid), (1.0, 10.0));
+        app.set_parameters(0.0, 1e9);
+        assert_eq!(
+            (app.prefs.snap, app.prefs.grid),
+            (1.0, 10.0),
+            "unusable values are not taken"
+        );
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
     }
 
     /// View > Go to page opens the page with the number typed, else the first one whose title

@@ -113,9 +113,15 @@ their groups are:
   Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
-- **Pages**: Pages (also Move page up or down, Previous and Next page), Panels (Panel layout,
-  Door layout, Arrange devices, Copy and Delete panel layout).
-- **View**: Zoom, Show (Grid, Layers), Appearance (Layout, Dark mode), Assistant.
+- **Pages**: Pages (also Move page up or down), Panels (Panel layout, Door layout, Arrange
+  devices, Copy and Delete panel layout).
+- **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
+  Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Parameters), Show (Layers), Appearance
+  (Layout, Dark mode), Assistant. **Zoom to area** fits the view to a rectangle dragged on the
+  page; **Pan** makes a left-button drag move the view until Escape. **Snap** and the grid
+  spacing and snap step set in **Parameters** are kept in the preferences. **Go to page** asks for
+  a page number or a part of a page title and opens the page with that number, else the first
+  page whose title holds the text (case does not matter).
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
 - **Library**: Library, Symbols (also Import symbols).

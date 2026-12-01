@@ -93,9 +93,6 @@ the schematic behind it.
 - **Move page up**: swap this page's number with the one before.
 - **Move page down**: swap this page's number with the one after.
 - ---
-- **Previous page**: open the page before this one.
-- **Next page**: open the page after this one.
-- ---
 - **Delete page**: delete this page (asks first).
 - ---
 - **Panel layout**: add a cabinet panel layout: a 600 x 800 mm mounting plate with wire ducts and DIN rails.
@@ -104,11 +101,28 @@ the schematic behind it.
 
 ### View
 
+Navigation:
+
+- **Previous page**: open the page before this one.
+- **Next page**: open the page after this one.
+- **Go to page**: open a page by its number or a part of its title. The number is matched first (case does not matter), then the first page whose title holds the text; when none does, the dialog stays open and says so.
+- ---
+
+Zoom:
+
+- **Zoom to area**: drag a rectangle round the part of the page to show; the view fits it and the tool ends. Escape cancels it.
+- **Fit page**: show the whole page.
 - **Zoom in**: show the page larger.
 - **Zoom out**: show the page smaller.
-- **Fit page**: show the whole page.
+- **Pan**: while it is on, a drag with the left button moves the view instead of drawing or selecting; Escape (or picking a tool) ends it. The middle and right buttons pan at any time.
+- ---
+
+Drawing options:
 - ---
 - **Grid**: show or hide the grid.
+- **Snap**: snap clicks and drags to the snap step, or let them land where the pointer is.
+- **Parameters**: set the snap step and the grid spacing (mm), kept in the [preferences](preferences.md).
+- ---
 - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets.
 - **Layout**: switch between the classic toolbars and the ribbon.
 - **Dark mode**: switch between the light and dark interface.

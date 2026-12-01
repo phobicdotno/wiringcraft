@@ -26,6 +26,10 @@ pub struct Prefs {
     pub auto_wire: bool,
     /// Snap step in mm.
     pub snap: f64,
+    /// Clicks and drags snap to the snap step (View > Snap); off, they land where the pointer is.
+    pub snap_on: bool,
+    /// The grid's dot spacing in mm (View > Parameters).
+    pub grid: f64,
     pub recent: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
@@ -95,6 +99,8 @@ impl Default for Prefs {
             show_grid: true,
             auto_wire: true,
             snap: 2.5,
+            snap_on: true,
+            grid: 5.0,
             recent: Vec::new(),
             show_assistant: false,
             show_layers: false,
@@ -319,6 +325,19 @@ pub fn assistant_dir() -> Result<PathBuf, String> {
 /// The largest snap step (mm) taken from prefs.toml.
 const MAX_SNAP: f64 = 100.0;
 
+/// The smallest and largest grid spacing (mm) taken from prefs.toml or the Parameters dialog.
+pub const GRID_LIMITS: (f64, f64) = (0.5, 100.0);
+
+/// Whether a snap step (mm) can be used: above 0 and at most [`MAX_SNAP`].
+pub fn valid_snap(step: f64) -> bool {
+    step.is_finite() && step > 0.0 && step <= MAX_SNAP
+}
+
+/// Whether a grid spacing (mm) can be used: within [`GRID_LIMITS`].
+pub fn valid_grid(step: f64) -> bool {
+    step.is_finite() && step >= GRID_LIMITS.0 && step <= GRID_LIMITS.1
+}
+
 /// The preferences saved as `on_disk` with only the window replaced.
 fn with_window(on_disk: Option<&str>, window: Window) -> Prefs {
     let mut p: Prefs = on_disk.and_then(|t| toml::from_str(t).ok()).unwrap_or_default();
@@ -343,7 +362,15 @@ impl Prefs {
         if !(p.snap.is_finite() && p.snap > 0.0 && p.snap <= MAX_SNAP) {
             p.snap = Self::default().snap;
         }
+        if !valid_grid(p.grid) {
+            p.grid = Self::default().grid;
+        }
         p
+    }
+
+    /// The snap step the canvas uses: the step, or 0 (no snapping) while snap is off.
+    pub fn snap_step(&self) -> f64 {
+        if self.snap_on { self.snap } else { 0.0 }
     }
 
     pub fn save(&self) {
@@ -560,6 +587,26 @@ mod tests {
             assert!(!p.show_grid, "the other settings are kept: {bad}");
         }
         assert_eq!(Prefs::parse("snap = \"x\""), Prefs::default());
+    }
+
+    /// Snap on or off and the grid spacing are kept; a grid spacing the canvas cannot draw
+    /// goes back to the default, and snap off means no snapping (#2030).
+    #[test]
+    fn snap_on_off_and_the_grid_spacing_are_kept() {
+        let d = Prefs::default();
+        assert!(d.snap_on);
+        assert_eq!(d.grid, 5.0);
+        assert_eq!(d.snap_step(), 2.5);
+        let p = Prefs::parse("snap_on = false\ngrid = 10.0\nsnap = 1.0");
+        assert!(!p.snap_on);
+        assert_eq!(p.grid, 10.0);
+        assert_eq!(p.snap_step(), 0.0, "snap off: no step");
+        let back = Prefs::parse(&toml::to_string_pretty(&p).unwrap());
+        assert_eq!(back, p);
+        for bad in ["grid = 0.0", "grid = -1.0", "grid = nan", "grid = 1e9"] {
+            assert_eq!(Prefs::parse(bad).grid, 5.0, "{bad}");
+        }
+        assert!(valid_snap(0.5) && !valid_snap(0.0) && !valid_snap(f64::NAN));
     }
 
     #[test]

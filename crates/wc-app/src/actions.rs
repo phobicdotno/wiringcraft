@@ -73,6 +73,10 @@ pub enum Action {
     /// View > Pan: the primary button pans until Escape.
     PanTool,
     ToggleGrid,
+    /// View > Snap: clicks and drags snap to the snap step, or not.
+    ToggleSnap,
+    /// View > Parameters: the snap step, the grid spacing and the object snap kinds.
+    Parameters,
     Layers,
     ToggleAutoWire,
     LibraryStatus,
@@ -226,6 +230,8 @@ impl Action {
         Action::ZoomArea,
         Action::PanTool,
         Action::ToggleGrid,
+        Action::ToggleSnap,
+        Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
         Action::LibraryStatus,
@@ -587,6 +593,18 @@ impl Action {
                 "",
             ),
             Action::ToggleGrid => i("Grid", "Show or hide the grid", Icon::Grid, "G"),
+            Action::ToggleSnap => i(
+                "Snap",
+                "Snap clicks and drags to the snap step (set in Parameters), or let them land where the pointer is",
+                Icon::Grid,
+                "",
+            ),
+            Action::Parameters => i(
+                "Parameters",
+                "Set the snap step, the grid spacing and what object snap catches",
+                Icon::Properties,
+                "",
+            ),
             Action::Layers => i(
                 "Layers",
                 "Show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets on the canvas",
@@ -996,7 +1014,11 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::PanTool,
                 ],
             ),
-            ("Show", &[Action::ToggleGrid, Action::Layers]),
+            (
+                "Drawing options",
+                &[Action::ToggleGrid, Action::ToggleSnap, Action::Parameters],
+            ),
+            ("Show", &[Action::Layers]),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
             ("Assistant", &[Action::Assistant]),
         ],

@@ -173,6 +173,8 @@ pub struct Editor {
     /// The zoom-to-area rectangle being dragged: where it started and where the pointer is
     /// (page mm).
     pub zoom_area: Option<(Point, Point)>,
+    /// The grid's dot spacing in mm (the app sets it from the preferences).
+    pub grid_step: f64,
 }
 
 impl Default for Editor {
@@ -217,6 +219,7 @@ impl Default for Editor {
             menu_action: None,
             view_tool: None,
             zoom_area: None,
+            grid_step: 5.0,
         }
     }
 }
@@ -1083,7 +1086,8 @@ pub fn show(
     if show_grid {
         // Minor dots on the snap-sized grid, with a small cross every 50 mm. Only the part of
         // the sheet that is on screen is drawn.
-        let step = if xf.len(5.0) >= 8.0 { 5.0 } else { 10.0 };
+        let g = if ed.grid_step > 0.0 { ed.grid_step } else { 5.0 };
+        let step = if xf.len(g) >= 8.0 { g } else { g * 2.0 };
         if xf.len(step) >= 6.0 {
             let vis = paper.intersect(rect);
             let lo = xf.mm(vis.min);
@@ -4945,6 +4949,44 @@ mod tests {
         painted(ctx, o, ed, t, vec![egui::Event::PointerMoved(pos)]);
         painted(ctx, o, ed, t + 0.01, vec![button(true)]);
         painted(ctx, o, ed, t + 0.02, vec![button(false)]);
+    }
+
+    /// The grid is drawn at the spacing set in View > Parameters (#2030).
+    #[test]
+    fn the_grid_is_drawn_at_the_spacing_set() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let colour = crate::theme::Theme::of(&ctx).grid;
+        let dots = |o: &mut Open, ed: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, true, 1.0, true));
+            });
+            out.shapes
+                .iter()
+                .filter(|c| matches!(&c.shape, EShape::Circle(c) if c.fill == colour))
+                .count()
+        };
+        dots(&mut o, &mut ed);
+        ed.view = View {
+            zoom: 4.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        let five = dots(&mut o, &mut ed);
+        ed.grid_step = 10.0;
+        let ten = dots(&mut o, &mut ed);
+        assert!(five > 0 && ten > 0, "{five} {ten}");
+        assert!(
+            ten * 3 < five,
+            "a 10 mm grid has about a quarter of the dots: {ten} vs {five}"
+        );
     }
 
     /// Press the primary button at `from`, drag to `to` over a few frames and release there.
