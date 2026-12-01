@@ -153,7 +153,7 @@ gives the details.
 | `wago` | the WAGO configurator list back (written by `export wago-configurator`): articles and accessories onto terminals and strips |
 | `archive` | the open-format parts of another tool's project archive (PDF, DXF, AutomationML, PLC lists, KiCad, CSV) |
 | `page-dxf` | a DXF drawing onto a page as graphics; blocks named like library symbols become symbols |
-| `page-dwg` | a DWG drawing onto a page, read by WiringCraft's own DWG reader (AutoCAD 2004 to 2018); a file it refuses is converted to DXF by an installed converter (ODA File Converter, `dwg2dxf`, or the command in `WIRINGCRAFT_DWG2DXF` with `{in}` and `{out}`) |
+| `page-dwg` | a DWG drawing onto a page, read by WiringCraft's own DWG reader (AutoCAD 2000 to 2018); a file it refuses is converted to DXF by an installed converter (ODA File Converter, `dwg2dxf`, or the command in `WIRINGCRAFT_DWG2DXF` with `{in}` and `{out}`) |
 | `pdf` | PDF pages as trace graphics on new pages (vector content; scanned pages have none) |
 | `aml` | AutomationML (CAEX) devices, properties and connections, laid out as overview pages |
 | `eplan` | an Eplan Electric P8 project (.elk, its .edb folder, or a zip of it): pages as drawn, plus overview pages |

@@ -225,7 +225,8 @@ pub fn check_with_unreadable(
     // or one terminal number of a strip on two terminals of any symbol. Terminals tagged with
     // only their strip (`-X1`) are numbered one by one, so each is its own terminal. Contacts
     // may repeat (a relay has several). An overview page (line diagram) shows devices again on
-    // purpose, so its symbols do not count here.
+    // purpose, so its symbols do not count here, and neither do standalone symbols without
+    // connection points (outlines and pin-less black boxes).
     let terminals = wc_core::project::terminal_numbers(p, role);
     // What a tag is drawn as: its coil, a numbered terminal (the tag is the strip with the
     // number), or a symbol, by id. Kept apart so that no symbol id can pass for the others.
@@ -264,6 +265,13 @@ pub fn check_with_unreadable(
                     seen.entry(key).or_default().push((page, &s.id));
                 }
                 Some(SymbolRole::Standalone) if !page.overview => {
+                    // A symbol without connection points (a pin-less black box or outline) is a
+                    // picture of its device, not a use of it, so it may be drawn any number of
+                    // times (#2025). A role is only known for a symbol in the library, so one
+                    // missing from it never gets here (it has its own error).
+                    if i.symbols.get(&s.symbol).is_some_and(|sym| sym.pins.is_empty()) {
+                        continue;
+                    }
                     seen.entry((tag.clone(), DrawnAs::Symbol(s.symbol.clone())))
                         .or_default()
                         .push((page, &s.id));
@@ -391,12 +399,32 @@ pub fn check_with_unreadable(
                     out.push(at(page, &s.id, Severity::Warning, format!("contact {tag} has no coil")))
                 }
                 (Some(SymbolRole::Interruption), Some(tag)) if !partnered(page, tag) => {
-                    out.push(at(
-                        page,
-                        &s.id,
-                        Severity::Warning,
-                        format!("interruption point {tag} has no partner"),
-                    ));
+                    // A schematic point whose only copies are on overview pages says where they
+                    // are: an imported link arrow may point from a schematic to a line diagram.
+                    let elsewhere: Vec<&str> = if page.overview {
+                        Vec::new()
+                    } else {
+                        let mut numbers: Vec<&str> = Vec::new();
+                        for pg in p.pages.iter().filter(|pg| pg.overview) {
+                            let has = pg.symbols.iter().any(|o| {
+                                o.tag.as_ref() == Some(tag) && role(&o.symbol) == Some(SymbolRole::Interruption)
+                            });
+                            if has && !numbers.contains(&pg.number.as_str()) {
+                                numbers.push(&pg.number);
+                            }
+                        }
+                        numbers
+                    };
+                    let message = if elsewhere.is_empty() {
+                        format!("interruption point {tag} has no partner")
+                    } else {
+                        let word = if elsewhere.len() == 1 { "page" } else { "pages" };
+                        format!(
+                            "interruption point {tag} has no partner on a schematic page, only on overview {word} {}",
+                            elsewhere.join(", ")
+                        )
+                    };
+                    out.push(at(page, &s.id, Severity::Warning, message));
                 }
                 (Some(SymbolRole::Interruption), None) => out.push(at(
                     page,
@@ -619,7 +647,7 @@ pub fn check_with_unreadable(
     }
 
     // Panel layouts: rails and ducts sticking out of the plate, and devices covering each
-    // other, sticking out of the plate, or whose tag is no longer in the project. Outlines that
+    // other or a wire duct, sticking out of the plate, or whose tag is no longer in the project. Outlines that
     // only touch do not overlap. A tag is in the project when it is drawn on a page or listed in
     // the devices file; unlike `all_tags`, a tag drawn only as interruption points still counts,
     // so its plate entry is not called stale.
@@ -631,7 +659,11 @@ pub fn check_with_unreadable(
             item: None,
             message: format!("panel {}: {message}", panel.name),
         };
-        let eps = 1e-6;
+        // Two outlines cover each other; outlines that only touch do not.
+        let overlap = |min: Point, max: Point, omin: Point, omax: Point| {
+            let eps = 1e-6;
+            min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps
+        };
         let devices: Vec<(&DeviceTag, Point, Point)> = panel
             .items
             .iter()
@@ -663,6 +695,29 @@ pub fn check_with_unreadable(
                 out.push(warn(format!("{what} sticks out of the plate")));
             }
         }
+        // A rail under a wire duct: the devices clipped there would sit in the duct. Rails and
+        // ducts numbered as `panel show` numbers them.
+        let numbered = |rails: bool| {
+            panel
+                .items
+                .iter()
+                .filter(move |it| match it {
+                    wc_core::panel::PanelItem::Rail { .. } => rails,
+                    wc_core::panel::PanelItem::Duct { .. } => !rails,
+                    wc_core::panel::PanelItem::Device { .. } => false,
+                })
+                .enumerate()
+                .map(|(n, it)| (n + 1, it.bounds()))
+        };
+        for (r, (min, max)) in numbered(true) {
+            for (d, (omin, omax)) in numbered(false) {
+                if overlap(min, max, omin, omax) {
+                    out.push(warn(format!(
+                        "rail {r} runs under duct {d}; move the rail or the duct so that they do not cover each other"
+                    )));
+                }
+            }
+        }
         for (n, (tag, min, max)) in devices.iter().enumerate() {
             if !index.contains_key(*tag) && !p.devices.contains_key(*tag) {
                 out.push(warn(format!("{tag} is on the plate but no longer in the project")));
@@ -685,8 +740,23 @@ pub fn check_with_unreadable(
                 out.push(warn(format!("{tag} sticks out of the plate")));
             }
             for (other, omin, omax) in &devices[n + 1..] {
-                if min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps {
+                if overlap(*min, *max, *omin, *omax) {
                     out.push(warn(format!("{tag} and {other} overlap")));
+                }
+            }
+            // A device over a wire duct blocks its cover: ducts numbered as `panel show`
+            // numbers them.
+            let ducts = panel
+                .items
+                .iter()
+                .filter(|it| matches!(it, wc_core::panel::PanelItem::Duct { .. }));
+            for (d, duct) in ducts.enumerate() {
+                let (omin, omax) = duct.bounds();
+                if overlap(*min, *max, omin, omax) {
+                    out.push(warn(format!(
+                        "{tag} covers duct {}; move it off the duct, whose cover must come off to wire it",
+                        d + 1
+                    )));
                 }
             }
         }

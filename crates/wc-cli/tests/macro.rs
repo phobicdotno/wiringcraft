@@ -1595,6 +1595,70 @@ fn joined_copies_get_a_wire_between_their_rails() -> TestResult {
     Ok(())
 }
 
+/// `--join-down` runs the rails a control rung draws down its sides through a page column: a
+/// wire from each copy's bottom edge to the copy below.
+#[test]
+fn copies_joined_down_get_a_wire_to_the_copy_below() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("p");
+    let status = Command::new(env!("CARGO_BIN_EXE_wiringcraft-cli"))
+        .arg("new")
+        .arg(&dir)
+        .arg("--no-git")
+        .status()?;
+    assert!(status.success());
+    let lib = tmp.path().join("lib");
+    std::fs::create_dir_all(lib.join("macros"))?;
+    std::fs::write(
+        lib.join("macros/rung.json"),
+        r#"{
+  "name": "Rung",
+  "wires": [
+    {"id": "w1", "from": {"at": {"x": 0.0, "y": 0.0}}, "to": {"at": {"x": 0.0, "y": 40.0}}},
+    {"id": "w2", "from": {"at": {"x": 300.0, "y": 0.0}}, "to": {"at": {"x": 300.0, "y": 40.0}}},
+    {"id": "w3", "from": {"at": {"x": 0.0, "y": 20.0}}, "to": {"at": {"x": 300.0, "y": 20.0}}}
+  ]
+}"#,
+    )?;
+    wiringcraft(&dir, &["lib", "add", "mine", "folder", lib.to_str().ok_or("path")?])?;
+    let table = tmp.path().join("rungs.csv");
+    std::fs::write(&table, "macro\nrung\nrung\nrung\n")?;
+    let table = table.to_str().ok_or("path")?;
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table, "--join-down"])?;
+    assert!(
+        out.ends_with("3 copies of Rung on 1 page\njoined down by 4 wires, 0 rails carried over a page break\n"),
+        "{out}"
+    );
+    let p = wc_core::store::load(&dir)?;
+    let id = out.lines().next().ok_or("no page")?;
+    assert_eq!(p.page(id).ok_or("page")?.wires.len(), 3 * 3 + 4);
+    // Without it nothing is joined, and nothing is said of it.
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", table])?;
+    assert!(!out.contains("joined"), "{out}");
+    // A column that runs on to the next page goes on through interruption points, which must
+    // be in a library then.
+    let many = tmp.path().join("many.csv");
+    std::fs::write(&many, format!("macro\n{}", "rung\n".repeat(12)))?;
+    let many = many.to_str().ok_or("path")?;
+    let Err(err) = wiringcraft(&dir, &["macro", "generate", "rung", "--table", many, "--join-down"]) else {
+        return Err("generated without an interruption point".into());
+    };
+    assert!(err.contains("wc.interruption"), "{err}");
+    let interruption = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../library/symbols/wc.interruption.json");
+    std::fs::create_dir_all(lib.join("symbols"))?;
+    std::fs::copy(interruption, lib.join("symbols/wc.interruption.json"))?;
+    let out = wiringcraft(&dir, &["macro", "generate", "rung", "--table", many, "--join-down"])?;
+    let pages = out.lines().next().ok_or("no pages")?.split_whitespace().count();
+    assert!(pages > 1, "{out}");
+    assert!(
+        out.ends_with(&format!("{} rails carried over a page break\n", 2 * (pages - 1))),
+        "{out}"
+    );
+    let p = wc_core::store::load(&dir)?;
+    assert!(p.lock.symbols.contains_key("wc.interruption"));
+    Ok(())
+}
+
 /// `macro save` makes a project macro of a page, which places its items where they were on
 /// another page (#1912).
 #[test]

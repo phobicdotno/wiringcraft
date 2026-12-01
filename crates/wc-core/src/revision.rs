@@ -221,7 +221,8 @@ impl RevisionCloud {
 }
 
 /// A revision letter as kept: a no-break space and a soft hyphen become a plain space and
-/// hyphen (the PDF prints them alike, so two letters never read alike), then as [`field`].
+/// hyphen (the PDF prints a no-break space like a space and leaves a soft hyphen out, so two
+/// letters could read alike), then as [`field`].
 fn plain_letter(s: &str) -> String {
     let plain: String = s
         .chars()
@@ -235,8 +236,8 @@ fn plain_letter(s: &str) -> String {
 }
 
 /// Whether the PDF prints a revision letter so that it reads apart from every other letter:
-/// only characters Helvetica prints as themselves (WinAnsi), and no no-break space or soft
-/// hyphen, which print like a space and a hyphen. Cyrillic and Greek print too (with the
+/// only characters Helvetica prints as themselves (WinAnsi), and no no-break space, which prints
+/// like a space, or soft hyphen, which it leaves out. Cyrillic and Greek print too (with the
 /// embedded Inter), but their А, В, Е, Ο ... read like Latin letters, so they are refused here.
 pub fn letter_prints(letter: &str) -> bool {
     letter

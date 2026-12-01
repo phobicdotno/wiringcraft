@@ -509,10 +509,13 @@ pub enum Kind {
     PanelDevices,
     /// How much heat the devices on each panel layout give off ([`power_loss_list`]).
     PowerLoss,
+    /// The DIN rails and wire ducts to cut for the panel layouts, with totals
+    /// ([`mounting_list`]).
+    Mounting,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Contents,
         Kind::Parts,
         Kind::Devices,
@@ -529,15 +532,16 @@ impl Kind {
         Kind::RailFill,
         Kind::PanelDevices,
         Kind::PowerLoss,
+        Kind::Mounting,
     ];
 
     /// Whether the PDF prints this report when it is not named: every report but the cut list,
     /// which is for the workshop rather than the drawings, and the duct fill, rail fill, panel
-    /// devices and power loss, which are for planning the panel.
+    /// devices, power loss and mounting material, which are for planning the panel.
     pub fn printed_unnamed(self) -> bool {
         !matches!(
             self,
-            Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PanelDevices | Kind::PowerLoss
+            Kind::CutList | Kind::DuctFill | Kind::RailFill | Kind::PanelDevices | Kind::PowerLoss | Kind::Mounting
         )
     }
 
@@ -559,6 +563,7 @@ impl Kind {
             Kind::RailFill => "rail-fill",
             Kind::PanelDevices => "panel-devices",
             Kind::PowerLoss => "power-loss",
+            Kind::Mounting => "mounting",
         }
     }
 
@@ -581,6 +586,7 @@ impl Kind {
             Kind::RailFill => "Rail fill",
             Kind::PanelDevices => "Panel devices",
             Kind::PowerLoss => "Power loss",
+            Kind::Mounting => "Mounting material",
         }
     }
 
@@ -790,6 +796,7 @@ pub fn build_builtin(kind: Kind, i: &Inputs<'_>) -> Table {
         Kind::RailFill => rail_fill_list(i),
         Kind::PanelDevices => panel_device_list(i),
         Kind::PowerLoss => power_loss_list(i),
+        Kind::Mounting => mounting_list(i),
     }
 }
 
@@ -1292,8 +1299,96 @@ pub fn rail_fill_list(i: &Inputs<'_>) -> Table {
     t
 }
 
+/// Mounting material: each DIN rail and wire duct on the panel layouts, numbered per panel and
+/// kind as `panel show` and the duct fill number them, with its length and width in mm (a
+/// duct's length is its longer side), which way it runs (`across` or `down` the plate) and where
+/// it goes on the plate (`x,y` in whole mm from the plate's top-left corner: a rail's left end
+/// on its centre line, a duct's top-left corner), then `Total` rows: the length of all DIN rails, and of all ducts of each width,
+/// narrowest first, to order, cut and mount them.
+pub fn mounting_list(i: &Inputs<'_>) -> Table {
+    let mut t = Table::new(
+        "Mounting material",
+        &["Panel", "Item", "No", "Length", "Width", "Runs", "At"],
+    );
+    let at = |item: &wc_core::panel::PanelItem| {
+        let (min, max) = item.bounds();
+        let y = match item {
+            wc_core::panel::PanelItem::Rail { .. } => (min.y + max.y) / 2.0,
+            _ => min.y,
+        };
+        format!("{:.0},{:.0}", min.x, y)
+    };
+    let mut rails = 0.0;
+    // Duct length by width in whole mm, as the rows show it, so that a total adds up the rows
+    // that show its width.
+    let mut ducts: BTreeMap<i64, f64> = BTreeMap::new();
+    for panel in &i.project.panels {
+        let (mut rail_no, mut duct_no) = (0, 0);
+        for item in &panel.items {
+            match item {
+                wc_core::panel::PanelItem::Rail { length, .. } => {
+                    rail_no += 1;
+                    rails += length.abs();
+                    t.rows.push(vec![
+                        panel.name.clone(),
+                        "DIN rail".into(),
+                        rail_no.to_string(),
+                        format!("{:.0}", length.abs()),
+                        format!("{RAIL_WIDTH:.0}"),
+                        "across".into(),
+                        at(item),
+                    ]);
+                }
+                wc_core::panel::PanelItem::Duct { min, max } => {
+                    duct_no += 1;
+                    let (w, h) = ((max.x - min.x).abs(), (max.y - min.y).abs());
+                    let (length, width) = (w.max(h), w.min(h).round() as i64);
+                    *ducts.entry(width).or_default() += length;
+                    t.rows.push(vec![
+                        panel.name.clone(),
+                        "Duct".into(),
+                        duct_no.to_string(),
+                        format!("{length:.0}"),
+                        width.to_string(),
+                        if h > w { "down" } else { "across" }.into(),
+                        at(item),
+                    ]);
+                }
+                wc_core::panel::PanelItem::Device { .. } => {}
+            }
+        }
+    }
+    if rails > 0.0 {
+        t.rows.push(vec![
+            "Total".into(),
+            "DIN rail".into(),
+            String::new(),
+            format!("{rails:.0}"),
+            format!("{RAIL_WIDTH:.0}"),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    for (width, length) in ducts {
+        t.rows.push(vec![
+            "Total".into(),
+            "Duct".into(),
+            String::new(),
+            format!("{length:.0}"),
+            width.to_string(),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    t
+}
+
+/// The width in mm of the DIN rails on a panel layout (TS 35).
+const RAIL_WIDTH: f64 = 35.0;
+
 /// Panel devices: each device on each panel layout, in the layout's order, with its main part's
-/// maker and order number, its size on the plate as turned there, and the rail it is clipped onto
+/// maker and order number, its size on the plate as turned there, its depth out of the plate (from
+/// the part, [`wc_core::panel::part_depth`]; empty when it gives none), and the rail it is clipped onto
 /// (numbered as `panel show` numbers rails; empty when on none), for building the cabinet.
 pub fn panel_device_list(i: &Inputs<'_>) -> Table {
     let mut t = Table::new(
@@ -1305,6 +1400,7 @@ pub fn panel_device_list(i: &Inputs<'_>) -> Table {
             "Order number",
             "Width",
             "Height",
+            "Depth",
             "Rail",
         ],
     );
@@ -1339,6 +1435,7 @@ pub fn panel_device_list(i: &Inputs<'_>) -> Table {
                 part.map(|p| p.order_number.clone()).unwrap_or_default(),
                 mm(b.x - a.x),
                 mm(b.y - a.y),
+                part.and_then(wc_core::panel::part_depth).map(mm).unwrap_or_default(),
                 rail_of.get(tag).map(ToString::to_string).unwrap_or_default(),
             ]);
         }

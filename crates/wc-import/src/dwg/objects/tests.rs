@@ -228,7 +228,7 @@ impl Obj {
 
     fn text(&mut self, s: &str) -> &mut Self {
         match self.version {
-            Version::R2004 => {
+            Version::R2000 | Version::R2004 => {
                 self.data.t8(s);
             }
             _ => {
@@ -257,7 +257,7 @@ impl Obj {
     fn encode(&self) -> Vec<u8> {
         let mut w = W::default();
         match self.version {
-            Version::R2004 | Version::R2007 => {
+            Version::R2000 | Version::R2004 | Version::R2007 => {
                 w.bs(self.kind);
                 let rl_at = w.0.len();
                 w.rl(0).h(0, self.handle).append(&self.data);
@@ -306,7 +306,11 @@ fn entry(v: Version, kind: u16, handle: u64, name: &str) -> Obj {
 /// A table entry's common data and name, nothing after it.
 fn named(v: Version, kind: u16, handle: u64, name: &str) -> Obj {
     let mut o = Obj::new(v, kind, handle);
-    o.data.bs(0).bl(0).b(true);
+    o.data.bs(0).bl(0);
+    // No extension dictionary flag up to 2000 (its handle is always there).
+    if v >= Version::R2004 {
+        o.data.b(true);
+    }
     // Data in the data store, from 2013 on.
     if v >= Version::R2013 {
         o.data.b(false);
@@ -350,7 +354,7 @@ fn entity(v: Version, kind: u16, handle: u64, h: Head) -> Obj {
         d.bs(3).h(5, 0x99).rc(1).rc(2).rc(3).bs(0);
         d.b(true);
         match v {
-            Version::R2004 | Version::R2007 => d.rl(2),
+            Version::R2000 | Version::R2004 | Version::R2007 => d.rl(2),
             _ => d.bll(2),
         };
         d.rc(0xAB).rc(0xCD);
@@ -358,12 +362,18 @@ fn entity(v: Version, kind: u16, handle: u64, h: Head) -> Obj {
         d.bs(0).b(false);
     }
     d.bb(if h.owner.is_some() { 0 } else { 2 });
+    // Up to 2000 the flag after the reactors says the previous and next entity handles are left
+    // out (written with the extras); from 2004 on it says the extension dictionary is.
     d.bl(u32::from(h.extras)).b(!h.extras);
+    let r2000 = v == Version::R2000;
     // Data in the data store, from 2013 on: set with the extras.
     if v >= Version::R2013 {
         d.b(h.extras);
     }
-    if h.extras {
+    if h.extras && r2000 {
+        // Only a colour index up to 2000.
+        d.bs(7);
+    } else if h.extras {
         let book = if h.book { 0x4000 } else { 0 };
         d.bs(0x8000 | book | 0x2000 | 7).bl(0x00FF_0000).bl(0x0200_0080);
     } else {
@@ -373,7 +383,7 @@ fn entity(v: Version, kind: u16, handle: u64, h: Head) -> Obj {
         .bb(if h.extras { 3 } else { 0 })
         .bb(if h.extras { 3 } else { 0 });
     // Material and shadow flags from 2007 on, visual styles from 2010 on.
-    if v != Version::R2004 {
+    if v >= Version::R2007 {
         d.bb(if h.extras { 3 } else { 0 }).rc(h.shadow);
     }
     if v >= Version::R2010 {
@@ -385,16 +395,19 @@ fn entity(v: Version, kind: u16, handle: u64, h: Head) -> Obj {
         hs.h(4, owner);
     }
     if h.extras {
-        // A reactor, the extension dictionary and the colour-book colour.
+        // A reactor, the extension dictionary and the colour-book colour (from 2004 on), or
+        // up to 2000 the previous and next entity.
         hs.h(4, 0x77).h(3, 0x78);
-        if h.book {
+        if r2000 {
+            hs.h(6, 0x7A).h(6, 0x7B);
+        } else if h.book {
             hs.h(5, 0x79);
         }
         // The layer as an offset back from the entity's own handle.
         hs.h(0xC, handle - h.layer);
         // Linetype, material (from 2007 on) and plot style, then a visual style (2010).
         hs.h(5, 0x14);
-        if v != Version::R2004 {
+        if v >= Version::R2007 {
             hs.h(5, 0x17);
         }
         hs.h(5, 0x15);
@@ -402,6 +415,10 @@ fn entity(v: Version, kind: u16, handle: u64, h: Head) -> Obj {
             hs.h(5, 0x16);
         }
     } else {
+        // The extension dictionary is always there up to 2000.
+        if r2000 {
+            hs.h(3, 0);
+        }
         hs.h(5, h.layer);
     }
     o
@@ -466,7 +483,7 @@ fn attrib(v: Version, kind: u16, handle: u64, h: Head, at: (f64, f64), value: &s
     o.text(tag);
     o.data.bs(0).rc(flags);
     // The lock position flag, from 2007 on.
-    if v != Version::R2004 {
+    if v >= Version::R2007 {
         o.data.b(false);
     }
     if kind == 3 {
@@ -591,25 +608,29 @@ fn sample(v: Version) -> Vec<Obj> {
         .bd(0.0)
         .bd3((0.0, 0.0, 1.0))
         .b(true);
-    i.data.bl(2);
+    // The attributes' count from 2004 on; up to 2000 the first and last attribute follow the
+    // block in the handles.
+    if v >= Version::R2004 {
+        i.data.bl(2);
+    }
     i.handles.h(5, RELAY_H);
     objs.push(i);
     objs.push(attrib(v, 2, 0x51, head(Some(0x50)), (100.0, 58.0), "-K1", "TAG", 0));
     objs.push(attrib(v, 2, 0x52, head(Some(0x50)), (100.0, 60.0), "secret", "NOTE", 1));
     let mut pl = entity(v, 15, 0x53, model);
-    pl.data
-        .bs(0)
-        .bs(0)
-        .bd(0.0)
-        .bd(0.0)
-        .bt(0.0)
-        .bd(0.0)
-        .be((0.0, 0.0, 1.0))
-        .bl(3);
-    // The polyline lists its vertices in another order than their handles.
-    pl.handles.h(4, 0x54).h(4, 0x56).h(4, 0x55).h(3, 0x57);
+    pl.data.bs(0).bs(0).bd(0.0).bd(0.0).bt(0.0).bd(0.0).be((0.0, 0.0, 1.0));
+    // From 2004 on the polyline lists its vertices, here in another order than their handles.
+    // Up to 2000 it names only its first and last, and they are taken in handle order.
+    let corners = if v >= Version::R2004 {
+        pl.data.bl(3);
+        pl.handles.h(4, 0x54).h(4, 0x56).h(4, 0x55).h(3, 0x57);
+        [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0)]
+    } else {
+        pl.handles.h(4, 0x54).h(4, 0x56).h(3, 0x57);
+        [(0.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    };
     objs.push(pl);
-    for (n, (x, y)) in [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0)].into_iter().enumerate() {
+    for (n, (x, y)) in corners.into_iter().enumerate() {
         let mut vx = entity(v, 10, 0x54 + n as u64, head(Some(0x53)));
         vx.data.rc(0).bd3((x, y, 0.0)).bd(0.0).bd(0.0).bd(0.0);
         objs.push(vx);
@@ -617,8 +638,13 @@ fn sample(v: Version) -> Vec<Obj> {
     objs.push(entity(v, 6, 0x57, head(Some(0x53))));
     // A closed 3D polyline of three vertices, listed in handle order.
     let mut p3 = entity(v, 16, 0x60, model);
-    p3.data.rc(0).rc(1).bl(3);
-    p3.handles.h(4, 0x61).h(4, 0x62).h(4, 0x63).h(3, 0x64);
+    p3.data.rc(0).rc(1);
+    if v >= Version::R2004 {
+        p3.data.bl(3);
+        p3.handles.h(4, 0x61).h(4, 0x62).h(4, 0x63).h(3, 0x64);
+    } else {
+        p3.handles.h(4, 0x61).h(4, 0x63).h(3, 0x64);
+    }
     objs.push(p3);
     for (n, (x, y)) in [(50.0, 0.0), (60.0, 0.0), (60.0, 5.0)].into_iter().enumerate() {
         let mut vx = entity(v, 11, 0x61 + n as u64, head(Some(0x60)));
@@ -633,7 +659,7 @@ fn sample(v: Version) -> Vec<Obj> {
         .bd3((1.0, 0.0, 0.0))
         .bd(50.0);
     // The reference rectangle's height, from 2007 on.
-    if v != Version::R2004 {
+    if v >= Version::R2007 {
         m.data.bd(10.0);
     }
     m.data.bd(2.5).bs(5).bs(1).bd(0.0).bd(0.0);
@@ -828,6 +854,13 @@ fn a_2010_drawing_gives_its_blocks_and_model_space() -> TestResult {
 #[test]
 fn a_2007_drawing_gives_its_blocks_and_model_space() -> TestResult {
     let v = Version::R2007;
+    check_sample(&drawing(&sections(v, &sample(v), &[]))?);
+    Ok(())
+}
+
+#[test]
+fn a_2000_drawing_gives_its_blocks_and_model_space() -> TestResult {
+    let v = Version::R2000;
     check_sample(&drawing(&sections(v, &sample(v), &[]))?);
     Ok(())
 }
@@ -1533,11 +1566,12 @@ fn block_header(v: Version, handle: u64, name: &str, base: (f64, f64), xref: boo
 fn block_fields(mut o: Obj, base: (f64, f64), xref: bool) -> Obj {
     let v = o.version;
     match v {
-        Version::R2004 => o.data.b(true).bs(0).b(false),
+        Version::R2000 | Version::R2004 => o.data.b(true).bs(0).b(false),
         _ => o.data.bs(0),
     };
     o.data.b(false).b(false).b(xref).b(false).b(false);
-    if !xref {
+    // The owned-object count from 2004 on.
+    if !xref && v >= Version::R2004 {
         o.data.bl(1);
     }
     o.data.bd3((base.0, base.1, 0.0));
@@ -3461,4 +3495,137 @@ fn a_2004_drawing_in_windows_1251_reads_cyrillic() -> TestResult {
         d.warnings
     );
     Ok(())
+}
+
+// ---- AutoCAD 2000 (R15) files, written by hand from the specification (#2028) ----
+
+/// An AutoCAD 2000 classes section: the sentinel, the data's size, each class as number,
+/// version, three names, zombie flag and item class id, a CRC and the closing sentinel.
+fn r2000_classes(classes: &[(u16, &str, u16)]) -> Vec<u8> {
+    let mut d = W::default();
+    for &(number, name, id) in classes {
+        d.bs(number)
+            .bs(0)
+            .t8("ObjectDBX Classes")
+            .t8("AcDbThing")
+            .t8(name)
+            .b(false)
+            .bs(id);
+    }
+    let data = d.bytes();
+    let mut out = super::super::classes::SENTINEL.to_vec();
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    out.extend([0, 0]);
+    out.extend(super::super::classes::SENTINEL.iter().map(|b| !b));
+    out
+}
+
+/// A whole AutoCAD 2000 file: the file header with three section locator records (classes,
+/// object map and a fourth one that is not read), the classes, the objects at absolute
+/// addresses, and the object map.
+fn r2000_file(objs: &[Obj], classes: &[u8]) -> Vec<u8> {
+    let records = 4usize;
+    let header_len = 0x19 + records * 9 + 2 + 16;
+    let classes_at = header_len;
+    let objects_at = classes_at + classes.len();
+    let mut objects = Vec::new();
+    let mut entries = Vec::new();
+    for o in objs {
+        entries.push((o.handle, objects_at + objects.len()));
+        objects.extend(o.encode());
+    }
+    entries.sort();
+    let map = map_bytes(&entries);
+    let map_at = objects_at + objects.len();
+    let mut out = b"AC1015".to_vec();
+    // Five zero bytes, the maintenance release, a 1, the image seeker and two unknown bytes.
+    out.extend([0, 0, 0, 0, 0, 6, 1, 0, 0, 0, 0, 0, 0]);
+    out.extend(30u16.to_le_bytes());
+    out.extend((records as u32).to_le_bytes());
+    for (number, at, size) in [
+        (1u8, classes_at, classes.len()),
+        (2, map_at, map.len()),
+        // The MEASUREMENT record, not read; it points at the start of the file.
+        (4, 0, 4),
+        // A header variables record that is not read either.
+        (0, 0, 0),
+    ] {
+        out.push(number);
+        out.extend((at as u32).to_le_bytes());
+        out.extend((size as u32).to_le_bytes());
+    }
+    out.extend([0, 0]);
+    out.extend(super::super::r2000::HEADER_SENTINEL);
+    out.extend(classes);
+    out.extend(objects);
+    out.extend(map);
+    out
+}
+
+/// The sample drawing written as an AutoCAD 2000 file is read through its file header, and
+/// gives the same blocks and model space as the 2004 one.
+#[test]
+fn a_whole_2000_file_is_read_like_a_2004_one() -> TestResult {
+    let v = Version::R2000;
+    let file = r2000_file(&sample(v), &r2000_classes(&[]));
+    let read = read_sections(&file)?;
+    assert_eq!(read.version, Version::R2000);
+    assert_eq!((read.maint, read.codepage), (6, 30));
+    let ours = drawing(&read)?;
+    check_sample(&ours);
+    let theirs = drawing(&sections(Version::R2004, &sample(Version::R2004), &[]))?;
+    assert_eq!(ours, theirs, "the same drawing as 2004");
+    Ok(())
+}
+
+/// AutoCAD 2000 classes are read until their data ends: a custom entity is counted under its
+/// class's DXF name, a custom object is not.
+#[test]
+fn a_2000_class_section_names_custom_entities() -> TestResult {
+    let v = Version::R2000;
+    let mut objs = sample(v);
+    objs.push(entity(v, 500, 0x70, head(None)));
+    objs.push(Obj::new(v, 501, 0x71));
+    let classes = r2000_classes(&[(500, "WIPEOUT", 0x1F2), (501, "DICTIONARYVAR", 0x1F3)]);
+    let read = read_classes(&classes, v, 6)?;
+    assert_eq!(read.len(), 2);
+    assert!(read[&500].entity && read[&500].dxf_name == "WIPEOUT");
+    assert!(!read[&501].entity);
+    let d = read_drawing(&r2000_file(&objs, &classes))?;
+    assert_eq!(d.skipped.get("WIPEOUT"), Some(&1), "{:?}", d.skipped);
+    // A class with another item class id, or numbered below 500, is a damaged section.
+    for bad in [
+        r2000_classes(&[(500, "WIPEOUT", 0x1F4)]),
+        r2000_classes(&[(499, "WIPEOUT", 0x1F2)]),
+        r2000_classes(&[(500, "WIPEOUT", 0x1F2), (500, "IMAGE", 0x1F2)]),
+    ] {
+        assert!(read_classes(&bad, v, 6).is_err());
+    }
+    Ok(())
+}
+
+/// A damaged AutoCAD 2000 file header gives an error, not a panic.
+#[test]
+fn a_damaged_2000_file_header_is_an_error() {
+    let v = Version::R2000;
+    let file = r2000_file(&sample(v), &r2000_classes(&[]));
+    let message = |bytes: &[u8]| read_sections(bytes).err().map(|e| e.to_string()).unwrap_or_default();
+    // The sentinel after the records.
+    let mut bad = file.clone();
+    bad[0x19 + 4 * 9 + 2] ^= 1;
+    assert!(message(&bad).contains("sentinel"), "{}", message(&bad));
+    // A section past the end of the file.
+    let mut bad = file.clone();
+    bad[0x19 + 9 + 1..0x19 + 9 + 5].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(message(&bad).contains("past the end"), "{}", message(&bad));
+    // Too many records, and a header cut off.
+    let mut bad = file.clone();
+    bad[0x15..0x19].copy_from_slice(&1000u32.to_le_bytes());
+    assert!(message(&bad).contains("1000 sections"), "{}", message(&bad));
+    assert!(message(&file[..0x20]).contains("cut off"));
+    // Every cut of the file gives an error or a drawing, never a panic.
+    for end in (0..file.len()).step_by(7) {
+        let _ = read_drawing(&file[..end]);
+    }
 }

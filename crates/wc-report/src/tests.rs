@@ -1526,23 +1526,36 @@ fn an_interruption_point_repeated_on_an_overview_page_is_not_its_own_partner() {
     let mut overview = Page::new("p9", "9", "Line diagram");
     overview.symbols.push(place("s20", "arrow", 100.0, Some("-L1")));
     p.pages.push(overview);
-    let lonely = |p: &Project| -> Vec<Option<String>> {
+    let lonely = |p: &Project| -> Vec<(Option<String>, String)> {
         check(&Inputs {
             project: p,
             symbols: &s,
             parts: &parts,
         })
         .into_iter()
-        .filter(|f| f.message == "interruption point -L1 has no partner")
-        .map(|f| f.page_id)
+        .filter(|f| f.message.starts_with("interruption point -L1 has no partner"))
+        .map(|f| (f.page_id, f.message))
         .collect()
     };
     assert!(lonely(&p).is_empty(), "on a normal page the two points are partners");
     p.pages[1].overview = true;
+    // The message names the overview page the only copy is on (#2025).
     assert_eq!(
         lonely(&p),
-        vec![Some(p.pages[0].id.clone())],
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner on a schematic page, only on overview page 9".to_string()
+        )],
         "the schematic point has no partner; the overview copy still has the schematic one"
+    );
+    // Without any copy the message stays short.
+    p.pages.truncate(1);
+    assert_eq!(
+        lonely(&p),
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner".to_string()
+        )]
     );
 }
 
@@ -5132,7 +5145,7 @@ fn rows_of_the_wire_cable_terminal_and_plc_lists_link_to_their_page() {
 }
 
 #[test]
-fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() {
+fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the_project() {
     use wc_core::panel::Panel;
     let (mut p, s, parts) = fixture();
     let tag = |t: &str| {
@@ -5157,6 +5170,24 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
     }
     // -K9 is drawn nowhere and has no device entry.
     place(&mut plate, "-K9", 200.0, 100.0, Rotation::R0);
+    // Duct 1 only touches -P1's right edge; duct 2 runs under -P1 and touches -K9's top.
+    plate.items.push(wc_core::panel::PanelItem::Duct {
+        min: Point::new(180.0, 0.0),
+        max: Point::new(190.0, 300.0),
+    });
+    plate.items.push(wc_core::panel::PanelItem::Duct {
+        min: Point::new(150.0, 60.0),
+        max: Point::new(400.0, 100.0),
+    });
+    // Rail 1 is clear of the ducts; rail 2 runs along under duct 2 and stops short of duct 1.
+    plate.items.push(wc_core::panel::PanelItem::Rail {
+        at: Point::new(200.0, 250.0),
+        length: 100.0,
+    });
+    plate.items.push(wc_core::panel::PanelItem::Rail {
+        at: Point::new(191.0, 80.0),
+        length: 5.0,
+    });
     p.panels.push(plate);
     let i = Inputs {
         project: &p,
@@ -5175,7 +5206,15 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
         has("panel Main: -K9 is on the plate but no longer in the project"),
         "{found:?}"
     );
-    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(
+        has("panel Main: -P1 covers duct 2; move it off the duct, whose cover must come off to wire it"),
+        "{found:?}"
+    );
+    assert!(
+        has("panel Main: rail 2 runs under duct 2; move the rail or the duct so that they do not cover each other"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 5, "{found:?}");
 }
 
 /// A device on two layouts is named on each later one, by name and id, as their names can repeat.
@@ -5652,6 +5691,44 @@ fn a_device_drawn_twice_lists_its_pages_in_page_order() {
 }
 
 #[test]
+fn pin_less_outlines_of_a_device_are_not_counted_as_drawings_of_it() {
+    // #2025: an imported device may have several black-box outlines without connection
+    // points. They picture the device; only symbols with pins are uses of it.
+    let (mut p, mut s, parts) = fixture();
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &[]));
+    let drawn = |p: &Project, s: &BTreeMap<String, Symbol>| -> Vec<String> {
+        check(&Inputs {
+            project: p,
+            symbols: s,
+            parts: &parts,
+        })
+        .into_iter()
+        .map(|f| f.message)
+        .filter(|m| m.contains(" is drawn "))
+        .collect()
+    };
+    // -P1 has its lamp (with pins) and two pin-less outlines, one on another page.
+    p.pages[0].symbols.push(place("s30", "outline", 300.0, Some("-P1")));
+    let mut later = Page::new("p10", "10", "Outlines");
+    later.symbols.push(place("s31", "outline", 100.0, Some("-P1")));
+    // -A5 is drawn only as two pin-less outlines.
+    later.symbols.push(place("s32", "outline", 200.0, Some("-A5")));
+    later.symbols.push(place("s33", "outline", 300.0, Some("-A5")));
+    p.pages.push(later);
+    assert!(drawn(&p, &s).is_empty(), "{:?}", drawn(&p, &s));
+    // Two symbols with the same pins are still two uses.
+    p.pages[1].symbols.push(place("s34", "lamp", 400.0, Some("-P1")));
+    assert_eq!(drawn(&p, &s), vec!["-P1 is drawn 2 times (pages 2, 10)"; 2]);
+    // An outline symbol that does have a connection point counts again.
+    s.insert("outline".into(), sym("outline", SymbolRole::Standalone, &["1"]));
+    assert!(
+        drawn(&p, &s).iter().any(|m| m == "-A5 is drawn 2 times (page 10)"),
+        "{:?}",
+        drawn(&p, &s)
+    );
+}
+
+#[test]
 fn a_symbol_on_an_overview_page_has_no_open_pins() {
     let (mut p, s, parts) = fixture();
     let mut overview = Page::new("p9", "9", "Line diagram");
@@ -5998,6 +6075,80 @@ fn rail_fill_lists_each_rail_with_what_its_devices_take() {
 }
 
 #[test]
+fn mounting_material_lists_rails_and_ducts_with_totals() {
+    use wc_core::panel::{Panel, PanelItem};
+    let (mut p, s, parts) = fixture();
+    let inputs = |p: &wc_core::Project| {
+        build_builtin(
+            Kind::Mounting,
+            &Inputs {
+                project: p,
+                symbols: &s,
+                parts: &parts,
+            },
+        )
+    };
+    // Nothing on a panel: the headings only.
+    let t = inputs(&p);
+    assert_eq!(t.title, "Mounting material");
+    assert_eq!(t.columns, ["Panel", "Item", "No", "Length", "Width", "Runs", "At"]);
+    assert!(t.rows.is_empty());
+    let mut main = Panel::new("p1", "Main", 600.0, 400.0);
+    main.items.push(PanelItem::Rail {
+        at: Point::new(100.0, 100.0),
+        length: 200.0,
+    });
+    // A duct across the top and one down the side, 40 mm wide, and a narrow one.
+    main.items.push(PanelItem::Duct {
+        min: Point::new(0.0, 0.0),
+        max: Point::new(600.0, 40.0),
+    });
+    main.items.push(PanelItem::Duct {
+        min: Point::new(0.0, 40.0),
+        max: Point::new(40.0, 400.0),
+    });
+    main.items.push(PanelItem::Duct {
+        min: Point::new(100.0, 200.0),
+        max: Point::new(400.0, 225.0),
+    });
+    // 25.46 mm wide: shown and added up as 25 mm.
+    main.items.push(PanelItem::Duct {
+        min: Point::new(100.0, 300.0),
+        max: Point::new(200.0, 325.46),
+    });
+    let mut side = Panel::new("p2", "Side", 300.0, 300.0);
+    side.items.push(PanelItem::Rail {
+        at: Point::new(10.0, 100.0),
+        length: 250.4,
+    });
+    // Drawn leftwards from its right end: listed by its left end, 50 mm long.
+    side.items.push(PanelItem::Rail {
+        at: Point::new(300.0, 150.0),
+        length: -50.0,
+    });
+    p.panels.push(main);
+    p.panels.push(side);
+    let t = inputs(&p);
+    assert_eq!(
+        t.rows,
+        [
+            ["Main", "DIN rail", "1", "200", "35", "across", "100,100"],
+            ["Main", "Duct", "1", "600", "40", "across", "0,0"],
+            ["Main", "Duct", "2", "360", "40", "down", "0,40"],
+            ["Main", "Duct", "3", "300", "25", "across", "100,200"],
+            ["Main", "Duct", "4", "100", "25", "across", "100,300"],
+            ["Side", "DIN rail", "1", "250", "35", "across", "10,100"],
+            ["Side", "DIN rail", "2", "50", "35", "across", "250,150"],
+            ["Total", "DIN rail", "", "500", "35", "", ""],
+            ["Total", "Duct", "", "400", "25", "", ""],
+            ["Total", "Duct", "", "960", "40", "", ""],
+        ]
+    );
+    assert_eq!(Kind::parse("mounting"), Some(Kind::Mounting));
+    assert!(!Kind::Mounting.printed_unnamed());
+}
+
+#[test]
 fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
     use wc_core::panel::{Panel, PanelItem};
     let (mut p, s, _) = fixture();
@@ -6011,6 +6162,7 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
         id: "acme.relay".into(),
         manufacturer: "Acme".into(),
         order_number: "R-24".into(),
+        properties: BTreeMap::from([("Depth".to_owned(), "72.5 mm".to_owned())]),
         ..Default::default()
     };
     let parts = BTreeMap::from([(relay.id.clone(), relay)]);
@@ -6054,14 +6206,15 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
             "Order number",
             "Width",
             "Height",
+            "Depth",
             "Rail"
         ]
     );
     assert_eq!(
         t.rows,
         [
-            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "1"],
-            ["Main", "-T9", "", "", "80", "40", ""],
+            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "72.5", "1"],
+            ["Main", "-T9", "", "", "80", "40", "", ""],
         ]
     );
     assert_eq!(Kind::parse("panel-devices"), Some(Kind::PanelDevices));

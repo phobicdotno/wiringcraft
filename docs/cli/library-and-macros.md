@@ -273,6 +273,16 @@ Set;kW;Section
   supply page, say), and each rail keeps its tag at every break in place of `-JOINn`. More tags
   than free ends is an error; fewer leave the lower rails unfed. The output says how many rails
   were fed.
+- `--join-down` connects copies one below the other in a page column: a wire runs from each
+  free wire end on a copy's bottom edge (its free ends lowest on the page) to the free end
+  straight below it on the top edge of the copy below. So the L+ and M a control rung draws
+  down its sides run on through the column. Where the copy below starts a new page, each such
+  pair of ends gets a pair of interruption points (`wc.interruption`, from a library then),
+  arrows pointing out of the copies, with one `-JOIN` tag per rail as `--join` gives; a rail
+  running straight down a copy keeps its tag. Copies joined down keep 10 mm more free above and
+  below for them. It works with or without `--join`; with both, an end at a copy's corner takes
+  only the interruption point joining it down. The output says how many wires it added and how
+  many rails it carried over a page break.
 - An empty cell gives no value, so the value set's value or the placeholder's default applies.
 - Any other column name is an error that lists the placeholders, so a typo is not ignored.
 - Every row is checked before anything is placed. A row that cannot be filled (no value set, an

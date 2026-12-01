@@ -11,7 +11,7 @@ library symbol becomes that symbol (see [Symbols on the page](#symbols-on-the-pa
 | Command | In the app | Reads | Into |
 |---|---|---|---|
 | `import page-dxf` | **File > DXF drawing** | ASCII DXF | graphics on an existing page |
-| `import page-dwg` | **File > DWG drawing** | DWG, AutoCAD 2004 to 2018 | graphics on an existing page |
+| `import page-dwg` | **File > DWG drawing** | DWG, AutoCAD 2000 to 2018 | graphics on an existing page |
 | `import pdf` | **File > PDF pages** | PDF | new pages, one per PDF page |
 | `import symbol-dxf`, `import symbol-svg` | **Library > Import symbols** | DXF, SVG | a library symbol |
 | `import footprint-dxf` | | DXF | a part's footprint for cabinet layouts |
@@ -85,7 +85,7 @@ imported 5 shapes and 1 symbols onto page p2
 
 ### DWG
 
-`import page-dwg` reads the file with WiringCraft's own DWG reader (AutoCAD 2004 to 2018, the
+`import page-dwg` reads the file with WiringCraft's own DWG reader (AutoCAD 2000 to 2018, the
 formats `AC1018` to `AC1032`) and then draws it exactly as a DXF: the same entities, the same
 symbols, the same warnings. Multi-line attributes, custom entities and objects the reader cannot
 decode are counted in the warnings. Password-protected parts of a file are not read. When the

@@ -121,6 +121,13 @@ devices is at its right end, where no device covers it, in red beyond 90 %. The 
 In the app, a picked rail says the same in the line at the bottom of the panel view: `2 device(s),
 90 mm used, 420 mm free (18% full)`.
 
+## Mounting material
+
+The `mounting` report (`wiringcraft-cli report mounting`, the Reports window, or a PDF report page
+when named) lists each DIN rail and wire duct on the panel layouts with its length and width, then
+the total length of DIN rail and of duct per width, so the rails and ducts can be ordered and cut.
+See [Mounting material](reports.md#mounting-mounting-material).
+
 ## Power loss
 
 `panel heat` adds up the heat the devices on each plate give off, for sizing the cabinet's fan or
@@ -300,7 +307,7 @@ a plate by itself; place it again as described above.
 P1, P2 and so on in order of layout id. The contents report lists them by that number and the
 layout's name. Each sheet has the frame and title block of the first schematic page and the
 same paper size, with the plate drawn at a standard scale that fits (1:2, 1:2.5, 1:5, 1:10 and
-so on). The caption gives the name, plate size, scale and device count; the line above it says
+so on). The plate's width is dimensioned over it and its height beside its right edge, in mm; the sheet keeps 8 mm above the plate and at its right for them, so a plate that only just fits a scale goes to the next one. The caption gives the name, plate size, scale and device count; the line above it says
 the plate's power loss, and its enclosure's rise and fan when it has one, as the panel view's
 line does ([Power loss](#power-loss); none when no device's part gives a power loss). Devices are labelled by
 their product part (`-K1`), or by the full tag when two devices on the plate share it
