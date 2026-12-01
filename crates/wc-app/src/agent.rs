@@ -4475,6 +4475,7 @@ mod tests {
             pending_for: None,
             strip_editor: None,
             library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -7875,11 +7876,16 @@ mod tests {
             open.symbols["wc.coil"], old,
             "the version from before the command is back"
         );
-        assert_eq!(wc_core::store::read_vendored_symbol(&open.dir, "wc.coil").unwrap(), old);
+        // The command's lock is on disk: its file stays until the next save (#2080).
+        assert_eq!(wc_core::store::read_vendored_symbol(&open.dir, "wc.coil").unwrap(), new);
         assert!(open.redo());
         assert_eq!(open.project.lock.symbols["wc.coil"].hash, new.hash());
         assert_eq!(open.symbols["wc.coil"], new);
         assert_eq!(wc_core::store::read_vendored_symbol(&open.dir, "wc.coil").unwrap(), new);
+        // Undone and saved: the file follows the lock.
+        assert!(open.undo());
+        open.save().unwrap();
+        assert_eq!(wc_core::store::read_vendored_symbol(&open.dir, "wc.coil").unwrap(), old);
     }
 
     #[test]

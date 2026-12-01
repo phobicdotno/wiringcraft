@@ -431,6 +431,9 @@ struct App {
     strip_editor: Option<strip_editor::StripEditor>,
     /// The Library manager window, while open.
     library_manager: Option<library_manager::LibraryManager>,
+    /// The library syncs running, kept while the Library manager is closed (see
+    /// [`library_manager::Syncs`]).
+    library_syncs: library_manager::Syncs,
     /// The layer list window is open.
     show_layers: bool,
     /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
@@ -1252,6 +1255,7 @@ impl App {
             show_layers: prefs.show_layers,
             strip_editor: None,
             library_manager: None,
+            library_syncs: Default::default(),
             live: Default::default(),
             check_follows_live: false,
             fetch: None,
@@ -1449,7 +1453,13 @@ impl App {
         match p {
             Pending::Open | Pending::OpenArchive | Pending::Import(..) => {}
             Pending::Attach(kind, part) => match attach_target(kind, &part, &open.dir, &pick_open) {
-                Some(Ok(file)) => self.ed.message = kind.apply(open, &part, &file),
+                Some(Ok(file)) => {
+                    self.ed.message = kind.apply(open, &part, &file);
+                    // Asked for from the Library manager's parts tab: it says so there too.
+                    if let Some(m) = self.library_manager.as_mut() {
+                        m.message = self.ed.message.clone();
+                    }
+                }
                 Some(Err(form)) => self.dialog = Some(form),
                 None => {}
             },
@@ -8216,6 +8226,7 @@ impl eframe::App for App {
         }
         // The import window shows the layer list itself: it takes the clicks for any other.
         self.import_window(ctx);
+        self.poll_library_syncs(ctx);
         self.sync_session(ctx);
 
         let title = match &self.open {
@@ -8751,12 +8762,46 @@ impl App {
             return;
         }
         m.shared = self.share.active();
-        let (keep, out) = m.show(ctx, open);
+        let (keep, out) = m.show(ctx, open, &mut self.library_syncs);
         if !keep {
             self.library_manager = None;
         }
-        if let library_manager::Outcome::Edit { id, symbol, source } = out {
-            self.edit_symbol_from_manager(&id, *symbol, &source);
+        match out {
+            library_manager::Outcome::Edit { id, symbol, source } => {
+                self.edit_symbol_from_manager(&id, *symbol, &source);
+            }
+            // The same file picker and import as the panel layout's Attach buttons.
+            library_manager::Outcome::Attach(kind, part) => {
+                self.queue(Pending::Attach(kind, part));
+                ctx.request_repaint();
+            }
+            library_manager::Outcome::None => {}
+        }
+    }
+
+    /// Report the library syncs that finished: in the Library manager when it is open for
+    /// their project, else on the main window's message line, so a sync whose window was
+    /// closed still says how it went. A sync that went through reads the library again.
+    fn poll_library_syncs(&mut self, ctx: &egui::Context) {
+        for done in self.library_syncs.poll() {
+            let here = self.open.as_mut().filter(|o| o.dir == done.dir);
+            if let Some(open) = here {
+                if done.ok {
+                    open.refresh_library();
+                }
+                if let Some(m) = self
+                    .library_manager
+                    .as_mut()
+                    .filter(|m| m.owner.as_deref() == Some(done.dir.as_path()))
+                {
+                    m.message = done.message;
+                    continue;
+                }
+            }
+            self.ed.message = done.message;
+        }
+        if self.library_syncs.any() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 
@@ -10616,6 +10661,7 @@ mod nudge_tests {
             pending_for: None,
             strip_editor: None,
             library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -14258,6 +14304,7 @@ mod menu_action_tests {
             pending_for: None,
             strip_editor: None,
             library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -14310,6 +14357,73 @@ mod menu_action_tests {
         }
         let _ = ctx.run(egui::RawInput::default(), |ctx| a.library_manager_window(ctx));
         assert!(a.library_manager.is_none());
+    }
+
+    /// Runs frames of the library sync polling until a sync finished (or 5 s went by).
+    fn wait_for_library_syncs(a: &mut App, ctx: &egui::Context) {
+        for _ in 0..500 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| a.poll_library_syncs(ctx));
+            if !a.library_syncs.any() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_sync_survives_the_library_manager_closing_and_its_outcome_is_reported() {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let Some(open) = a.open.as_mut() else { unreachable!() };
+        open.project.meta.libraries.push(wc_core::project::LibrarySource {
+            name: "shop".into(),
+            kind: "git".into(),
+            location: "https://example.com/shop.git".into(),
+            reference: None,
+        });
+        let dir = open.dir.clone();
+        let k = open.project.meta.libraries.len() - 1;
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        // A sync of shop runs (held until `go`), started from the window.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let started = a.library_syncs.start_with("shop", dir.clone(), move || {
+            let _ = wait.recv();
+            Err("the server said no".into())
+        });
+        assert!(started.is_ok());
+        // Closed and opened again, the window still knows it runs: Sync is refused.
+        a.library_manager = None;
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let (Some(m), Some(open)) = (a.library_manager.as_mut(), a.open.as_ref()) else {
+            unreachable!()
+        };
+        m.start_sync(open, k, &mut a.library_syncs);
+        assert!(m.message.contains("syncing already"), "{}", m.message);
+
+        // Closed while it runs: its outcome reaches the main window's message line.
+        a.library_manager = None;
+        let _ = go.send(());
+        wait_for_library_syncs(&mut a, &ctx);
+        assert_eq!(a.ed.message, "shop was not synced: the server said no");
+
+        // With the window open for the project, the outcome shows there.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let started = a.library_syncs.start_with("shop", dir, move || {
+            let _ = wait.recv();
+            Ok("shop: updated".into())
+        });
+        assert!(started.is_ok());
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let _ = go.send(());
+        wait_for_library_syncs(&mut a, &ctx);
+        assert_eq!(
+            a.library_manager.as_ref().map(|m| m.message.as_str()),
+            Some("Synced: shop: updated")
+        );
     }
 
     #[test]
