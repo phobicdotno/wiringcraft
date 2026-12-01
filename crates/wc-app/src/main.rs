@@ -11271,7 +11271,9 @@ mod nudge_tests {
         let root = tmp.path().join("config").join("templates");
         prefs::TEMPLATES.with(|t| *t.borrow_mut() = Some(root.clone()));
         let symbols = |p: &wc_core::Project| p.pages.iter().map(|g| g.symbols.len()).sum::<usize>();
-        let Some(open) = app.open.as_mut() else { unreachable!("a project is open") };
+        let Some(open) = app.open.as_mut() else {
+            unreachable!("a project is open")
+        };
         let (name, placed) = (open.project.meta.name.clone(), symbols(&open.project));
         open.save()?;
         app.run(Action::SaveAsTemplate);
@@ -11282,7 +11284,10 @@ mod nudge_tests {
         app.dialog = None;
         let dir = app.save_as_template("Panel", false)?;
         assert_eq!(dir, root.join("Panel"));
-        assert!(app.save_as_template("Panel", false).is_err(), "a saved name is not overwritten unasked");
+        assert!(
+            app.save_as_template("Panel", false).is_err(),
+            "a saved name is not overwritten unasked"
+        );
         app.save_as_template("Panel", true)?;
 
         app.run(Action::NewProject);
@@ -11300,7 +11305,9 @@ mod nudge_tests {
 
         let new = tmp.path().join("Job 1");
         app.start_new_project(&new, "Job 1", Some(&from));
-        let Some(open) = app.open.as_ref() else { unreachable!("the new project is open") };
+        let Some(open) = app.open.as_ref() else {
+            unreachable!("the new project is open")
+        };
         assert_eq!(open.dir, new);
         assert_eq!(open.project.meta.name, "Job 1");
         assert_eq!(symbols(&open.project), placed, "the template's pages came along");
