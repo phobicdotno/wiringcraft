@@ -619,7 +619,7 @@ pub fn check_with_unreadable(
     }
 
     // Panel layouts: rails and ducts sticking out of the plate, and devices covering each
-    // other, sticking out of the plate, or whose tag is no longer in the project. Outlines that
+    // other or a wire duct, sticking out of the plate, or whose tag is no longer in the project. Outlines that
     // only touch do not overlap. A tag is in the project when it is drawn on a page or listed in
     // the devices file; unlike `all_tags`, a tag drawn only as interruption points still counts,
     // so its plate entry is not called stale.
@@ -631,7 +631,11 @@ pub fn check_with_unreadable(
             item: None,
             message: format!("panel {}: {message}", panel.name),
         };
-        let eps = 1e-6;
+        // Two outlines cover each other; outlines that only touch do not.
+        let overlap = |min: Point, max: Point, omin: Point, omax: Point| {
+            let eps = 1e-6;
+            min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps
+        };
         let devices: Vec<(&DeviceTag, Point, Point)> = panel
             .items
             .iter()
@@ -685,8 +689,23 @@ pub fn check_with_unreadable(
                 out.push(warn(format!("{tag} sticks out of the plate")));
             }
             for (other, omin, omax) in &devices[n + 1..] {
-                if min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps {
+                if overlap(*min, *max, *omin, *omax) {
                     out.push(warn(format!("{tag} and {other} overlap")));
+                }
+            }
+            // A device over a wire duct blocks its cover: ducts numbered as `panel show`
+            // numbers them.
+            let ducts = panel
+                .items
+                .iter()
+                .filter(|it| matches!(it, wc_core::panel::PanelItem::Duct { .. }));
+            for (d, duct) in ducts.enumerate() {
+                let (omin, omax) = duct.bounds();
+                if overlap(*min, *max, omin, omax) {
+                    out.push(warn(format!(
+                        "{tag} covers duct {}; move it off the duct, whose cover must come off to wire it",
+                        d + 1
+                    )));
                 }
             }
         }
