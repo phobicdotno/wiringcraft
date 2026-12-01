@@ -174,6 +174,16 @@ its file name is refused. Deleting a page removes its file.
 
 (Shortened here; the real file puts each key on its own line.)
 
+A page in a folder (book) of the Pages panel has a `folder` field with the folder's name, such
+as `"folder": "Power"`. The field is written only when the page has a folder, so a project
+without folders writes byte for byte as before. A folder only groups pages: the page order is
+still the page numbers, and the app and `wiringcraft-cli page folder` keep a folder's pages
+next to each other. The table of contents in a PDF groups the pages by folder.
+
+An older WiringCraft version (from before folders) opens such a project, since a page field it
+does not know is skipped, but it drops the folders when it saves the pages: every page then
+lands outside every folder.
+
 Page and panel ids become file names, so they are 1 to 128 of `A-Z a-z 0-9 . _ -`, do not
 start with `.`, and do not start with a name Windows keeps for a device (`con`, `nul`, `aux`,
 `com1`, ...). Two ids that differ only in case are refused, since on macOS and Windows they

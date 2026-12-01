@@ -12,6 +12,17 @@ use wc_core::route::{self, Axis, Route};
 use wc_core::template::PageTemplate;
 use wc_core::{DevicePart, DeviceTag, Endpoint, Page, Part, PlacedSymbol, Project, Symbol, Wire, store};
 
+/// A message from the core as a sentence: its first letter in upper case and a full stop.
+pub fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    let mut out: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    out.push_str(c.as_str());
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
 /// How a part is listed in the picker: manufacturer, order number and description.
 pub fn part_label(p: &Part) -> String {
     let head: Vec<&str> = [p.manufacturer.as_str(), p.order_number.as_str()]
@@ -4231,23 +4242,97 @@ impl Open {
     }
 
     /// Move a page one place up or down by swapping its number with its neighbour's.
-    /// Returns the page's new index, or `None` when it is already at that end.
+    /// Returns the page's new index, or `None` when it does not move ([`Open::page_step`]).
     pub fn move_page(&mut self, page: usize, up: bool) -> Option<usize> {
+        let other = self.page_step(page, up)?;
+        self.place_page(page, other, None).ok()
+    }
+
+    /// The index Page up / Page down moves the page at `page` to, or `None` when it does not
+    /// move: it is already at that end, or the step would give the cover page another number
+    /// (the cover page stays first, [`wc_core::Project::check_page_move`]).
+    pub fn page_step(&self, page: usize, up: bool) -> Option<usize> {
         let other = if up { page.checked_sub(1)? } else { page + 1 };
-        if other >= self.project.pages.len() || page >= self.project.pages.len() {
-            return None;
+        (other < self.project.pages.len() && self.project.check_page_move(page, other).is_ok()).then_some(other)
+    }
+
+    /// Move the page at `page` to index `to` among the pages, as that many Page up / Page down
+    /// steps would (each step swaps the page's number with its neighbour's), and with
+    /// `Some(folder)` put it in that folder (`None` inside: outside every folder). One undo
+    /// step. Returns the page's new index. Refused, with nothing changed, when someone else has
+    /// one of the pages open whose number or folder changes.
+    pub fn place_page(&mut self, page: usize, to: usize, folder: Option<Option<&str>>) -> Result<usize, String> {
+        let n = self.project.pages.len();
+        if page >= n || to >= n {
+            return Err("No such page.".into());
         }
-        // Both pages get a new number: refused when someone else has either open.
-        if self.held_reason(page).is_some() || self.held_reason(other).is_some() {
-            return None;
+        // The name as the folder there spells it (letter case aside), checked before anything
+        // changes.
+        let folder = match folder {
+            Some(Some(f)) => Some(Some(
+                self.project
+                    .folder_spelling(&wc_core::folder_name(f).map_err(|e| e.to_string())?, None),
+            )),
+            Some(None) => Some(None),
+            None => None,
+        };
+        // The cover page is not dragged, put in a folder or given another page's place.
+        if folder.is_some() && self.project.pages[page].cover {
+            return Err(capital(wc_core::COVER_STAYS));
+        }
+        // Nor does any move past it (a folder move, a drag, Page up / Page down) give it another
+        // number.
+        self.project
+            .check_page_move(page, to)
+            .map_err(|e| capital(&e.to_string()))?;
+        let refolder = folder
+            .as_ref()
+            .is_some_and(|f| self.project.pages.get(page).is_some_and(|p| p.folder != *f));
+        if page == to && !refolder {
+            return Ok(page);
+        }
+        // Every page between the two ends gets a new number.
+        for k in page.min(to)..=page.max(to) {
+            if let Some(why) = self.held_reason(k) {
+                return Err(why);
+            }
         }
         self.checkpoint();
-        let id = self.project.pages[page].id.clone();
-        let a = self.project.pages[page].number.clone();
-        let b = std::mem::replace(&mut self.project.pages[other].number, a);
-        self.project.pages[page].number = b;
-        self.project.sort_pages();
-        Some(self.index_of(&id))
+        // Checked above: both indexes are pages and the move passes no cover page.
+        let at = self.project.move_page_to(page, to).unwrap_or(page);
+        // Checked above: the name is valid and the page is not the cover.
+        if let Some(folder) = folder {
+            self.project
+                .set_page_folder(at, folder.as_deref())
+                .map_err(|e| capital(&e.to_string()))?;
+        }
+        Ok(at)
+    }
+
+    /// Rename page folder `from` to `to` on every page in it ([`wc_core::Project::rename_page_folder`]:
+    /// a name another folder has merges the two). One undo step. Refused, with nothing
+    /// changed, for a name a folder cannot have or when someone else has open a page whose
+    /// folder or number changes.
+    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> Result<wc_core::FolderRenamed, String> {
+        // Worked out on a copy first: every page it changes must be free.
+        let mut after = self.project.clone();
+        let done = after
+            .rename_page_folder(from, to)
+            .map_err(|e| capital(&e.to_string()))?;
+        for (k, p) in self.project.pages.iter().enumerate() {
+            let changed = after
+                .page(&p.id)
+                .is_none_or(|q| q.number != p.number || q.folder != p.folder);
+            if changed && let Some(why) = self.held_reason(k) {
+                return Err(why);
+            }
+        }
+        if done.pages == 0 {
+            return Ok(done);
+        }
+        self.checkpoint();
+        self.project = after;
+        Ok(done)
     }
 
     /// Page > Renumber pages: number the pages from the one with id `from` on (every page when
@@ -10532,7 +10617,9 @@ pub(crate) mod tests {
         assert!(o.add_graphic(1, text.clone()).is_none());
         assert!(o.held_reason(1).is_some_and(|e| e.contains("Ola")));
         // Nor renumbered by moving its neighbour past it, nor given a macro or a paste.
+        o.project.pages[0].cover = false;
         assert_eq!(o.move_page(0, false), None);
+        o.project.pages[0].cover = true;
         let path = o.dir.join("missing.wcmacro");
         assert!(o.insert_macro(1, &path, None).is_err_and(|e| e.contains("Ola")));
         let clip = crate::edit::Clipboard {
@@ -10702,10 +10789,36 @@ pub(crate) mod tests {
         assert!(o.place(i, "wc.coil", Point::new(20.0, 20.0)).is_ok());
     }
 
+    /// Page up / Page down neither move the cover page nor a page past it: the cover page stays
+    /// first (#2033).
+    #[test]
+    fn page_up_and_page_down_leave_the_cover_page_first() {
+        let (_tmp, mut o) = project();
+        o.project.pages.push(Page::new("p0003", "3", "Motors"));
+        assert!(o.project.pages[0].cover);
+        let before = o.project.clone();
+        assert_eq!(o.page_step(1, true), None, "not past the cover page");
+        assert_eq!(o.move_page(1, true), None);
+        assert_eq!(o.page_step(0, false), None, "the cover page itself does not move");
+        assert_eq!(o.move_page(0, false), None);
+        assert!(
+            o.place_page(1, 0, None)
+                .is_err_and(|e| e.contains("cover page stays first"))
+        );
+        assert_eq!(o.project, before);
+        assert!(!o.can_undo(), "nothing was recorded");
+        // The other pages still move among themselves.
+        assert_eq!(o.page_step(1, false), Some(2));
+        assert_eq!(o.move_page(1, false), Some(2));
+        assert_eq!(o.move_page(2, true), Some(1));
+    }
+
     #[test]
     fn pages_can_be_renamed_moved_duplicated_and_deleted() {
         let (_tmp, mut o) = project();
         assert_eq!(o.project.pages.len(), 2);
+        // Two ordinary pages: the cover page does not move (see the test below).
+        o.project.pages[0].cover = false;
         // Renumbering resorts; a taken number is refused.
         assert!(
             o.set_page_props(0, "2", "Cover", PageSize::A3, PageKind::Schematic, None)

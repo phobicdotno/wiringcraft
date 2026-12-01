@@ -55,6 +55,14 @@ The table of contents lists every schematic page and then every sheet after them
 layouts, PLC cards, the other reports, networks) with its number. With `--page`, it lists only
 the pages in the file.
 
+When pages are in folders (`page folder`, or the app's Pages panel), the table of contents
+groups them: the pages in no folder come first, without a heading, then one heading per
+folder (`Folder: Power`) with its pages under it, in the order the Pages panel shows the
+folders, and the sheets after the pages under `Folder: Other sheets`. The CSV and the other
+outputs of the contents get a Folder column. A project without folders gets the contents it
+always had. The PDF's bookmarks stay one per page, not grouped: the PDF writer has no nested
+bookmarks.
+
 The Sheet field counts every sheet in the file, reports included: `3 / 12`.
 
 ## Page sizes

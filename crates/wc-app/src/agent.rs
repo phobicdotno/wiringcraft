@@ -1992,7 +1992,14 @@ impl App {
                 {
                     return Err(why);
                 }
-                open.move_page(page, up).ok_or("The page is already at that end.")?;
+                let Some(to) = other.filter(|&o| o < open.project.pages.len()) else {
+                    return Err("The page is already at that end.".into());
+                };
+                // The cover page stays first: no step moves it or a page past it.
+                open.project
+                    .check_page_move(page, to)
+                    .map_err(|e| crate::state::capital(&e.to_string()))?;
+                open.move_page(page, up).ok_or("The page did not move.")?;
                 // The page shown stays shown, whether it was the one moved or not.
                 self.keep_shown(shown);
                 Ok("Page moved.".into())
@@ -5925,8 +5932,14 @@ mod tests {
             assert!(err.contains("up or down"), "{bad:?}: {err}");
             assert_eq!(order(&a), before, "{bad:?} moved a page");
         }
-        call(&mut a, "move_page", json!({"page": first, "direction": "down"})).unwrap();
-        assert_eq!(order(&a)[1], first);
+        // The cover page stays first: the first page after it moves.
+        let err = call(&mut a, "move_page", json!({"page": first, "direction": "down"})).unwrap_err();
+        assert!(err.contains("cover page stays first"), "{err}");
+        assert_eq!(order(&a), before);
+        call(&mut a, "add_page", json!({"title": "Motors"})).unwrap();
+        let second = before[1].clone();
+        call(&mut a, "move_page", json!({"page": second, "direction": "down"})).unwrap();
+        assert_eq!(order(&a)[2], second);
     }
 
     #[test]

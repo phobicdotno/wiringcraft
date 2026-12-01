@@ -1600,6 +1600,26 @@ enum PageCmd {
         #[arg(long, conflicts_with = "report")]
         off: bool,
     },
+    /// Put a page in a folder (book), as the app's Pages panel groups them, or with `--off`
+    /// outside every folder again. The folder keeps the page order; it only groups pages.
+    Folder {
+        /// The page's id or number.
+        id: String,
+        /// The folder's name, such as `Power`.
+        #[arg(required_unless_present = "off")]
+        folder: Option<String>,
+        /// Take the page out of its folder.
+        #[arg(long, conflicts_with = "folder")]
+        off: bool,
+    },
+    /// Rename a page folder on every page in it. A name another folder has (letter case
+    /// aside) merges the two: the pages go after that folder's pages.
+    FolderRename {
+        /// The folder's name now.
+        from: String,
+        /// Its new name.
+        to: String,
+    },
     /// Mark a page as an overview (line diagram), or with `--off` as a normal page again.
     Overview {
         /// The page's id or number.
@@ -3970,6 +3990,11 @@ fn run(mut cli: Cli) -> Res<()> {
                                     .as_deref()
                                     .map(|r| format!(", report {}", escape_field(r)))
                                     .unwrap_or_default()
+                                + &pg
+                                    .folder
+                                    .as_deref()
+                                    .map(|f| format!(", folder {}", escape_field(f)))
+                                    .unwrap_or_default()
                         );
                     }
                     return Ok(());
@@ -4105,6 +4130,30 @@ fn run(mut cli: Cli) -> Res<()> {
                             ));
                         }
                         page.report = report;
+                    }
+                }
+                PageCmd::Folder { id, folder, off } => {
+                    let i = page_index(&p, &id)?;
+                    let folder = if off { None } else { folder.as_deref() };
+                    if folder.is_some_and(|f| f.trim().is_empty()) {
+                        return Err("a folder needs a name; use --off to take the page out of its folder".into());
+                    }
+                    // The page goes next to the folder's other pages, so a folder stays together.
+                    if p.move_page_to_folder(i, folder).map_err(|e| e.to_string())?.is_none() {
+                        match p.pages.get(i).and_then(|pg| pg.folder.as_deref()) {
+                            Some(f) => println!("page {id} is already in folder {f}; nothing changed"),
+                            None => println!("page {id} is in no folder; nothing changed"),
+                        }
+                        return Ok(());
+                    }
+                }
+                PageCmd::FolderRename { from, to } => {
+                    if !p.pages.iter().any(|pg| pg.folder.as_deref() == Some(from.as_str())) {
+                        return Err(format!("no page is in folder {from}"));
+                    }
+                    let done = p.rename_page_folder(&from, &to).map_err(|e| e.to_string())?;
+                    if done.merged {
+                        println!("merged into folder {}", done.name);
                     }
                 }
                 PageCmd::Overview { id, off } => {
@@ -9922,6 +9971,103 @@ mod tests {
         // Its own number again is fine.
         cli(&dir, &["page", "edit", "a", "--number", "2", "--title", "Power"]).unwrap();
         assert_eq!(pages(&dir)[2], ("a".into(), "2".into(), "Power".into()));
+    }
+
+    #[test]
+    fn page_folder_puts_a_page_in_a_folder_and_takes_it_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        cli(&dir, &["page", "add", "a", "--number", "7", "--title", "Power"]).unwrap();
+        let folder = |dir: &Path| load(dir).unwrap().page("a").and_then(|p| p.folder.clone());
+        cli(&dir, &["page", "folder", "7", " Mains "]).unwrap();
+        assert_eq!(folder(&dir).as_deref(), Some("Mains"));
+        assert!(cli(&dir, &["page", "folder", "a", " "]).unwrap_err().contains("--off"));
+        assert!(cli(&dir, &["page", "folder", "a"]).is_err());
+        assert_eq!(folder(&dir).as_deref(), Some("Mains"));
+        cli(&dir, &["page", "folder", "a", "--off"]).unwrap();
+        assert_eq!(folder(&dir), None);
+    }
+
+    /// `page folder` refuses names with a line break or a slash, finds a folder whatever the
+    /// letter case, keeps a folder's pages together and leaves the cover page out;
+    /// `page folder-rename` onto another folder's name merges the two (#2033).
+    #[test]
+    fn page_folder_checks_names_keeps_folders_together_and_merges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        for (id, n) in [("a", "11"), ("b", "12"), ("c", "13"), ("d", "14")] {
+            cli(&dir, &["page", "add", id, "--number", n, "--title", id]).unwrap();
+        }
+        assert!(
+            cli(&dir, &["page", "folder", "a", "Po\nwer"])
+                .unwrap_err()
+                .contains("line break")
+        );
+        assert!(
+            cli(&dir, &["page", "folder", "a", "A/B"])
+                .unwrap_err()
+                .contains("\"/\"")
+        );
+        cli(&dir, &["page", "folder", "a", "Power"]).unwrap();
+        cli(&dir, &["page", "folder", "d", "power"]).unwrap();
+        let order = |dir: &Path| -> Vec<(String, String, Option<String>)> {
+            load(dir)
+                .unwrap()
+                .pages
+                .iter()
+                .filter(|p| p.title.len() == 1)
+                .map(|p| (p.id.clone(), p.number.clone(), p.folder.clone()))
+                .collect()
+        };
+        let row = |id: &str, n: &str, f: Option<&str>| (id.to_owned(), n.to_owned(), f.map(str::to_owned));
+        assert_eq!(
+            order(&dir),
+            [
+                row("a", "11", Some("Power")),
+                row("d", "12", Some("Power")),
+                row("b", "13", None),
+                row("c", "14", None),
+            ],
+            "d joins Power right after a, the numbers stay in their places"
+        );
+        cli(&dir, &["page", "folder", "c", "Controls"]).unwrap();
+        cli(&dir, &["page", "folder-rename", "Controls", "POWER"]).unwrap();
+        assert_eq!(
+            order(&dir)[2],
+            row("c", "13", Some("Power")),
+            "merged after Power's pages"
+        );
+        cli(&dir, &["page", "cover", "b"]).unwrap();
+        assert!(
+            cli(&dir, &["page", "folder", "b", "Power"])
+                .unwrap_err()
+                .contains("cover")
+        );
+        assert_eq!(order(&dir)[3], row("b", "14", None));
+    }
+
+    /// `page folder` with the folder the page is in already (letter case aside) changes
+    /// nothing: the page keeps its place and number (#2033).
+    #[test]
+    fn page_folder_with_the_page_s_own_folder_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        for (id, n) in [("a", "11"), ("b", "12"), ("c", "13")] {
+            cli(&dir, &["page", "add", id, "--number", n, "--title", id]).unwrap();
+            cli(&dir, &["page", "folder", id, "Power"]).unwrap();
+        }
+        let before = load(&dir).unwrap().pages;
+        cli(&dir, &["page", "folder", "a", "power"]).unwrap();
+        cli(&dir, &["page", "folder", "b", "Power"]).unwrap();
+        let after = load(&dir).unwrap().pages;
+        let numbered = |pages: &[Page]| -> Vec<(String, String)> {
+            pages.iter().map(|p| (p.id.clone(), p.number.clone())).collect()
+        };
+        assert_eq!(numbered(&after), numbered(&before));
+        assert_eq!(after.iter().filter(|p| p.folder.as_deref() == Some("Power")).count(), 3);
     }
 
     #[test]
