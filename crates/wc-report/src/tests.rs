@@ -1526,23 +1526,33 @@ fn an_interruption_point_repeated_on_an_overview_page_is_not_its_own_partner() {
     let mut overview = Page::new("p9", "9", "Line diagram");
     overview.symbols.push(place("s20", "arrow", 100.0, Some("-L1")));
     p.pages.push(overview);
-    let lonely = |p: &Project| -> Vec<Option<String>> {
+    let lonely = |p: &Project| -> Vec<(Option<String>, String)> {
         check(&Inputs {
             project: p,
             symbols: &s,
             parts: &parts,
         })
         .into_iter()
-        .filter(|f| f.message == "interruption point -L1 has no partner")
-        .map(|f| f.page_id)
+        .filter(|f| f.message.starts_with("interruption point -L1 has no partner"))
+        .map(|f| (f.page_id, f.message))
         .collect()
     };
     assert!(lonely(&p).is_empty(), "on a normal page the two points are partners");
     p.pages[1].overview = true;
+    // The message names the overview page the only copy is on (#2025).
     assert_eq!(
         lonely(&p),
-        vec![Some(p.pages[0].id.clone())],
+        vec![(
+            Some(p.pages[0].id.clone()),
+            "interruption point -L1 has no partner on a schematic page, only on overview page 9".to_string()
+        )],
         "the schematic point has no partner; the overview copy still has the schematic one"
+    );
+    // Without any copy the message stays short.
+    p.pages.truncate(1);
+    assert_eq!(
+        lonely(&p),
+        vec![(Some(p.pages[0].id.clone()), "interruption point -L1 has no partner".to_string())]
     );
 }
 

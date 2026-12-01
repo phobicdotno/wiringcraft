@@ -391,12 +391,33 @@ pub fn check_with_unreadable(
                     out.push(at(page, &s.id, Severity::Warning, format!("contact {tag} has no coil")))
                 }
                 (Some(SymbolRole::Interruption), Some(tag)) if !partnered(page, tag) => {
-                    out.push(at(
-                        page,
-                        &s.id,
-                        Severity::Warning,
-                        format!("interruption point {tag} has no partner"),
-                    ));
+                    // A schematic point whose only copies are on overview pages says where they
+                    // are: an imported link arrow may point from a schematic to a line diagram.
+                    let elsewhere: Vec<&str> = if page.overview {
+                        Vec::new()
+                    } else {
+                        let mut numbers: Vec<&str> = Vec::new();
+                        for pg in p.pages.iter().filter(|pg| pg.overview) {
+                            let has = pg
+                                .symbols
+                                .iter()
+                                .any(|o| o.tag.as_ref() == Some(tag) && role(&o.symbol) == Some(SymbolRole::Interruption));
+                            if has && !numbers.contains(&pg.number.as_str()) {
+                                numbers.push(&pg.number);
+                            }
+                        }
+                        numbers
+                    };
+                    let message = if elsewhere.is_empty() {
+                        format!("interruption point {tag} has no partner")
+                    } else {
+                        let word = if elsewhere.len() == 1 { "page" } else { "pages" };
+                        format!(
+                            "interruption point {tag} has no partner on a schematic page, only on overview {word} {}",
+                            elsewhere.join(", ")
+                        )
+                    };
+                    out.push(at(page, &s.id, Severity::Warning, message));
                 }
                 (Some(SymbolRole::Interruption), None) => out.push(at(
                     page,
