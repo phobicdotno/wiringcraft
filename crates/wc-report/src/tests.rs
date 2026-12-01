@@ -5132,7 +5132,7 @@ fn rows_of_the_wire_cable_terminal_and_plc_lists_link_to_their_page() {
 }
 
 #[test]
-fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() {
+fn check_warns_about_panel_devices_that_overlap_cover_a_duct_stick_out_or_left_the_project() {
     use wc_core::panel::Panel;
     let (mut p, s, parts) = fixture();
     let tag = |t: &str| {
@@ -5157,6 +5157,15 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
     }
     // -K9 is drawn nowhere and has no device entry.
     place(&mut plate, "-K9", 200.0, 100.0, Rotation::R0);
+    // Duct 1 only touches -P1's right edge; duct 2 runs under -P1 and touches -K9's top.
+    plate.items.push(wc_core::panel::PanelItem::Duct {
+        min: Point::new(180.0, 0.0),
+        max: Point::new(190.0, 300.0),
+    });
+    plate.items.push(wc_core::panel::PanelItem::Duct {
+        min: Point::new(150.0, 60.0),
+        max: Point::new(400.0, 100.0),
+    });
     p.panels.push(plate);
     let i = Inputs {
         project: &p,
@@ -5175,7 +5184,11 @@ fn check_warns_about_panel_devices_that_overlap_stick_out_or_left_the_project() 
         has("panel Main: -K9 is on the plate but no longer in the project"),
         "{found:?}"
     );
-    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(
+        has("panel Main: -P1 covers duct 2; move it off the duct, whose cover must come off to wire it"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 4, "{found:?}");
 }
 
 /// A device on two layouts is named on each later one, by name and id, as their names can repeat.
