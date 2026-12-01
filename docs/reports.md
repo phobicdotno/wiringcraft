@@ -146,7 +146,8 @@ gives them. See [Rail fill](panel-layouts.md#rail-fill).
 ### panel-devices: Panel devices
 
 Each device on each panel layout, in the layout's order: panel, device tag, its main part's
-manufacturer and order number, its width and height on the plate as turned there (to 0.1 mm), and
+manufacturer and order number, its width and height on the plate as turned there (to 0.1 mm), its
+depth out of the plate from the part's `Depth` property or 3D model (empty when it has none), and
 the rail it is clipped onto, numbered as `panel show` lists rails (empty when it is on none). It
 is the list for building the cabinet. See [Panel layouts](panel-layouts.md).
 

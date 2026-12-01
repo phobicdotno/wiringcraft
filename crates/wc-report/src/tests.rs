@@ -6105,6 +6105,7 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
         id: "acme.relay".into(),
         manufacturer: "Acme".into(),
         order_number: "R-24".into(),
+        properties: BTreeMap::from([("Depth".to_owned(), "72.5 mm".to_owned())]),
         ..Default::default()
     };
     let parts = BTreeMap::from([(relay.id.clone(), relay)]);
@@ -6148,14 +6149,15 @@ fn panel_devices_list_each_device_on_a_plate_with_its_part_size_and_rail() {
             "Order number",
             "Width",
             "Height",
+            "Depth",
             "Rail"
         ]
     );
     assert_eq!(
         t.rows,
         [
-            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "1"],
-            ["Main", "-T9", "", "", "80", "40", ""],
+            ["Main", "-K9", "Acme", "R-24", "22.5", "90", "72.5", "1"],
+            ["Main", "-T9", "", "", "80", "40", "", ""],
         ]
     );
     assert_eq!(Kind::parse("panel-devices"), Some(Kind::PanelDevices));
