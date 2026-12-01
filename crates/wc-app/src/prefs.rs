@@ -26,6 +26,23 @@ pub struct Prefs {
     pub auto_wire: bool,
     /// Snap step in mm.
     pub snap: f64,
+    /// Clicks and drags snap to the snap step (View > Snap); off, they land where the pointer is.
+    pub snap_on: bool,
+    /// The grid's dot spacing in mm (View > Parameters).
+    pub grid: f64,
+    /// Lines and other graphics drawn on the canvas go horizontal or vertical (View > Orthomode).
+    pub ortho: bool,
+    /// A drawing tool's clicks catch pins and the kinds of graphic points below (View > Object
+    /// snap).
+    pub osnap: bool,
+    /// Object snap catches graphic endpoints (View > Parameters).
+    pub osnap_endpoints: bool,
+    /// Object snap catches the midpoints of graphic sides (View > Parameters).
+    pub osnap_midpoints: bool,
+    /// Object snap catches circle and arc centres (View > Parameters).
+    pub osnap_centres: bool,
+    /// Lines are drawn at their weights on the canvas (View > Line weights); off, all thin.
+    pub line_weights: bool,
     pub recent: Vec<PathBuf>,
     /// The folders the project manager's All tab lists the projects of (each folder that is a
     /// project, and each project right inside one). Empty: the default projects folder.
@@ -98,6 +115,14 @@ impl Default for Prefs {
             show_grid: true,
             auto_wire: true,
             snap: 2.5,
+            snap_on: true,
+            grid: 5.0,
+            ortho: false,
+            osnap: true,
+            osnap_endpoints: true,
+            osnap_midpoints: true,
+            osnap_centres: true,
+            line_weights: true,
             recent: Vec::new(),
             project_folders: Vec::new(),
             show_assistant: false,
@@ -323,6 +348,19 @@ pub fn assistant_dir() -> Result<PathBuf, String> {
 /// The largest snap step (mm) taken from prefs.toml.
 const MAX_SNAP: f64 = 100.0;
 
+/// The smallest and largest grid spacing (mm) taken from prefs.toml or the Parameters dialog.
+pub const GRID_LIMITS: (f64, f64) = (0.5, 100.0);
+
+/// Whether a snap step (mm) can be used: above 0 and at most [`MAX_SNAP`].
+pub fn valid_snap(step: f64) -> bool {
+    step.is_finite() && step > 0.0 && step <= MAX_SNAP
+}
+
+/// Whether a grid spacing (mm) can be used: within [`GRID_LIMITS`].
+pub fn valid_grid(step: f64) -> bool {
+    step.is_finite() && step >= GRID_LIMITS.0 && step <= GRID_LIMITS.1
+}
+
 /// The preferences saved as `on_disk` with only the window replaced.
 fn with_window(on_disk: Option<&str>, window: Window) -> Prefs {
     let mut p: Prefs = on_disk.and_then(|t| toml::from_str(t).ok()).unwrap_or_default();
@@ -340,14 +378,39 @@ impl Prefs {
 
     /// Preferences from the text of prefs.toml, with values the app cannot use put back to
     /// their defaults. Text that is not valid gives the defaults.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut p: Self = toml::from_str(text).unwrap_or_default();
         // A snap step of 0, below 0, NaN or huge would stop the arrow keys, turn them around,
         // place things at NaN or pull everything to the page origin.
         if !(p.snap.is_finite() && p.snap > 0.0 && p.snap <= MAX_SNAP) {
             p.snap = Self::default().snap;
         }
+        if !valid_grid(p.grid) {
+            p.grid = Self::default().grid;
+        }
         p
+    }
+
+    /// What object snap catches on the canvas.
+    pub fn object_snap(&self) -> crate::canvas::ObjectSnap {
+        crate::canvas::ObjectSnap {
+            on: self.osnap,
+            endpoints: self.osnap_endpoints,
+            midpoints: self.osnap_midpoints,
+            centres: self.osnap_centres,
+        }
+    }
+
+    /// Keep the object snap kinds of `os` (not whether it is on).
+    pub fn set_object_snap_kinds(&mut self, os: crate::canvas::ObjectSnap) {
+        self.osnap_endpoints = os.endpoints;
+        self.osnap_midpoints = os.midpoints;
+        self.osnap_centres = os.centres;
+    }
+
+    /// The snap step the canvas uses: the step, or 0 (no snapping) while snap is off.
+    pub fn snap_step(&self) -> f64 {
+        if self.snap_on { self.snap } else { 0.0 }
     }
 
     pub fn save(&self) {
@@ -616,6 +679,26 @@ mod tests {
             assert!(!p.show_grid, "the other settings are kept: {bad}");
         }
         assert_eq!(Prefs::parse("snap = \"x\""), Prefs::default());
+    }
+
+    /// Snap on or off and the grid spacing are kept; a grid spacing the canvas cannot draw
+    /// goes back to the default, and snap off means no snapping (#2030).
+    #[test]
+    fn snap_on_off_and_the_grid_spacing_are_kept() {
+        let d = Prefs::default();
+        assert!(d.snap_on);
+        assert_eq!(d.grid, 5.0);
+        assert_eq!(d.snap_step(), 2.5);
+        let p = Prefs::parse("snap_on = false\ngrid = 10.0\nsnap = 1.0");
+        assert!(!p.snap_on);
+        assert_eq!(p.grid, 10.0);
+        assert_eq!(p.snap_step(), 0.0, "snap off: no step");
+        let back = Prefs::parse(&toml::to_string_pretty(&p).unwrap());
+        assert_eq!(back, p);
+        for bad in ["grid = 0.0", "grid = -1.0", "grid = nan", "grid = 1e9"] {
+            assert_eq!(Prefs::parse(bad).grid, 5.0, "{bad}");
+        }
+        assert!(valid_snap(0.5) && !valid_snap(0.0) && !valid_snap(f64::NAN));
     }
 
     #[test]

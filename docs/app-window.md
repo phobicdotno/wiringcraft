@@ -114,9 +114,19 @@ their groups are:
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
 - **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename
-  folder, Previous and Next page), Panels (Panel layout,
-  Door layout, Arrange devices, Copy and Delete panel layout).
-- **View**: Zoom, Show (Grid, Layers), Appearance (Layout, Dark mode), Assistant.
+  folder), Panels (Panel layout, Door layout, Arrange devices, Copy and Delete panel layout).
+- **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
+  Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Line weights,
+  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
+  for a page number or a part of a page title and opens the page with that number, else the
+  first page whose title holds the text (case does not matter). **Zoom to area** fits the view
+  to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
+  Escape. **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
+  vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
+  midpoint or circle centre nearby, marked with a small square. **Line weights** off draws
+  every line of the page thin on the canvas (exports are not changed). **Snap**, **Orthomode**,
+  **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set
+  in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
 - **Library**: Library, Symbols (also Import symbols).

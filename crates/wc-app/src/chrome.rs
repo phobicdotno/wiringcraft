@@ -181,9 +181,6 @@ const MENUS: &[(&str, &[Item])] = &[
             Do(Action::MovePageToFolder),
             Do(Action::RenamePageFolder),
             Line,
-            Do(Action::PrevPage),
-            Do(Action::NextPage),
-            Line,
             Do(Action::DeletePage),
             Line,
             Do(Action::NewPanel),
@@ -196,11 +193,26 @@ const MENUS: &[(&str, &[Item])] = &[
     (
         "View",
         &[
+            Heading("Navigation"),
+            Do(Action::PrevPage),
+            Do(Action::NextPage),
+            Do(Action::GoToPage),
+            Line,
+            Heading("Zoom"),
+            Do(Action::ZoomArea),
+            Do(Action::ZoomFit),
             Do(Action::ZoomIn),
             Do(Action::ZoomOut),
-            Do(Action::ZoomFit),
+            Do(Action::PanTool),
             Line,
+            Heading("Drawing options"),
             Do(Action::ToggleGrid),
+            Do(Action::ToggleSnap),
+            Do(Action::ToggleOrtho),
+            Do(Action::ToggleObjectSnap),
+            Do(Action::ToggleLineWeights),
+            Do(Action::Parameters),
+            Line,
             Do(Action::Layers),
             Do(Action::ToggleChrome),
             Do(Action::ToggleTheme),
@@ -1500,6 +1512,35 @@ mod tests {
         assert_eq!(tab("Tools"), menu_actions(menu("Tools")));
         assert_eq!(tab("Help"), menu_actions(menu("Help")));
         assert_eq!(tab("Import"), submenu(menu("File"), "Import"));
+    }
+
+    /// The View tab and the View menu carry the page navigation and the zoom commands, which
+    /// are no longer under Pages (#2030).
+    #[test]
+    fn the_view_tab_and_menu_hold_navigation_and_zoom() {
+        use Action as A;
+        let group = |tab: &str, name: &str| -> Vec<Action> {
+            RIBBON
+                .iter()
+                .filter(|(t, _)| *t == tab)
+                .flat_map(|(_, g)| {
+                    g.iter()
+                        .filter(|(n, _)| *n == name)
+                        .flat_map(|(_, a)| a.iter().copied())
+                })
+                .collect()
+        };
+        assert_eq!(group("View", "Navigation"), [A::PrevPage, A::NextPage, A::GoToPage]);
+        let zoom = group("View", "Zoom");
+        for a in [A::ZoomFit, A::ZoomIn, A::ZoomOut] {
+            assert!(zoom.contains(&a), "{a:?} not in View/Zoom: {zoom:?}");
+        }
+        let view = menu_actions(menu("View"));
+        for a in group("View", "Navigation").into_iter().chain(zoom) {
+            assert!(view.contains(&a), "{a:?} not in the View menu");
+        }
+        let page = menu_actions(menu("Page"));
+        assert!(!page.contains(&A::PrevPage) && !page.contains(&A::NextPage), "{page:?}");
     }
 
     /// Click the menu entry labelled `label` where the frame painted it, then one more frame;
