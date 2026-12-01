@@ -165,17 +165,19 @@ Latin one.
 Chinese, Japanese and Korean print with a font found on the computer, embedded the same way (a
 subset with a `ToUnicode` map), so that the repository and the program do not carry a font of
 10 MB or more. It must have TrueType outlines (a `.ttf`, or the first font of a `.ttc`); fonts
-with CFF outlines, such as the OpenType Noto Sans CJK, are not used. The first one found of:
+with CFF outlines, such as the OpenType Noto Sans CJK, are not used. A character comes from the
+first of these that has it, so a font made for Chinese that lacks Hangul is followed by a Korean
+one (each font is read only when a character the ones before it lack is printed):
 
 - Linux: WenQuanYi Zen Hei, then WenQuanYi Micro Hei (`fonts-wqy-zenhei`, `fonts-wqy-microhei`
   on Debian and Ubuntu), Droid Sans Fallback and AR PL UMing.
 - Windows: Microsoft YaHei, SimSun, MS Gothic, Malgun Gothic and MingLiU (`%WINDIR%\Fonts`).
 - macOS: Arial Unicode, then STHeiti.
 
-The environment variable `WIRINGCRAFT_CJK_FONT` names another font file to use instead; set but
-empty, none is used. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
+The environment variable `WIRINGCRAFT_CJK_FONT` names other font files to use instead, first
+first, separated as in `PATH`; set but empty, none is used. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
 embedding exception; the Windows and macOS fonts may be embedded in documents). The editor shows
-these characters with the same font, and texts are measured with its widths.
+these characters with the same fonts, and texts are measured with their widths.
 
 Characters no font has a glyph for (Chinese, Japanese and Korean on a computer without such a
 font, Ethiopic, emoji and others outside the Basic Multilingual Plane, control characters) print

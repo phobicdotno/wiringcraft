@@ -266,10 +266,11 @@ impl Doc {
             }
         }
         // The embedded fonts for text Helvetica cannot print follow, when any page has some:
-        // Inter as /F2, the CJK font as /F3.
+        // Inter as /F2, the CJK fonts as /F3 and up.
         let mut next_free = 6 + 3 * n + used.len() + image_obj.len() + shared.len();
         let mut fonts = "/F1 3 0 R".to_owned();
-        for embedded in [Embedded::Inter, Embedded::Cjk] {
+        let cjk = (0..wc_core::font::cjk_font_count()).filter_map(|i| u8::try_from(i).ok().map(Embedded::Cjk));
+        for embedded in std::iter::once(Embedded::Inter).chain(cjk) {
             let font_obj = next_free;
             if let Some(font) = unicode_font_objects(&self.pages, embedded, font_obj) {
                 next_free += font.len();
@@ -497,15 +498,17 @@ impl Doc {
     }
 }
 
-/// The page resource name of an embedded font: `/F2` for Inter, `/F3` for the CJK font.
+/// The page resource name of an embedded font: `/F2` for Inter, `/F3` for the first CJK font
+/// and on up for the next ones.
 pub fn font_resource(font: Embedded) -> &'static str {
+    const CJK: [&str; wc_core::font::MAX_CJK_FONTS] = ["F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"];
     match font {
         Embedded::Inter => "F2",
-        Embedded::Cjk => "F3",
+        Embedded::Cjk(i) => CJK.get(usize::from(i)).copied().unwrap_or("F3"),
     }
 }
 
-/// The objects of the embedded `font` (Inter as `/F2`, or the CJK font as `/F3`), numbered from
+/// The objects of the embedded `font` (Inter as `/F2`, or a CJK font as `/F3` and up), numbered from
 /// `first`: the Type 0 font, its
 /// `CIDFontType2`, the font descriptor, the font file (a subset holding the glyphs the pages
 /// print), the `ToUnicode` map that lets readers copy and search the text, and the
@@ -535,8 +538,8 @@ fn unicode_font_objects(pages: &[PageData], embedded: Embedded, first: usize) ->
     }
     let (font, base_name): (&[u8], &str) = match embedded {
         Embedded::Inter => (wc_core::font::UNICODE_FONT, "Inter-Regular"),
-        Embedded::Cjk => {
-            let cjk = wc_core::font::cjk_font()?;
+        Embedded::Cjk(i) => {
+            let cjk = wc_core::font::cjk_font_at(usize::from(i))?;
             (&cjk.data, &cjk.name)
         }
     };
@@ -931,7 +934,7 @@ impl Pen {
 
 /// `s` split into runs for the page's fonts: `/F1` (Helvetica, WinAnsi codes as [`pdf_text`]
 /// writes them), and for the characters WinAnsi has no code for, `/F2` (the embedded Inter) or
-/// `/F3` (the embedded CJK font), with two-byte codes. Each run is a hex string.
+/// `/F3` and up (the embedded CJK fonts), with two-byte codes. Each run is a hex string.
 pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
     let mut runs: Vec<(&'static str, String)> = Vec::new();
     for c in s.chars() {

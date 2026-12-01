@@ -14,8 +14,10 @@ pub static UNICODE_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.t
 pub enum Embedded {
     /// The bundled Inter ([`UNICODE_FONT`]).
     Inter,
-    /// The Chinese, Japanese and Korean font found on the computer ([`cjk_font`]).
-    Cjk,
+    /// A Chinese, Japanese and Korean font found on the computer ([`cjk_font_at`]), by its
+    /// place in the list looked through: a character the first lacks (Hangul in a font made for
+    /// Chinese, say) comes from the next that has it.
+    Cjk(u8),
 }
 
 /// A character's glyph in an embedded font: the font, its glyph id there and its advance width
@@ -33,9 +35,10 @@ fn unicode_face() -> Option<&'static ttf_parser::Face<'static>> {
         .as_ref()
 }
 
-/// The environment variable that names the Chinese, Japanese and Korean font file to print with
-/// (a TrueType `.ttf`, or the first font of a `.ttc` collection), in place of the ones looked for
-/// in the usual places. Set but empty, no such font is used: those characters print as `?`.
+/// The environment variable that names the Chinese, Japanese and Korean font files to print with
+/// (each a TrueType `.ttf`, or the first font of a `.ttc` collection; several separated as in
+/// `PATH`, first first), in place of the ones looked for in the usual places. Set but empty, no
+/// such font is used: those characters print as `?`.
 pub const CJK_FONT_ENV: &str = "WIRINGCRAFT_CJK_FONT";
 
 /// Where the Chinese, Japanese and Korean font is looked for, first found first: fonts with
@@ -90,33 +93,64 @@ struct Loaded {
     face: ttf_parser::Face<'static>,
 }
 
-fn loaded_cjk() -> Option<&'static Loaded> {
-    static LOADED: OnceLock<Option<&'static Loaded>> = OnceLock::new();
-    *LOADED.get_or_init(|| {
-        let paths = match std::env::var_os(CJK_FONT_ENV) {
+/// The most fonts looked through for Chinese, Japanese and Korean (each gets its own PDF font).
+pub const MAX_CJK_FONTS: usize = 8;
+
+/// The font files looked through, first first: [`CJK_FONT_ENV`], or the usual places.
+fn cjk_paths() -> &'static [std::path::PathBuf] {
+    static PATHS: OnceLock<Vec<std::path::PathBuf>> = OnceLock::new();
+    PATHS.get_or_init(|| {
+        let mut paths: Vec<std::path::PathBuf> = match std::env::var_os(CJK_FONT_ENV) {
             Some(p) if p.is_empty() => Vec::new(),
-            Some(p) => vec![std::path::PathBuf::from(p)],
-            None => cjk_candidates(),
+            Some(p) => std::env::split_paths(&p)
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect(),
+            None => cjk_candidates().into_iter().filter(|p| p.is_file()).collect(),
         };
-        paths.into_iter().find_map(|path| {
-            // Loaded once for the life of the program, like the bundled font.
-            let font: &'static CjkFont = Box::leak(Box::new(read_cjk_font(&path)?));
-            let face = ttf_parser::Face::parse(&font.data, 0).ok()?;
-            let loaded: &'static Loaded = Box::leak(Box::new(Loaded { font, face }));
-            Some(loaded)
-        })
+        paths.truncate(MAX_CJK_FONTS);
+        paths
     })
 }
 
-/// The Chinese, Japanese and Korean font the PDF prints with, read once from [`CJK_FONT_ENV`] or
-/// the first usable font in the usual places of the system. `None` when there is none: those
-/// characters print as `?`, and the export says so.
+/// How many fonts are looked through for Chinese, Japanese and Korean (each read only once a
+/// character the ones before it lack is printed).
+pub fn cjk_font_count() -> usize {
+    cjk_paths().len()
+}
+
+fn loaded_cjk(index: usize) -> Option<&'static Loaded> {
+    static LOADED: OnceLock<Vec<OnceLock<Option<&'static Loaded>>>> = OnceLock::new();
+    let slots = LOADED.get_or_init(|| cjk_paths().iter().map(|_| OnceLock::new()).collect());
+    *slots.get(index)?.get_or_init(|| {
+        let path = cjk_paths().get(index)?;
+        // Loaded once for the life of the program, like the bundled font.
+        let font: &'static CjkFont = Box::leak(Box::new(read_cjk_font(path)?));
+        let face = ttf_parser::Face::parse(&font.data, 0).ok()?;
+        let loaded: &'static Loaded = Box::leak(Box::new(Loaded { font, face }));
+        Some(loaded)
+    })
+}
+
+/// The Chinese, Japanese and Korean font at `index` in the list looked through, read once from
+/// [`CJK_FONT_ENV`] or the usual places of the system. `None` when there is none there, or it
+/// cannot be used.
+pub fn cjk_font_at(index: usize) -> Option<&'static CjkFont> {
+    loaded_cjk(index).map(|l| l.font)
+}
+
+/// Whether the Chinese, Japanese and Korean font at `index` has a glyph for `c`.
+pub fn cjk_font_has(index: usize, c: char) -> bool {
+    loaded_cjk(index).is_some_and(|l| l.face.glyph_index(c).is_some_and(|g| g.0 != 0))
+}
+
+/// The first Chinese, Japanese and Korean font the PDF prints with ([`cjk_font_at`]). `None`
+/// when there is none: those characters print as `?`, and the export says so.
 pub fn cjk_font() -> Option<&'static CjkFont> {
-    loaded_cjk().map(|l| l.font)
+    (0..cjk_font_count()).find_map(cjk_font_at)
 }
 
 /// `path` as a [`CjkFont`], when it is a TrueType font (or collection) with TrueType outlines
-/// and a glyph for 中. `None` otherwise.
+/// and a glyph for 中, あ or 가. `None` otherwise.
 pub fn read_cjk_font(path: &std::path::Path) -> Option<CjkFont> {
     let file = std::fs::read(path).ok()?;
     let data = first_face(&file)?;
@@ -124,7 +158,9 @@ pub fn read_cjk_font(path: &std::path::Path) -> Option<CjkFont> {
     let tables = face.raw_face();
     tables.table(ttf_parser::Tag::from_bytes(b"glyf"))?;
     tables.table(ttf_parser::Tag::from_bytes(b"loca"))?;
-    face.glyph_index('\u{4e2d}').filter(|g| g.0 != 0)?;
+    ['\u{4e2d}', '\u{3042}', '\u{ac00}']
+        .into_iter()
+        .find(|&c| face.glyph_index(c).is_some_and(|g| g.0 != 0))?;
     let name = face
         .names()
         .into_iter()
@@ -198,8 +234,8 @@ fn glyph_in(face: &ttf_parser::Face<'_>, font: Embedded, c: char) -> Option<Unic
 }
 
 /// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
-/// Helvetica whenever it can): from the bundled Inter, or else from the Chinese, Japanese and
-/// Korean font ([`cjk_font`]). `None` for a character WinAnsi encodes, a control character, and
+/// Helvetica whenever it can): from the bundled Inter, or else from the first Chinese, Japanese
+/// and Korean font that has it ([`cjk_font_at`]). `None` for a character WinAnsi encodes, a control character, and
 /// one neither font has a glyph for: those print as before (`?`). Only characters of the Basic
 /// Multilingual Plane: the PDF addresses them by their two-byte code point.
 pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
@@ -208,7 +244,9 @@ pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
     }
     unicode_face()
         .and_then(|face| glyph_in(face, Embedded::Inter, c))
-        .or_else(|| glyph_in(&loaded_cjk()?.face, Embedded::Cjk, c))
+        .or_else(|| {
+            (0..cjk_font_count()).find_map(|i| glyph_in(&loaded_cjk(i)?.face, Embedded::Cjk(u8::try_from(i).ok()?), c))
+        })
 }
 
 /// Helvetica advance widths (per 1000 em) for the printable ASCII characters, from Adobe's
@@ -482,7 +520,7 @@ mod tests {
         let Some(g) = unicode_glyph('\u{4e2d}') else {
             unreachable!("{} has no 中", cjk.path.display());
         };
-        assert_eq!(g.font, Embedded::Cjk);
+        assert!(matches!(g.font, Embedded::Cjk(_)), "{g:?}");
         assert!(pdf_prints('\u{4e2d}'));
         assert!((text_width_mm("\u{4e2d}", 0.72) - g.width / 1000.0).abs() < 1e-9);
         // Inter keeps the characters it has.

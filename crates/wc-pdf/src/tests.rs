@@ -4505,37 +4505,54 @@ fn chinese_japanese_and_korean_print_with_the_cjk_font() {
         Page::new("p2", "2", "制御盤 배전반 Шкаф"),
     ];
     let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
-    assert!(
-        !report.warnings.iter().any(|w| w.contains("cannot print")),
-        "{:?}",
-        report.warnings
-    );
     let text = String::from_utf8_lossy(&pdf);
+    // Each character comes from the first CJK font that has it (on Windows, Microsoft YaHei
+    // for the Chinese and Japanese, then Malgun Gothic for the Hangul).
+    let mut used: std::collections::BTreeSet<wc_core::font::Embedded> = Default::default();
+    for c in "配电柜制御盤배전반".chars() {
+        let Some(g) = wc_core::font::unicode_glyph(c) else {
+            // Only a computer whose fonts lack it, and CI asks for all of them on Linux.
+            assert!(
+                std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+                "no CJK font has {c}"
+            );
+            assert!(report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+            continue;
+        };
+        assert!(matches!(g.font, wc_core::font::Embedded::Cjk(_)), "{c}: {g:?}");
+        assert!(g.width > 500.0 && g.width < 1500.0, "{c}: {g:?}");
+        assert!(!report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+        let code = format!("{:04X}", u32::from(c));
+        assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
+        used.insert(g.font);
+    }
     // The title runs from Helvetica into the CJK font, by code point.
+    let Some(pei) = wc_core::font::unicode_glyph('配') else {
+        unreachable!("{} has 配", cjk.name);
+    };
     assert_eq!(
         writer::text_runs("K1 配电"),
         vec![
             ("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned()),
-            ("F3", "914D7535".to_owned())
+            (writer::font_resource(pei.font), "914D7535".to_owned())
         ]
     );
     assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
-    // Inter for the Cyrillic, the CJK font for the rest, each an embedded subset with a
+    // Inter for the Cyrillic and a font per CJK font used, each an embedded subset with a
     // ToUnicode map, so the text copies and searches as written.
-    assert_eq!(text.matches("/Subtype /Type0").count(), 2);
-    assert_eq!(text.matches("/FontFile2 ").count(), 2);
-    assert!(text.contains(&format!("+{} /CIDSystemInfo", cjk.name)), "{}", cjk.name);
+    assert_eq!(text.matches("/Subtype /Type0").count(), 1 + used.len());
+    assert_eq!(text.matches("/FontFile2 ").count(), 1 + used.len());
     assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
     assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
-    assert!(text.contains(" /F3 "));
-    for c in "配电柜制御盤배전반".chars() {
-        let code = format!("{:04X}", u32::from(c));
-        assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
-        let Some(g) = wc_core::font::unicode_glyph(c) else {
-            unreachable!("the CJK font has {c}");
+    for font in &used {
+        let wc_core::font::Embedded::Cjk(i) = *font else {
+            unreachable!("only CJK fonts are collected");
         };
-        assert_eq!(g.font, wc_core::font::Embedded::Cjk);
-        assert!(g.width > 500.0 && g.width < 1500.0, "{c}: {g:?}");
+        let Some(f) = wc_core::font::cjk_font_at(usize::from(i)) else {
+            unreachable!("font {i} printed a glyph");
+        };
+        assert!(text.contains(&format!("+{} /CIDSystemInfo", f.name)), "{}", f.name);
+        assert!(text.contains(&format!(" /{} ", writer::font_resource(*font))));
     }
     // Only the glyphs used go in: the PDF is a small part of the font.
     assert!(
