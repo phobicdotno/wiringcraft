@@ -320,6 +320,8 @@ enum Leave {
     ImportAsNew(Box<ImportAsNew>),
     /// Close the window.
     Close,
+    /// Close the project and show the start screen (File > Close project).
+    CloseProject,
 }
 
 /// Why a window close was called off while a dialog holds work of its own (#1019).
@@ -733,6 +735,10 @@ impl chrome::Status for StatusView<'_> {
         }
     }
 
+    fn recent(&self) -> &[PathBuf] {
+        &self.prefs.recent
+    }
+
     fn enabled(&self, a: Action) -> bool {
         let has = self.open.is_some();
         if let Some(se) = self.symbol_editor {
@@ -751,6 +757,8 @@ impl chrome::Status for StatusView<'_> {
         match a {
             Action::NewProject
             | Action::Open
+            | Action::OpenRecent
+            | Action::Exit
             | Action::OpenArchive
             | Action::ToggleChrome
             | Action::ToggleTheme
@@ -1868,6 +1876,7 @@ impl App {
         let what = match leave {
             Leave::Open(_) | Leave::ImportAsNew(_) => "The project was not opened",
             Leave::Close => "The window was not closed",
+            Leave::CloseProject => "The project was not closed",
         };
         if self
             .dialog
@@ -1900,7 +1909,58 @@ impl App {
             }
             Leave::ImportAsNew(a) => self.make_and_import(a.kind, &a.file, &a.options),
             Leave::Close => self.closing = Closing::Go,
+            Leave::CloseProject => self.close_project(),
         }
+    }
+
+    /// Why Close project cannot be done now, or `None`.
+    fn close_project_refused(&self) -> Option<&'static str> {
+        if self.open.is_none() {
+            Some("No project is open.")
+        } else if self.share.active() {
+            Some("Close project is not available in a shared session: stop sharing (or leave) first.")
+        } else if self.assistant.command_running() {
+            Some("Close project waits until the assistant's command has finished.")
+        } else {
+            None
+        }
+    }
+
+    /// File > Close project: with unsaved changes the person is asked first whether to save
+    /// them (#1019); without, or once answered, the project closes and the start screen shows.
+    fn ask_close_project(&mut self) {
+        if let Some(why) = self.close_project_refused() {
+            self.ed.message = why.into();
+            return;
+        }
+        if self.unsaved() {
+            self.ask_unsaved(Leave::CloseProject);
+        } else {
+            self.close_project();
+        }
+    }
+
+    /// Close the open project, dropping it as it is, and show the start screen. Everything
+    /// that belongs to it goes with it: its dialogs, the editor state, the find and terminal
+    /// strip windows and a save waiting for a typed value.
+    fn close_project(&mut self) {
+        if let Some(why) = self.close_project_refused() {
+            self.ed.message = why.into();
+            return;
+        }
+        let Some(closed) = self.open.take() else { return };
+        if self.dialog.as_ref().is_some_and(bound_to_project) {
+            self.dialog = None;
+        }
+        self.ed = Editor::default();
+        // The fresh editor keeps the user's hidden and locked layers.
+        self.ed.layers = self.prefs.layers.clone();
+        self.after_typed.clear();
+        self.after_open = None;
+        self.panels.reset();
+        self.find = None;
+        self.strip_editor = None;
+        self.ed.message = format!("Closed {}", closed.dir.display());
     }
 
     /// Save, then carry out what was asked. When the save does not go through, or a black box
@@ -2062,6 +2122,14 @@ impl App {
         match a {
             Action::Open => self.pending = Some(Pending::Open),
             Action::OpenArchive => self.pending = Some(Pending::OpenArchive),
+            Action::CloseProject => self.ask_close_project(),
+            // As the window's close button: asks about unsaved changes first.
+            Action::Exit => self.close_or_ask(),
+            Action::OpenRecent => {
+                self.ed.message =
+                    "Pick a recent project under File > Recent projects, in the ribbon's list or on the start screen."
+                        .into();
+            }
             Action::NewProject => {
                 let location = self
                     .open
@@ -3425,6 +3493,7 @@ impl App {
                             format!("A new project made from {} opens in its place.", a.file.display())
                         }
                         Leave::Close => "The window closes.".into(),
+                        Leave::CloseProject => "The project closes and the start screen shows.".into(),
                     });
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() {
@@ -6573,7 +6642,7 @@ fn add_panel(open: &mut Open, ed: &mut Editor, make: impl FnOnce(String, usize) 
 
 /// A value typed in a field (a Properties field, say) is entered when the field is left or on
 /// Enter. When this frame's actions save the project, open another one (which asks about
-/// unsaved changes, #1019) or copy the panel layout shown, while a field still has the keyboard (Ctrl+S typed in it), that
+/// unsaved changes, #1019), close it or the window, or copy the panel layout shown, while a field still has the keyboard (Ctrl+S typed in it), that
 /// action and those after it are taken out of `actions` and returned, to wait one frame: the
 /// field keeps the keyboard for this frame, so text typed in the same frame as Ctrl+S still
 /// reaches it. `App::update` takes them up in the next frame
@@ -6581,10 +6650,13 @@ fn add_panel(open: &mut Open, ed: &mut Editor, make: impl FnOnce(String, usize) 
 fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>) -> Vec<Action> {
     // Copy panel layout copies the layout as the project has it, so a value typed in its
     // fields is entered first.
-    let Some(at) = actions
-        .iter()
-        .position(|a| saves_project(*a) || matches!(*a, Action::Open | Action::CopyPanel))
-    else {
+    let Some(at) = actions.iter().position(|a| {
+        saves_project(*a)
+            || matches!(
+                *a,
+                Action::Open | Action::CopyPanel | Action::CloseProject | Action::Exit
+            )
+    }) else {
         return Vec::new();
     };
     if ctx.memory(|m| m.focused()).is_none() {
@@ -6618,7 +6690,9 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             (Key::Z, Action::Undo),
             (Key::Y, Action::Redo),
             (Key::O, Action::Open),
-            (Key::N, Action::AddPage),
+            (Key::N, Action::NewProject),
+            (Key::W, Action::CloseProject),
+            (Key::Q, Action::Exit),
             (Key::P, Action::ExportPdf),
             (Key::K, Action::Commit),
             (Key::R, Action::Reports),
@@ -6631,10 +6705,10 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             if typing && is_text_edit_key(k) {
                 continue;
             }
-            // With Shift first: Ctrl+Shift+N is a new project, Ctrl+Shift+Z redoes (a plain Ctrl
+            // With Shift first: Ctrl+Shift+N is a new page, Ctrl+Shift+Z redoes (a plain Ctrl
             // shortcut would also take them, as it lets Shift through).
             let shifted = match k {
-                Key::N => Some(Action::NewProject),
+                Key::N => Some(Action::AddPage),
                 Key::Z => Some(Action::Redo),
                 Key::S => Some(Action::SaveAs),
                 _ => None,
@@ -7446,6 +7520,13 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        // A project picked from File > Recent projects or the ribbon's list opens as one picked
+        // on the start screen does, after the panels entered a value typed in a field.
+        if let Some(d) = self.chrome.open_recent.take() {
+            let mut prefs = std::mem::take(&mut self.prefs);
+            self.open_dir(&d, &mut prefs);
+            self.prefs = prefs;
+        }
         for a in page_actions {
             self.run(a);
         }
@@ -8207,17 +8288,10 @@ fn welcome(
                     // Every entry stays reachable in a short window.
                     egui::ScrollArea::vertical().id_salt("recent").show(ui, |ui| {
                         for d in recent {
-                            let name = d
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| d.display().to_string());
-                            let (dot, text, hover) = match recent_problem(d) {
-                                None => (t.accent, RichText::new(name), d.display().to_string()),
-                                Some(why) => (
-                                    t.muted,
-                                    RichText::new(name).color(t.muted),
-                                    format!("{} ({why})", d.display()),
-                                ),
+                            let (name, problem, hover) = chrome::recent_entry(d);
+                            let (dot, text) = match problem {
+                                None => (t.accent, RichText::new(name)),
+                                Some(_) => (t.muted, RichText::new(name).color(t.muted)),
                             };
                             let r = panels::row(ui, false, panels::Lead::Dot(dot), text, false).on_hover_text(hover);
                             if r.clicked() {
@@ -8441,7 +8515,7 @@ mod renderer_tests {
             got
         };
         assert!(press(true).is_empty(), "Ctrl+N does nothing under a dialog");
-        assert!(matches!(press(false).as_slice(), [Action::AddPage]));
+        assert!(matches!(press(false).as_slice(), [Action::NewProject]));
     }
 
     #[test]
@@ -8505,7 +8579,28 @@ mod renderer_tests {
         assert_eq!(press(shift, Key::Z), [Action::Redo]);
         assert_eq!(press(Modifiers::COMMAND, Key::Z), [Action::Undo]);
         assert_eq!(press(Modifiers::COMMAND, Key::Y), [Action::Redo]);
-        assert_eq!(press(shift, Key::N), [Action::NewProject]);
+        assert_eq!(press(shift, Key::N), [Action::AddPage]);
+    }
+
+    /// The File shortcuts as in other CAD tools: Ctrl+N a new project, Ctrl+Shift+N a new page,
+    /// Ctrl+W closes the project and Ctrl+Q exits; Ctrl+O, Ctrl+S and Ctrl+Shift+S as before
+    /// (#2029).
+    #[test]
+    fn the_file_shortcuts_are_the_usual_ones() {
+        let ctx = egui::Context::default();
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        for (m, k, a) in [
+            (Modifiers::COMMAND, Key::N, Action::NewProject),
+            (shift, Key::N, Action::AddPage),
+            (Modifiers::COMMAND, Key::O, Action::Open),
+            (Modifiers::COMMAND, Key::S, Action::Save),
+            (shift, Key::S, Action::SaveAs),
+            (Modifiers::COMMAND, Key::W, Action::CloseProject),
+            (Modifiers::COMMAND, Key::Q, Action::Exit),
+        ] {
+            assert_eq!(press_ctrl(&ctx, m, k, false), [a], "{m:?} {k:?}");
+            assert_eq!(press_ctrl(&ctx, m, k, true), [a], "{m:?} {k:?} in a text field");
+        }
     }
 
     /// In a text field Ctrl+A, Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y are the field's (select its
@@ -10194,6 +10289,113 @@ mod nudge_tests {
     fn coil_on_disk(app: &App) -> Point {
         let saved = wc_core::store::load(&app.open.as_ref().unwrap().dir).unwrap();
         saved.pages[app.ed.page].symbols[1].at
+    }
+
+    /// Whether the frame painted the text `label`.
+    fn painted(app: &mut App, ctx: &egui::Context, label: &str) -> bool {
+        let out = app_frame_output(app, ctx, Vec::new(), false);
+        out.shapes
+            .iter()
+            .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == label))
+    }
+
+    /// File > Close project (Ctrl+W) with unsaved changes asks first: Cancel keeps the project
+    /// open with its changes, Don't save closes it and shows the start screen (#2029).
+    #[test]
+    fn close_project_asks_about_unsaved_changes_first() {
+        let ctrl_w = || vec![key(Key::W, Modifiers::COMMAND)];
+        let (_tmp, mut app, ctx) = changed_app();
+        app_frame(&mut app, &ctx, ctrl_w(), false);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Unsaved(Leave::CloseProject))),
+            "the person is asked"
+        );
+        click_button(&mut app, &ctx, "Cancel");
+        assert!(app.dialog.is_none());
+        assert!(
+            app.open.as_ref().is_some_and(|o| o.dirty),
+            "Cancel keeps the project and its change"
+        );
+        app_frame(&mut app, &ctx, ctrl_w(), false);
+        assert!(matches!(app.dialog, Some(Dialog::Unsaved(Leave::CloseProject))));
+        let sent = click_button(&mut app, &ctx, "Don't save");
+        assert!(app.open.is_none(), "Don't save closes the project");
+        assert!(!sent.contains(&egui::ViewportCommand::Close), "the window stays open");
+        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+    }
+
+    /// File > Close project without unsaved changes closes at once and shows the start screen;
+    /// the menus and the frame cope with no project open (#2029).
+    #[test]
+    fn close_project_without_changes_shows_the_start_screen() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.open.as_mut().unwrap().save().unwrap();
+        app.find = Some(Default::default());
+        app_frame(&mut app, &ctx, vec![key(Key::W, Modifiers::COMMAND)], false);
+        assert!(app.open.is_none(), "closed");
+        assert!(app.dialog.is_none(), "nothing asked");
+        assert!(app.find.is_none(), "the find window went with the project");
+        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        // With no project open the project's own commands do nothing.
+        for a in [Action::Save, Action::AddPage, Action::CloseProject, Action::ExportPdf] {
+            app.run(a);
+        }
+        assert!(app.open.is_none());
+        app_frame(&mut app, &ctx, Vec::new(), false);
+    }
+
+    /// File > Exit (Ctrl+Q) asks about unsaved changes as the window's close button does, and
+    /// closes the window once answered; without changes it closes at once (#2029).
+    #[test]
+    fn exit_asks_about_unsaved_changes_then_closes_the_window() {
+        use egui::ViewportCommand::Close;
+        let fresh = app;
+        let ctrl_q = || vec![key(Key::Q, Modifiers::COMMAND)];
+        let (_tmp, mut app, ctx) = changed_app();
+        let sent = app_frame(&mut app, &ctx, ctrl_q(), false);
+        assert!(!sent.contains(&Close), "not closed yet");
+        assert!(
+            matches!(app.dialog, Some(Dialog::Unsaved(Leave::Close))),
+            "the person is asked"
+        );
+        let sent = click_button(&mut app, &ctx, "Cancel");
+        assert!(!sent.contains(&Close), "Cancel keeps the window");
+        assert!(app.open.as_ref().is_some_and(|o| o.dirty));
+        app_frame(&mut app, &ctx, ctrl_q(), false);
+        let sent = click_button(&mut app, &ctx, "Don't save");
+        assert!(sent.contains(&Close), "Don't save closes the window");
+
+        let (_tmp, mut clean, ctx) = fresh(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        clean.open.as_mut().unwrap().save().unwrap();
+        let sent = app_frame(&mut clean, &ctx, ctrl_q(), false);
+        assert!(sent.contains(&Close), "nothing unsaved: closes at once");
+        assert!(clean.dialog.is_none());
+    }
+
+    /// File > Recent projects lists the start screen's recent projects and opens the one picked
+    /// (#2029).
+    #[test]
+    fn the_recent_projects_submenu_opens_a_project() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        app.open.as_mut().unwrap().save().unwrap();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        app.prefs.recent = vec![other_dir.clone()];
+        let (name, problem, _) = chrome::recent_entry(&other_dir);
+        assert_eq!(problem, None);
+        click_button(&mut app, &ctx, "File");
+        click_button(&mut app, &ctx, "Recent projects");
+        click_button(&mut app, &ctx, &name);
+        assert_eq!(
+            app.open.as_ref().map(|o| o.dir.clone()),
+            Some(other_dir),
+            "the recent project is open"
+        );
     }
 
     /// Escape closes Help, Report a problem as Cancel does: no form is opened (#1632).

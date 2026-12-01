@@ -2403,6 +2403,9 @@ impl App {
                 if a == Action::Assistant {
                     return Err("That would hide this panel.".into());
                 }
+                if a == Action::Exit {
+                    return Err("That would close WiringCraft; only the user does that.".into());
+                }
                 // The toolbar's own hold check (which page an action edits, with or without a
                 // panel shown): its refusal is an error here, as for the editing tools.
                 if let Some(name) = self
