@@ -3469,7 +3469,12 @@ fn a_2004_drawing_in_windows_1251_reads_cyrillic() -> TestResult {
 fn table_entity(v: Version, kind: u16, handle: u64, at: (f64, f64), block: u64) -> Obj {
     let mut t = entity(v, kind, handle, head(None));
     // Insertion point, scale 1 (data flags 3), rotation, extrusion, no attributes.
-    t.data.bd3((at.0, at.1, 0.0)).bb(3).bd(0.0).bd3((0.0, 0.0, 1.0)).b(false);
+    t.data
+        .bd3((at.0, at.1, 0.0))
+        .bb(3)
+        .bd(0.0)
+        .bd3((0.0, 0.0, 1.0))
+        .b(false);
     // The flag for the table value and the horizontal direction: read past, never used.
     t.data.bs(6).bd3((1.0, 0.0, 0.0));
     t.handles.h(5, block);
@@ -3478,7 +3483,13 @@ fn table_entity(v: Version, kind: u16, handle: u64, at: (f64, f64), block: u64) 
 
 #[test]
 fn a_table_is_drawn_by_its_anonymous_block() -> TestResult {
-    for v in [Version::R2004, Version::R2007, Version::R2010, Version::R2013, Version::R2018] {
+    for v in [
+        Version::R2004,
+        Version::R2007,
+        Version::R2010,
+        Version::R2013,
+        Version::R2018,
+    ] {
         let cell = line(v, 0x41, head(Some(0x40)), (0.0, 0.0), (10.0, 0.0));
         let objs = vec![
             entry(v, LAYER, LAYER_H, "0"),
@@ -3500,6 +3511,112 @@ fn a_table_is_drawn_by_its_anonymous_block() -> TestResult {
         assert_eq!(d.model.len(), 1, "{v:?}: {:?}", d.model);
         assert_eq!(d.skipped.get("ACAD_TABLE"), None, "{v:?}: {:?}", d.skipped);
         assert_eq!(d.skipped.get(TABLE_UNRESOLVED), Some(&1), "{v:?}: {:?}", d.skipped);
+    }
+    Ok(())
+}
+
+/// A MULTILEADER (custom class) laid out as the specification gives it: one leader root at
+/// (20, 10) with one leader line through (0, 0) and (10, 10), arrow heads of size 2, and the
+/// text "Pump" at (22, 12), 2.5 high; when `text` is false, no text content.
+fn multileader_entity(v: Version, kind: u16, handle: u64, text: bool) -> Obj {
+    let r2010 = v >= Version::R2010;
+    let mut m = entity(v, kind, handle, head(None));
+    if r2010 {
+        m.data.bs(2);
+    }
+    // One leader root: valid, unknown, connection point, direction, no breaks, index 0,
+    // landing distance.
+    m.data
+        .bl(1)
+        .b(true)
+        .b(true)
+        .bd3((20.0, 10.0, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bl(0);
+    m.data.bl(0).bd(4.0);
+    // One leader line: two points, no break infos, index 0, and from 2010 its own fields.
+    m.data
+        .bl(1)
+        .bl(2)
+        .bd3((0.0, 0.0, 0.0))
+        .bd3((10.0, 10.0, 0.0))
+        .bl(0)
+        .bl(0);
+    if r2010 {
+        m.data.bs(1).bs(256).bl(0).rc(0).bl(0).bd(2.0).bl(0);
+        m.data.bs(0);
+    }
+    // Overall scale, content base point, text height, arrow size, landing gap, four shorts.
+    m.data.bd(1.0).bd3((20.0, 10.0, 0.0)).bd(2.5).bd(2.0).bd(1.0);
+    m.data.bs(1).bs(1).bs(0).bs(1);
+    m.data.b(text);
+    if text {
+        m.text("Pump");
+        m.data
+            .bd3((0.0, 0.0, 1.0))
+            .bd3((22.0, 12.0, 0.0))
+            .bd3((1.0, 0.0, 0.0))
+            .bd(0.0);
+        m.data.bd(0.0).bd(0.0).bd(1.0).bs(1).bs(256).bl(0).rc(0).bs(1);
+        // Fields after the alignment: read past, never used.
+        m.data.bs(1);
+    }
+    m
+}
+
+#[test]
+fn a_multileader_draws_its_leader_arrow_and_text() -> TestResult {
+    for v in [Version::R2007, Version::R2010, Version::R2013, Version::R2018] {
+        let objs = vec![
+            entry(v, LAYER, LAYER_H, "0"),
+            entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+            multileader_entity(v, 500, 0x300, true),
+            multileader_entity(v, 500, 0x301, false),
+        ];
+        let classes = classes_section(v, &[(500, "MULTILEADER", true)]);
+        let d = drawing(&sections_with_classes(v, &objs, classes))?;
+        assert!(d.damaged.is_empty(), "{v:?}: {:?}", d.damaged);
+        assert!(d.skipped.is_empty(), "{v:?}: {:?}", d.skipped);
+        let leaders: Vec<&Vec<Point>> = d
+            .model
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Polyline {
+                    points, filled: false, ..
+                } => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(leaders.len(), 2, "{v:?}: {:?}", d.model);
+        for points in leaders {
+            let want = [(0.0, 0.0), (10.0, -10.0), (20.0, -10.0)];
+            assert_eq!(points.len(), 3, "{v:?}: {points:?}");
+            for (p, w) in points.iter().zip(want) {
+                assert!(near(*p, Point::new(w.0, w.1)), "{v:?}: {points:?}");
+            }
+        }
+        // The arrow heads: filled triangles with their tip on the first point.
+        let heads: Vec<&Vec<Point>> = d
+            .model
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Polyline {
+                    points, filled: true, ..
+                } => Some(points),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heads.len(), 2, "{v:?}: {:?}", d.model);
+        for points in heads {
+            assert_eq!(points.len(), 3, "{v:?}: {points:?}");
+            assert!(
+                points.iter().any(|p| near(*p, Point::new(0.0, 0.0))),
+                "{v:?}: {points:?}"
+            );
+            // Two long: the base is sqrt(2) along each axis from the tip.
+            assert!(points.iter().all(|p| p.x.hypot(p.y) <= 2.1), "{v:?}: {points:?}");
+        }
+        assert_eq!(texts(&d.model), ["Pump"], "{v:?}");
     }
     Ok(())
 }
