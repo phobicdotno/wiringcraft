@@ -37,6 +37,11 @@ log = "0.4"
 # The user's real home and Documents folders (moved by OneDrive, localized on Linux).
 dirs = "6"
 
+# macOS: turn off winit's default application menu, whose Quit skips the unsaved question
+# (main.rs `quit_through_exit`). The same winit eframe uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = { version = "0.30", default-features = false }
+
 [dev-dependencies]
 tempfile.workspace = true
 zip.workspace = true

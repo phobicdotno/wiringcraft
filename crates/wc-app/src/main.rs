@@ -8004,6 +8004,12 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        // A project taken off File > Recent projects or the ribbon's list is forgotten as one
+        // removed on the start screen is (#2050).
+        if let Some(d) = self.chrome.forget_recent.take() {
+            self.prefs.forget(&d);
+            self.prefs.save();
+        }
         self.apply_page_drop();
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
@@ -9041,6 +9047,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: main_viewport(&Prefs::load().window),
         renderer: renderer_for(wanted.as_deref()),
+        event_loop_builder: quit_through_exit(),
         ..Default::default()
     };
     // No usable OpenGL (a remote desktop session, a virtual machine, a missing graphics driver
@@ -9076,6 +9083,23 @@ fn main() -> eframe::Result {
         restart_with_wgpu(&e.to_string(), true);
     }
     result
+}
+
+/// On macOS, leave out winit's default application menu. Its Quit item (Cmd+Q) ends the app
+/// at once, without the unsaved-changes question that File > Exit and the close button ask
+/// (#2050). Without that menu Cmd+Q reaches the app as a key press and runs File > Exit.
+#[cfg(target_os = "macos")]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    Some(Box::new(|builder| {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
+    }))
+}
+
+/// Other systems have no application menu of their own: nothing to change.
+#[cfg(not(target_os = "macos"))]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    None
 }
 
 /// Environment variable that picks the graphics backend: `glow` (OpenGL, the default) or `wgpu`.
@@ -12902,6 +12926,22 @@ mod nudge_tests {
             app.open.as_ref().is_some_and(|o| o.dir == dir),
             "the other did not open"
         );
+    }
+
+    /// A project taken off File > Recent projects or the ribbon's list leaves the recent
+    /// projects, as the start screen's "Remove from recent projects" does (#2050).
+    #[test]
+    fn a_recent_project_removed_from_the_menu_is_forgotten() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let gone = PathBuf::from("wc-forget-recent-test-project");
+        let kept = PathBuf::from("wc-keep-recent-test-project");
+        app.prefs.recent = vec![gone.clone(), kept.clone()];
+        app.chrome.forget_recent = Some(gone);
+        let _ = app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.prefs.recent, vec![kept]);
+        assert_eq!(app.chrome.forget_recent, None, "handled once");
     }
 
     /// Save as while another file dialog waits to open is refused before it applies the black

@@ -3784,6 +3784,7 @@ dependencies = [
  "wc-share",
  "wc-vcs",
  "wgpu",
+ "winit",
  "winresource",
  "zip",
 ]
