@@ -249,7 +249,8 @@ fn dxf_text_keeps_percent_signs_backslashes_and_wide_characters_literal() {
     assert_eq!(vector::dxf_text("a\\U+0041"), "a\\U+005CU+0041");
     // A lone percent sign starts no code and stays readable.
     assert_eq!(vector::dxf_text("100 % on"), "100 % on");
-    assert_eq!(vector::dxf_text("%\t%d"), "\\U+0025\\U+0025d");
+    assert_eq!(vector::dxf_text("%\n%d"), "\\U+0025\\U+0025d");
+    assert_eq!(vector::dxf_text("%\u{200b}%d"), "\\U+0025\\U+0025d");
     // Beyond U+FFFF there is no four-digit code; a five-digit one would be misread.
     assert_eq!(vector::dxf_text("ok \u{1F600}"), "ok ?");
     assert_eq!(vector::dxf_text("Ålesund\n"), "\\U+00C5lesund");
@@ -257,7 +258,82 @@ fn dxf_text_keeps_percent_signs_backslashes_and_wide_characters_literal() {
     // feed); a caret at the end starts nothing (#1250).
     assert_eq!(vector::dxf_text("x^2 A^J"), "x\\U+005E2 A\\U+005EJ");
     assert_eq!(vector::dxf_text("up^"), "up^");
-    assert_eq!(vector::dxf_text("^\t^"), "\\U+005E^");
+    assert_eq!(vector::dxf_text("^\n^"), "\\U+005E^");
+}
+
+#[test]
+fn svg_and_dxf_draw_a_tab_as_a_space_and_leave_format_characters_out() {
+    // #2026: a tab was dropped, joining the words, and a direction mark or zero-width space
+    // was written as a code a CAD program shows as a box; an override turns SVG text around.
+    assert_eq!(vector::dxf_text("a\tb"), "a b");
+    assert_eq!(
+        vector::dxf_text("\u{200e}K1\u{200f}\u{200b}\u{feff}\u{2060}\u{202e}\u{ad}"),
+        "K1"
+    );
+    let mut pen = crate::writer::Pen::new(100.0);
+    pen.text((10.0, 20.0), 2.5, 0, "\u{200e}-K1\tPump\u{202e}\u{feff}");
+    // A text kept as it was stored, not through the pen, is written the same way.
+    pen.prims.push(crate::writer::Prim::Text {
+        at: (10.0, 40.0),
+        anchor: (10.0, 40.0),
+        align: 0,
+        height: 2.5,
+        angle: 0.0,
+        text: "\u{200b}-K2\tFan\u{2066}".into(),
+        ink: crate::writer::Stroke {
+            rgb: (0.0, 0.0, 0.0),
+            width: 0.25,
+        },
+        layer: None,
+    });
+    let page = PageDrawing {
+        id: "p1".into(),
+        number: "1".into(),
+        title: "Motors\u{200e}\tA".into(),
+        size_mm: (100.0, 100.0),
+        prims: pen.prims,
+        pictures: Vec::new(),
+        panel: false,
+    };
+    let s = svg(&page);
+    assert!(s.contains(">-K1 Pump</text>"), "{s}");
+    assert!(s.contains(">-K2 Fan</text>"), "{s}");
+    assert!(s.contains("<title>1 Motors A</title>"), "{s}");
+    for c in ['\t', '\u{200e}', '\u{200b}', '\u{202e}', '\u{feff}', '\u{2066}'] {
+        assert!(!s.contains(c), "{c:?} in {s}");
+    }
+    let d = dxf(&page);
+    assert!(d.contains("\n1\n-K1 Pump\n"), "{d}");
+    assert!(d.contains("\n1\n-K2 Fan\n"), "{d}");
+    assert!(!d.contains("\\U+20") && !d.contains("\\U+FEFF"), "{d}");
+    assert!(vector::dxf_warnings(&page, true).is_empty());
+    // A tag character is beyond U+FFFF but left out, so the DXF writes no `?` for it.
+    let mut tagged = page.clone();
+    let mut pen = crate::writer::Pen::new(100.0);
+    pen.text((10.0, 60.0), 2.5, 0, "\u{1f1f3}\u{e0067}\u{e007f}");
+    tagged.prims = pen.prims;
+    assert!(dxf(&tagged).contains("\n1\n?\n"));
+    assert_eq!(
+        vector::dxf_warnings(&tagged, false).len(),
+        1,
+        "the flag is still beyond U+FFFF"
+    );
+    tagged.prims.clear();
+    tagged.prims.push(crate::writer::Prim::Text {
+        at: (10.0, 60.0),
+        anchor: (10.0, 60.0),
+        align: 0,
+        height: 2.5,
+        angle: 0.0,
+        text: "A\u{e0067}\u{e007f}".into(),
+        ink: crate::writer::Stroke {
+            rgb: (0.0, 0.0, 0.0),
+            width: 0.25,
+        },
+        layer: None,
+    });
+    assert!(dxf(&tagged).contains("\n1\nA\n"));
+    assert!(vector::dxf_warnings(&tagged, true).is_empty());
 }
 
 #[test]
