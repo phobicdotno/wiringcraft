@@ -162,10 +162,11 @@ pub struct Doc {
 
 /// Encode text for the WinAnsi Helvetica font as a hex string. Latin-1 characters map directly
 /// (covers æ ø å ä ö ü é ...), the euro, curly quotes, ellipsis, dashes and the rest of WinAnsi
-/// to their codes; an arrow becomes '>' and anything else '?'.
+/// to their codes; an arrow becomes '>', a tab a space, a Unicode format character (a direction
+/// mark, zero-width space, soft hyphen...) nothing, and anything else '?'.
 pub fn pdf_text(s: &str) -> String {
     let mut out = String::from("<");
-    for c in s.chars() {
+    for c in wc_core::font::drawn_text(s).chars() {
         let b = match c {
             '\u{2192}' => b'>',
             _ => wc_core::font::winansi_code(c).unwrap_or(b'?'),
@@ -718,7 +719,10 @@ impl Pen {
     /// Text turned by `angle` degrees counter-clockwise around its anchor. Text whose height is
     /// not above zero is left out, as the editor shows none: a negative font size would print
     /// it upside down in the PDF and as an invalid size in the SVG and DXF.
+    /// A tab is drawn as a space and Unicode format characters are left out
+    /// ([`wc_core::font::drawn_text`]), so they never print as `?`.
     pub fn text_at_angle(&mut self, at: (f64, f64), height_mm: f64, align: u8, angle: f64, s: &str) {
+        let s = &*wc_core::font::drawn_text(s);
         if s.is_empty() || !all_finite(&[at, (height_mm, 0.0)]) || height_mm <= 0.0 {
             return;
         }
@@ -990,6 +994,32 @@ mod tests {
         );
         assert_eq!(pdf_text("a\u{2192}b"), "<613E62>", "an arrow becomes '>'");
         assert_eq!(pdf_text("\u{65e5}"), "<3F>", "outside WinAnsi becomes '?'");
+    }
+
+    #[test]
+    fn a_tab_prints_as_a_space_and_format_characters_not_at_all() {
+        // #2026: neither may come out as '?'.
+        assert_eq!(pdf_text("a\tb"), "<612062>");
+        assert_eq!(pdf_text("\u{200e}K\u{200b}1\u{feff}\u{2060}\u{202e}\u{ad}"), "<4B31>");
+        // The pen draws, measures and records the text as printed.
+        let mut pen = Pen::new(100.0);
+        pen.text((10.0, 10.0), 2.5, 2, "\u{200e}a\tb\u{200f}");
+        pen.text((10.0, 20.0), 2.5, 0, "\u{feff}\u{200b}");
+        let texts: Vec<&str> = pen
+            .prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["a b"], "a text of format characters only draws nothing");
+        assert!(pen.ops.contains("<612062> Tj"), "{}", pen.ops);
+        assert!(!pen.ops.contains("3F"), "{}", pen.ops);
+        let Some(Prim::Text { at, .. }) = pen.prims.first() else {
+            unreachable!("{:?}", pen.prims.len())
+        };
+        assert!((at.0 - (10.0 - text_width_mm("a b", 2.5))).abs() < 1e-9, "{at:?}");
     }
 
     #[test]

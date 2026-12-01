@@ -332,10 +332,12 @@ fn rgb(ink: &Stroke) -> String {
 }
 
 /// `s` escaped for SVG text and attributes. Control characters and U+FFFE and U+FFFF, which
-/// XML does not allow (a viewer refuses the whole file), are left out.
+/// XML does not allow (a viewer refuses the whole file), are left out. A tab is written as a
+/// space and Unicode format characters (a direction mark or override, which would turn the text
+/// around in a viewer, a zero-width space...) are left out, as the PDF draws them.
 fn xml(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
+    for ch in wc_core::font::drawn_text(s).chars() {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -540,10 +542,16 @@ fn aci(ink: &Stroke) -> u8 {
 /// DXF text: ASCII as is, anything else as `\U+XXXX`, which DXF readers turn back into text.
 /// A backslash, and a `%` next to another `%`, are written as codes too, so readers do not take
 /// them for a `\U+XXXX` or `%%` code; a character beyond U+FFFF, which has no four-digit code,
-/// becomes `?` ([`dxf_warnings`] names the texts that have one).
+/// becomes `?` ([`dxf_warnings`] names the texts that have one). A tab is written as a space and
+/// Unicode format characters are left out, as the PDF draws them, rather than as codes a reader
+/// shows as a box or `?`.
 pub(crate) fn dxf_text(s: &str) -> String {
-    // Control characters are dropped first, so two `%` they stood between are seen as a pair.
-    let chars: Vec<char> = s.chars().filter(|c| !c.is_control()).collect();
+    // Control and format characters are dropped first, so two `%` they stood between are seen
+    // as a pair.
+    let chars: Vec<char> = wc_core::font::drawn_text(s)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
     let mut out = String::new();
     for (i, &ch) in chars.iter().enumerate() {
         let percent_pair =
@@ -572,13 +580,16 @@ pub fn dxf_warnings(page: &PageDrawing, name_texts: bool) -> Vec<String> {
     page.prims
         .iter()
         .filter_map(|p| match p {
-            Prim::Text { text, .. } if text.chars().any(|c| u32::from(c) > 0xFFFF) => Some(text),
+            // A tag character beyond U+FFFF is a format character, left out rather than a `?`.
+            Prim::Text { text, .. } if wc_core::font::drawn_text(text).chars().any(|c| u32::from(c) > 0xFFFF) => {
+                Some(text)
+            }
             _ => None,
         })
         .filter(|text| seen.insert(text.as_str()))
         .map(|text| {
             let what = if name_texts {
-                let shown: String = text
+                let shown: String = wc_core::font::drawn_text(text)
                     .chars()
                     .filter(|c| !c.is_control())
                     .map(|c| if u32::from(c) > 0xFFFF { '?' } else { c })
@@ -977,7 +988,9 @@ mod tests {
     #[test]
     fn xml_escapes_markup_and_drops_characters_xml_forbids() {
         assert_eq!(xml("a<b>&\"c\""), "a&lt;b&gt;&amp;&quot;c&quot;");
-        assert_eq!(xml("x\u{0}y\u{1B}z\n\t"), "xyz");
+        assert_eq!(xml("x\u{0}y\u{1B}z\n"), "xyz");
+        // A tab is a space and format characters are left out, as in the PDF (#2026).
+        assert_eq!(xml("a\tb\u{200e}\u{202e}\u{feff}"), "a b");
         assert_eq!(xml("\u{FFFE}ok\u{FFFF}"), "ok");
         // An apostrophe and non-ASCII text stay as they are.
         assert_eq!(xml("it's Ålesund \u{1F600}"), "it's Ålesund \u{1F600}");
