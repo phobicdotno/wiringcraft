@@ -3877,7 +3877,12 @@ fn a_damaged_2000_file_header_is_an_error() {
 
 /// An AutoCAD 2000 3D vertex owned by `owner` that names its previous and next entity in the
 /// handle stream ("no links" flag clear), as a vertex of an edited polyline does.
-fn linked_vertex(handle: u64, owner: u64, (prev, next): (u64, u64), (x, y): (f64, f64)) -> Obj {
+fn linked_vertex(handle: u64, owner: u64, links: (u64, u64), at: (f64, f64)) -> Obj {
+    linked_vertex_shown(handle, owner, links, at, true)
+}
+
+/// [`linked_vertex`], invisible unless `shown`.
+fn linked_vertex_shown(handle: u64, owner: u64, (prev, next): (u64, u64), (x, y): (f64, f64), shown: bool) -> Obj {
     let mut o = Obj::new(Version::R2000, 11, handle);
     let d = &mut o.data;
     d.bs(0)
@@ -3889,7 +3894,7 @@ fn linked_vertex(handle: u64, owner: u64, (prev, next): (u64, u64), (x, y): (f64
         .bd(1.0)
         .bb(0)
         .bb(0)
-        .bs(0)
+        .bs(u16::from(!shown))
         .rc(0);
     d.rc(0).bd3((x, y, 0.0));
     o.handles.h(4, owner).h(3, 0).h(4, prev).h(4, next).h(5, LAYER_H);
@@ -3957,6 +3962,32 @@ fn a_2000_polyline_with_a_broken_or_looping_chain_is_drawn_in_handle_order() -> 
             "{wrong:X}"
         );
         assert_eq!(d.skipped.get(UNCHAINED_POLYLINE), Some(&1), "{:?}", d.skipped);
+    }
+    Ok(())
+}
+
+/// A chain from the first to the last vertex that passes a visible vertex by, or runs through
+/// an invisible vertex of another polyline, is no chain of this polyline: handle order, said.
+#[test]
+fn a_2000_polyline_chain_that_skips_a_vertex_or_leaves_the_polyline_is_not_followed() -> TestResult {
+    let v = Version::R2000;
+    // 0x103 -> 0x102 directly: 0x101 is left off the chain.
+    let skipping = r2000_polyline(&[
+        (0x101, 0x102, (10.0, 0.0)),
+        (0x102, 0x104, (10.0, 10.0)),
+        (0x103, 0x102, (0.0, 0.0)),
+    ]);
+    // 0x103 -> 0x150 (invisible, another polyline's) -> 0x101 -> 0x102.
+    let mut leaving = r2000_polyline(&[
+        (0x101, 0x102, (10.0, 0.0)),
+        (0x102, 0x104, (10.0, 10.0)),
+        (0x103, 0x150, (0.0, 0.0)),
+    ]);
+    leaving.push(linked_vertex_shown(0x150, 0x200, (0, 0x101), (5.0, 5.0), false));
+    for (what, objs) in [("skipping", skipping), ("leaving", leaving)] {
+        let d = drawing(&sections(v, &objs, &[]))?;
+        assert_eq!(polyline_points(&d), [(10.0, 0.0), (10.0, 10.0), (0.0, 0.0)], "{what}");
+        assert_eq!(d.skipped.get(UNCHAINED_POLYLINE), Some(&1), "{what} {:?}", d.skipped);
     }
     Ok(())
 }

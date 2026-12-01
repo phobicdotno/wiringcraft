@@ -437,9 +437,9 @@ struct Decoded {
     layers: HashMap<u64, String>,
     /// Invisible entities, whose vertices and attributes are left out with them.
     hidden: HashSet<u64>,
-    /// The next entity after each AutoCAD 2000 vertex, by the vertex's handle: the chain a
-    /// polyline's vertices are drawn in.
-    next: HashMap<u64, u64>,
+    /// The next entity after each AutoCAD 2000 vertex and the vertex's owner, by the vertex's
+    /// handle: the chain a polyline's vertices are drawn in.
+    next: HashMap<u64, (u64, Owner)>,
 }
 
 const BLOCK_HEADER: u16 = 49;
@@ -902,7 +902,7 @@ fn decode(
     let common = entity_common(&mut o)?;
     // Kept before an invisible or control vertex is left out, so the chain runs past it.
     if let (10 | 11, Some(next)) = (o.kind, common.next) {
-        out.next.insert(handle, next);
+        out.next.insert(handle, (next, common.owner));
     }
     if common.invisible {
         out.hidden.insert(handle);
@@ -1292,12 +1292,14 @@ fn owned(o: &mut Object) -> Result<(Vec<u64>, Option<Ends>)> {
 }
 
 /// The vertices of an AutoCAD 2000 polyline from `first` to `last` along the next-entity chain,
-/// with the hidden ones (invisible, spline control points) passed over. `None` when the chain
-/// leaves the polyline's vertices, ends early or loops.
+/// with its hidden ones (invisible, spline control points) passed over. `None` when the chain
+/// leaves the vertices of `polyline`, ends early, loops or misses one of its visible vertices
+/// (`by_handle`).
 fn chained<'a>(
+    polyline: u64,
     (first, last): Ends,
     by_handle: &HashMap<u64, &'a Item>,
-    next: &HashMap<u64, u64>,
+    next: &HashMap<u64, (u64, Owner)>,
     hidden: &HashSet<u64>,
 ) -> Option<Vec<&'a Item>> {
     let mut out = Vec::new();
@@ -1310,13 +1312,16 @@ fn chained<'a>(
         }
         match by_handle.get(&at) {
             Some(v) => out.push(*v),
-            None if hidden.contains(&at) && next.contains_key(&at) => {}
+            None if hidden.contains(&at)
+                && next
+                    .get(&at)
+                    .is_some_and(|&(_, owner)| owner == Owner::Object(polyline)) => {}
             None => return None,
         }
         if at == last {
-            return Some(out);
+            return (out.len() == by_handle.len()).then_some(out);
         }
-        at = *next.get(&at)?;
+        at = next.get(&at)?.0;
     }
     None
 }
@@ -1723,7 +1728,7 @@ impl Decoded {
                     // first to its last vertex; handle order when it names none.
                     let ordered: Vec<&Item> = if let Some(ends) = item.ends.filter(|&(first, _)| first != 0) {
                         let by_handle: HashMap<u64, &Item> = vertices.iter().map(|v| (v.handle, *v)).collect();
-                        match chained(ends, &by_handle, &next, &hidden) {
+                        match chained(item.handle, ends, &by_handle, &next, &hidden) {
                             Some(chain) => chain,
                             None => {
                                 *skipped.entry(UNCHAINED_POLYLINE.to_owned()).or_default() += 1;
