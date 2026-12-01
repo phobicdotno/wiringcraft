@@ -841,44 +841,46 @@ pub const TOOLBAR: &[&[Action]] = &[
 /// A named group of ribbon buttons.
 pub type RibbonGroup = (&'static str, &'static [Action]);
 
-/// Ribbon tabs, each with named groups.
+/// The ribbon tab the ribbon opens on by default: Home, the drawing tools.
+pub const HOME_TAB: usize = 1;
+
+/// Ribbon tabs, each with named groups. The same grouping as the classic menus (#2031, #2055):
+/// File holds the project commands and the exports, Tools the project-wide commands; every
+/// command is on one tab only.
 pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
-        "Start",
+        "File",
         &[
             (
                 "Project",
                 &[
                     Action::NewProject,
                     Action::Open,
+                    Action::OpenArchive,
                     Action::OpenRecent,
                     Action::Save,
                     Action::SaveAs,
                     Action::CloseProject,
-                    Action::Exit,
-                    Action::Check,
-                    Action::Reports,
-                    Action::ExportPdf,
-                    Action::ExportDrawings,
-                    Action::ExportAml,
-                    Action::ExportWagoMarking,
-                    Action::ExportWagoConfigurator,
-                    Action::ImportWagoConfigurator,
                 ],
             ),
             (
-                "Edit",
+                "Export",
                 &[
-                    Action::Undo,
-                    Action::Redo,
-                    Action::Cut,
-                    Action::Copy,
-                    Action::Paste,
-                    Action::Delete,
-                    Action::Find,
+                    Action::ExportPdf,
+                    Action::ExportDrawings,
+                    Action::ExportAml,
+                    Action::ExportCutList,
+                    Action::ExportWagoMarking,
+                    Action::ExportWagoConfigurator,
                 ],
             ),
-            ("Assistant", &[Action::Assistant]),
+            ("Settings", &[Action::ProjectProps, Action::Translations]),
+            ("Exit", &[Action::Exit]),
+        ],
+    ),
+    (
+        "Home",
+        &[
             (
                 "Draw",
                 &[
@@ -888,6 +890,23 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::BlackBoxTool,
                     Action::Rotate,
                     Action::Mirror,
+                ],
+            ),
+            (
+                "Insert",
+                &[Action::ToggleAutoWire, Action::InsertMacro, Action::SaveMacro],
+            ),
+            (
+                "Edit",
+                &[
+                    Action::Undo,
+                    Action::Redo,
+                    Action::Cut,
+                    Action::Copy,
+                    Action::Paste,
+                    Action::Duplicate,
+                    Action::SelectAll,
+                    Action::Delete,
                 ],
             ),
             (
@@ -926,39 +945,44 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::DeletePage,
                 ],
             ),
-            ("Terminals", &[Action::TerminalStrips]),
             (
-                "View",
+                "Panels",
                 &[
-                    Action::ZoomIn,
-                    Action::ZoomOut,
-                    Action::ZoomFit,
-                    Action::ToggleGrid,
-                    Action::Layers,
-                    Action::LiveCheck,
+                    Action::NewPanel,
+                    Action::NewDoorPanel,
+                    Action::ArrangePanel,
+                    Action::CopyPanel,
+                    Action::DeletePanel,
                 ],
             ),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("Zoom", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
+            ("Show", &[Action::ToggleGrid, Action::Layers]),
+            ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
+            ("Assistant", &[Action::Assistant]),
         ],
     ),
     (
         "Import",
         &[
             (
-                "Projects and pages",
+                "Projects and drawings",
                 &[
-                    Action::OpenArchive,
                     Action::ImportEplan,
                     Action::ImportSwe,
-                    Action::ImportAml,
+                    Action::ImportArchive,
                     Action::ImportPageDwg,
                     Action::ImportPageDxf,
-                    Action::ImportPlcCsv,
                     Action::ImportPdf,
-                    Action::ImportArchive,
+                    Action::ImportAml,
                 ],
             ),
             (
-                "Parts",
+                "Libraries and parts",
                 &[
                     Action::ImportSweLibrary,
                     Action::ImportPartsEdz,
@@ -966,6 +990,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::ImportPartsCsv,
                 ],
             ),
+            ("Data", &[Action::ImportPlcCsv, Action::ImportWagoConfigurator]),
         ],
     ),
     (
@@ -979,6 +1004,18 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
         ],
     ),
     (
+        "Tools",
+        &[
+            ("Check", &[Action::Check, Action::LiveCheck]),
+            ("Documents", &[Action::Reports, Action::PlcRacks]),
+            (
+                "Wiring",
+                &[Action::NumberWires, Action::TerminalStrips, Action::PotentialSpecs],
+            ),
+            ("Find", &[Action::Find]),
+        ],
+    ),
+    (
         "Versions",
         &[
             ("Versions", &[Action::Commit, Action::NewBranch, Action::History]),
@@ -987,11 +1024,11 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
         ],
     ),
     (
-        "View",
-        &[
-            ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
-            ("Assistant", &[Action::Assistant]),
-        ],
+        "Help",
+        &[(
+            "Help",
+            &[Action::ReportProblem, Action::RequestFunction, Action::ReportMissing],
+        )],
     ),
 ];
 

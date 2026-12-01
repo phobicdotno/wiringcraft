@@ -135,7 +135,7 @@ $ wiringcraft-cli lib add mine folder mylib
 $ wiringcraft-cli device -K2 --part acme.ab-123
 ```
 
-In the app, the parts imports in the **File** menu (EDZ, BMEcat and CSV) ask for the library
+In the app, the parts imports under **File → Import** (EDZ, BMEcat and CSV) ask for the library
 folder after the file and add it to the project's libraries once parts are in it. The
 SolidWorks Electrical libraries import is different: the app puts its parts, cable types and
 symbols into the project itself and asks for no folder. To write them into a library folder,

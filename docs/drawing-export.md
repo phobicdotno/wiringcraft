@@ -94,7 +94,7 @@ from earlier runs that no longer match a sheet stay.
 
 ## From the app
 
-**File > SVG/DXF** asks for a folder (`export/drawings` in the project folder by default) and
+**File > Export > SVG/DXF** asks for a folder (`export/drawings` in the project folder by default) and
 writes every page and panel layout in both formats at once. A new export into
 `export/drawings` replaces the last one. In any other folder nothing is replaced: if the folder
 already holds a file the export would write, the export stops and asks for an empty folder. The

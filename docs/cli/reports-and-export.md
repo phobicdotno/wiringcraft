@@ -118,7 +118,7 @@ wiringcraft-cli pdf-reports [<kind>...] [--clear]
 ```
 
 The report pages `pdf` prints when no `--report` is given, kept as `pdf_reports` in
-`project.toml`. File → Export PDF in the app prints the same choice, and Project properties sets
+`project.toml`. File → Export → PDF in the app prints the same choice, and Project properties sets
 it there under "Reports in the PDF".
 
 - No argument: print the choice, or say that there is none.
