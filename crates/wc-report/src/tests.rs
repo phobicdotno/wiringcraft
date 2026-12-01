@@ -5132,7 +5132,7 @@ fn rows_of_the_wire_cable_terminal_and_plc_lists_link_to_their_page() {
 }
 
 #[test]
-fn check_warns_about_panel_devices_that_overlap_cover_a_duct_stick_out_or_left_the_project() {
+fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the_project() {
     use wc_core::panel::Panel;
     let (mut p, s, parts) = fixture();
     let tag = |t: &str| {
@@ -5166,6 +5166,15 @@ fn check_warns_about_panel_devices_that_overlap_cover_a_duct_stick_out_or_left_t
         min: Point::new(150.0, 60.0),
         max: Point::new(400.0, 100.0),
     });
+    // Rail 1 is clear of the ducts; rail 2 runs along under duct 2 and stops short of duct 1.
+    plate.items.push(wc_core::panel::PanelItem::Rail {
+        at: Point::new(200.0, 250.0),
+        length: 100.0,
+    });
+    plate.items.push(wc_core::panel::PanelItem::Rail {
+        at: Point::new(191.0, 80.0),
+        length: 5.0,
+    });
     p.panels.push(plate);
     let i = Inputs {
         project: &p,
@@ -5188,7 +5197,11 @@ fn check_warns_about_panel_devices_that_overlap_cover_a_duct_stick_out_or_left_t
         has("panel Main: -P1 covers duct 2; move it off the duct, whose cover must come off to wire it"),
         "{found:?}"
     );
-    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(
+        has("panel Main: rail 2 runs under duct 2; move the rail or the duct so that they do not cover each other"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 5, "{found:?}");
 }
 
 /// A device on two layouts is named on each later one, by name and id, as their names can repeat.
