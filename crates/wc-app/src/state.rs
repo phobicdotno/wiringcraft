@@ -687,6 +687,10 @@ pub struct Open {
     /// failed Undo or Redo (or a command's result) could not be put back. The next Undo, Redo
     /// or save writes them again.
     stale_symbol_files: std::collections::BTreeSet<String>,
+    /// Symbols the Library manager renamed or deleted: their vendored files stay until the
+    /// next successful save, since the saved lock and pages still name them until then (a
+    /// project left without saving must still find every symbol it pins).
+    symbol_files_to_remove: std::collections::BTreeSet<String>,
     /// Vendored files a failed library update could not put back, by path: they may still
     /// hold the library's new version while the lock pins the old one. The next save writes
     /// each again first, and does not go ahead while one cannot be.
@@ -809,6 +813,7 @@ impl Open {
             symbol_versions: BTreeMap::new(),
             part_versions: BTreeMap::new(),
             stale_symbol_files: Default::default(),
+            symbol_files_to_remove: Default::default(),
             unrestored_files: BTreeMap::new(),
             unwritten_files: BTreeMap::new(),
             unwritten_found: BTreeMap::new(),
@@ -2911,6 +2916,193 @@ impl Open {
         Ok(())
     }
 
+    /// The project's own copy of symbol `id` (the version its lock pins), with the pin; an
+    /// error when the project has no copy of it.
+    fn symbol_copy(&self, id: &str) -> Result<(Symbol, wc_core::LockEntry), String> {
+        let pin = self
+            .project
+            .lock
+            .symbols
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("The project has no copy of symbol {id}."))?;
+        let copy = match self.symbols.get(id) {
+            Some(s) => s.clone(),
+            None => store::read_vendored_symbol(&self.dir, id).map_err(|e| e.to_string())?,
+        };
+        Ok((copy, pin))
+    }
+
+    /// What names symbol `id` besides the pages: the project's macros (its `macros` folder) and
+    /// its own part copies. The Library manager does not rename or delete a symbol while one
+    /// does, since that file would go on naming the old id.
+    fn symbol_users_besides_pages(&self, id: &str) -> Vec<String> {
+        let mut users = Vec::new();
+        for (name, path) in wc_core::macros::list_macros(&self.dir) {
+            if wc_core::macros::read_macro(&path).is_ok_and(|m| m.symbols.iter().any(|s| s.symbol == id)) {
+                users.push(format!("macro {name}"));
+            }
+        }
+        for pid in self.project.lock.parts.keys() {
+            let part = match self.parts.get(pid) {
+                Some(p) => Some(p.clone()),
+                None => store::read_vendored_part(&self.dir, pid).ok(),
+            };
+            if part.is_some_and(|p| p.symbol.as_deref() == Some(id)) {
+                users.push(format!("part {pid}"));
+            }
+        }
+        users
+    }
+
+    /// Put `new` in place of the project's copy `old` of symbol `id` (pinned by `pin`), as one
+    /// undo step: the new file is written first, so a failure changes nothing. Undo writes the
+    /// old version back from the versions kept ([`Open::sync_symbols`]).
+    fn replace_symbol_copy(
+        &mut self,
+        id: &str,
+        old: Symbol,
+        new: Symbol,
+        pin: wc_core::LockEntry,
+    ) -> Result<(), String> {
+        self.write_symbol_file(&new)?;
+        self.checkpoint();
+        self.symbol_versions.insert(old.hash(), old);
+        self.symbol_versions.insert(new.hash(), new.clone());
+        self.project.lock.symbols.remove(id);
+        self.project.lock.symbols.insert(
+            new.id.clone(),
+            wc_core::LockEntry {
+                source: pin.source,
+                hash: new.hash(),
+            },
+        );
+        if new.id != id {
+            for page in &mut self.project.pages {
+                for s in page.symbols.iter_mut().filter(|s| s.symbol == id) {
+                    s.symbol = new.id.clone();
+                }
+            }
+            self.symbols.remove(id);
+            // The saved lock and pages still name the old id: its file stays until a save has
+            // written the new ones, so leaving without saving keeps the project whole.
+            self.symbol_files_to_remove.insert(id.to_owned());
+        }
+        self.symbols.insert(new.id.clone(), new);
+        self.relist_symbols();
+        Ok(())
+    }
+
+    /// Give the project's own copy of symbol `from` the id `to` (Library manager), and every
+    /// placed symbol that uses it, as one undo step. Refused for a black box's symbol, for an
+    /// id that is not valid, and for one the project or a library source already has (ignoring
+    /// case, as file names on Windows and macOS do). A library source's file is not changed.
+    pub fn rename_symbol_copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to == from {
+            return Ok(());
+        }
+        let (old, pin) = self.symbol_copy(from)?;
+        if store::is_box_symbol(from) || store::is_box_symbol(to) {
+            return Err("A black box's own symbol is named after its page and box; it is not renamed here.".into());
+        }
+        store::check_id(to).map_err(|e| format!("{to:?} cannot be a symbol id: {e}"))?;
+        // Windows and macOS see `relay.json` and `Relay.json` as one file: writing the new one
+        // would replace the old, and removing the old would then take the new with it.
+        if to.eq_ignore_ascii_case(from) {
+            return Err(format!(
+                "Symbol {from} is not renamed to {to}: ids that differ only in letter case name the same file on Windows and macOS. Pick an id that differs in more than case."
+            ));
+        }
+        let users = self.symbol_users_besides_pages(from);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {from} is not renamed: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
+            ));
+        }
+        let taken = |k: &String| k.eq_ignore_ascii_case(to) && k != from;
+        if self.project.lock.symbols.keys().any(taken) || self.symbols.keys().any(taken) {
+            return Err(format!("The project already has a symbol {to}; pick another id."));
+        }
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && let Some((id, source)) = lib.index(ItemKind::Symbol).into_iter().find(|(k, _)| taken(k))
+        {
+            return Err(format!(
+                "Library {source} has a symbol {id}; pick another id, so placing it never takes the wrong one."
+            ));
+        }
+        let mut new = old.clone();
+        new.id = to.to_owned();
+        self.replace_symbol_copy(from, old, new, pin)
+    }
+
+    /// Put the project's own copy of symbol `id` in `category` (Library manager), as one undo
+    /// step. A library source's file is not changed.
+    pub fn set_symbol_copy_category(&mut self, id: &str, category: &str) -> Result<(), String> {
+        let (old, pin) = self.symbol_copy(id)?;
+        let category = category.trim();
+        if old.category == category {
+            return Ok(());
+        }
+        let mut new = old.clone();
+        new.category = category.to_owned();
+        self.replace_symbol_copy(id, old, new, pin)
+    }
+
+    /// Delete the project's own copy of symbol `id` (Library manager), as one undo step.
+    /// Refused while a page places it, naming those pages.
+    pub fn delete_symbol_copy(&mut self, id: &str) -> Result<(), String> {
+        let (old, _) = self.symbol_copy(id)?;
+        let pages: Vec<String> = self
+            .project
+            .pages
+            .iter()
+            .filter(|p| p.symbols.iter().any(|s| s.symbol == id))
+            .map(|p| p.number.clone())
+            .collect();
+        if !pages.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: it is used on page{} {}.",
+                if pages.len() == 1 { "" } else { "s" },
+                pages.join(", ")
+            ));
+        }
+        let users = self.symbol_users_besides_pages(id);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
+            ));
+        }
+        self.checkpoint();
+        self.symbol_versions.insert(old.hash(), old);
+        self.project.lock.symbols.remove(id);
+        self.symbols.remove(id);
+        // Its file stays until the project is saved without it (see `symbol_files_to_remove`).
+        self.symbol_files_to_remove.insert(id.to_owned());
+        self.relist_symbols();
+        Ok(())
+    }
+
+    /// After a save: remove the vendored files of symbols renamed or deleted in the Library
+    /// manager, now that the saved lock and pages no longer name them. A file the project
+    /// names again (Undo, or the symbol taken again, in any letter case since Windows and
+    /// macOS file names ignore it) is kept. A file that cannot be removed is only left over.
+    fn remove_dropped_symbol_files(&mut self) {
+        for id in std::mem::take(&mut self.symbol_files_to_remove) {
+            let named = |k: &String| k.eq_ignore_ascii_case(&id);
+            if self.project.lock.symbols.keys().any(named) || self.symbols.keys().any(named) {
+                continue;
+            }
+            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, &id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
     pub fn save(&mut self) -> Result<usize, String> {
         self.follow_terminals();
         self.put_back_unrestored_files()?;
@@ -2918,6 +3110,7 @@ impl Open {
         self.rewrite_stale_symbol_files()?;
         let n = store::save(&self.dir, &self.project).map_err(|e| e.to_string())?.len();
         self.dirty = false;
+        self.remove_dropped_symbol_files();
         Ok(n)
     }
 

@@ -41,7 +41,32 @@ impl Default for View {
 /// The schematic canvas' zoom limits, in screen points per millimetre.
 pub const ZOOM_LIMITS: (f32, f32) = (0.3, 60.0);
 
+/// A view tool over the drawing tool (View > Zoom to area, View > Pan): while one is on, the
+/// primary button zooms or pans instead of drawing or selecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewTool {
+    /// Drag a rectangle; the view then fits it, and the tool ends.
+    ZoomArea,
+    /// A primary-button drag pans, until Escape or another tool.
+    Pan,
+}
+
+/// The smallest zoom-to-area rectangle side, in screen points: a smaller drag is a slip.
+const ZOOM_AREA_MIN_PX: f32 = 4.0;
+
 impl View {
+    /// Zoom and pan so the page area between `a` and `b` (mm) fills the canvas of `size`
+    /// points, centred, within `limits`.
+    pub fn fit_area(&mut self, a: Point, b: Point, size: Vec2, (min, max): (f32, f32)) {
+        let w = (a.x - b.x).abs().max(1e-6) as f32;
+        let h = (a.y - b.y).abs().max(1e-6) as f32;
+        let zoom = (size.x / w).min(size.y / h).clamp(min, max);
+        let centre = Vec2::new(((a.x + b.x) / 2.0) as f32, ((a.y + b.y) / 2.0) as f32);
+        self.zoom = zoom;
+        self.offset = size / 2.0 - centre * zoom;
+        self.fit = false;
+    }
+
     /// Zoom by `factor` about `anchor` (relative to the canvas' top-left corner), so the page
     /// point under it stays put, within `limits`. Zooming out never zooms in, nor the other way.
     pub fn zoom_about(&mut self, anchor: Vec2, factor: f32, (min, max): (f32, f32)) {
@@ -148,7 +173,58 @@ pub struct Editor {
     /// A command picked in the canvas right-click menu (Rotate, Mirror, Copy, Cut, Delete):
     /// the app runs it like the toolbar button.
     pub menu_action: Option<crate::actions::Action>,
+    /// Zoom to area or the pan tool, on over the drawing tool; `None` for neither.
+    pub view_tool: Option<ViewTool>,
+    /// The zoom-to-area rectangle being dragged: where it started and where the pointer is
+    /// (page mm).
+    pub zoom_area: Option<(Point, Point)>,
+    /// The grid's dot spacing in mm (the app sets it from the preferences).
+    pub grid_step: f64,
+    /// Orthomode: each new point of a line, polyline or dimension lines up with the one
+    /// before, horizontally or vertically (the app sets it from the preferences).
+    pub ortho: bool,
+    /// What a drawing tool's clicks catch besides the grid (the app sets it from the
+    /// preferences).
+    pub object_snap: ObjectSnap,
+    /// The point object snap caught under the pointer, marked on the canvas.
+    pub snapped_to: Option<Point>,
+    /// Lines are drawn at their weights (thick frame lines, wires heavier than graphics);
+    /// off, every line of the page is drawn at [`THIN_LINE_PX`]. Exports are not affected.
+    pub line_weights: bool,
 }
+
+/// The width (screen points) of every page line while line weights are not shown.
+pub(crate) const THIN_LINE_PX: f32 = 1.0;
+
+/// The screen width of a page line `mm` thick drawn at least `min` points wide, or
+/// [`THIN_LINE_PX`] while line weights are not shown.
+fn line_width(xf: &Xf, weights: bool, mm: f64, min: f32) -> f32 {
+    if weights { xf.len(mm).max(min) } else { THIN_LINE_PX }
+}
+
+/// Object snap: a drawing tool's click near a pin or, with their kinds on, near a graphic's
+/// endpoint, midpoint or circle or arc centre lands on that point exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectSnap {
+    pub on: bool,
+    pub endpoints: bool,
+    pub midpoints: bool,
+    pub centres: bool,
+}
+
+impl Default for ObjectSnap {
+    fn default() -> Self {
+        Self {
+            on: true,
+            endpoints: true,
+            midpoints: true,
+            centres: true,
+        }
+    }
+}
+
+/// How far (in screen points) object snap reaches from the pointer.
+const OBJECT_SNAP_PX: f32 = 8.0;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -192,6 +268,13 @@ impl Default for Editor {
             live: Vec::new(),
             waiting_graphics: None,
             menu_action: None,
+            view_tool: None,
+            zoom_area: None,
+            grid_step: 5.0,
+            ortho: false,
+            object_snap: ObjectSnap::default(),
+            snapped_to: None,
+            line_weights: true,
         }
     }
 }
@@ -247,6 +330,8 @@ impl Editor {
     /// any other tool sets it back.
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        self.view_tool = None;
+        self.zoom_area = None;
         if tool != Tool::Place {
             self.reset_place_turn();
         }
@@ -275,7 +360,11 @@ impl Editor {
     /// Select tool's selection (#736). Returns true when there was nothing to drop, and Escape
     /// goes back to the Select tool.
     pub fn escape(&mut self) -> bool {
-        if self.select_dragging() {
+        if self.view_tool.is_some() {
+            self.view_tool = None;
+            self.zoom_area = None;
+            self.message = "Back to the drawing tool.".into();
+        } else if self.select_dragging() {
             self.cancel_drag = true;
         } else if self.tool == Tool::BlackBox && self.black_box.is_some() {
             self.black_box = None;
@@ -850,7 +939,7 @@ impl Open {
     }
 }
 
-fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32, faint: Color32) {
+fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32, faint: Color32, weights: bool) {
     let total = open.project.pages.len();
     let idx = open.project.pages.iter().position(|q| q.id == page.id).unwrap_or(0);
     for m in wc_pdf::frame_marks(&open.project, page, idx, total, "") {
@@ -860,8 +949,8 @@ fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32,
             continue;
         }
         let stroke = match m.ink {
-            wc_pdf::Ink::Thick => Stroke::new(xf.len(0.5).max(1.0), c),
-            wc_pdf::Ink::Thin => Stroke::new(xf.len(0.25).max(0.6), c),
+            wc_pdf::Ink::Thick => Stroke::new(line_width(xf, weights, 0.5, 1.0), c),
+            wc_pdf::Ink::Thin => Stroke::new(line_width(xf, weights, 0.25, 0.6), c),
             wc_pdf::Ink::Label => Stroke::new(1.0_f32, faint),
         };
         paint_shape(p, xf, &m.shape, stroke);
@@ -1011,7 +1100,8 @@ pub fn show(
             ed.view.zoom_about(hp - rect.min, (scroll / 300.0).exp(), ZOOM_LIMITS);
         }
     }
-    if resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
+    let pan_tool = ed.view_tool == Some(ViewTool::Pan) && resp.dragged_by(egui::PointerButton::Primary);
+    if pan_tool || resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
         ed.view.offset += resp.drag_delta();
     }
 
@@ -1051,7 +1141,8 @@ pub fn show(
     if show_grid {
         // Minor dots on the snap-sized grid, with a small cross every 50 mm. Only the part of
         // the sheet that is on screen is drawn.
-        let step = if xf.len(5.0) >= 8.0 { 5.0 } else { 10.0 };
+        let g = if ed.grid_step > 0.0 { ed.grid_step } else { 5.0 };
+        let step = if xf.len(g) >= 8.0 { g } else { g * 2.0 };
         if xf.len(step) >= 6.0 {
             let vis = paper.intersect(rect);
             let lo = xf.mm(vis.min);
@@ -1100,7 +1191,8 @@ pub fn show(
         }
     }
 
-    paint_frame(&painter, &xf, open, &page, t.ink, t.faint);
+    paint_frame(&painter, &xf, open, &page, t.ink, t.faint, ed.line_weights);
+    let weights = ed.line_weights;
     paint_logo(
         &painter,
         &xf,
@@ -1119,7 +1211,7 @@ pub fn show(
     {
         let selected = ed.is_selected(&Selection::Graphic(i));
         let c = if selected { t.selection } else { t.ink };
-        paint_shape(&painter, &xf, g, Stroke::new(xf.len(0.25).max(0.8), c));
+        paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
         if selected {
             let (a, b) = crate::edit::graphic_bounds(g);
             let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
@@ -1131,7 +1223,7 @@ pub fn show(
     // A selected one is drawn in the selection colour, as a graphic is.
     let revision_ink = |s: &Selection| {
         let c = if ed.is_selected(s) { t.selection } else { t.ink };
-        Stroke::new(xf.len(0.25).max(0.8), c)
+        Stroke::new(line_width(&xf, weights, 0.25, 0.8), c)
     };
     for (i, c) in page.clouds.iter().enumerate() {
         let ink = revision_ink(&Selection::Cloud(i));
@@ -1152,7 +1244,10 @@ pub fn show(
         };
         let selected = ed.is_selected(&Selection::Wire(w.id.clone()));
         let c = if selected { t.selection } else { t.wire };
-        let stroke = Stroke::new(xf.len(0.35).max(1.2) * if selected { 2.0 } else { 1.0 }, c);
+        let stroke = Stroke::new(
+            line_width(&xf, weights, 0.35, 1.2) * if selected { 2.0 } else { 1.0 },
+            c,
+        );
         painter.add(EShape::line(pts.iter().map(|q| xf.s(*q)).collect(), stroke));
         let core = w.cable.as_ref().map(|c| {
             if c.core.is_empty() {
@@ -1203,7 +1298,7 @@ pub fn show(
         if at.len() < 2 {
             continue;
         }
-        let stroke = Stroke::new(xf.len(0.6).max(1.5), t.wire);
+        let stroke = Stroke::new(line_width(&xf, weights, 0.6, 1.5), t.wire);
         for pair in at.windows(2) {
             if let [a, b] = pair {
                 painter.line_segment([xf.s(*a), xf.s(*b)], stroke);
@@ -1217,7 +1312,7 @@ pub fn show(
     for s in &page.symbols {
         let selected = ed.is_selected(&Selection::Symbol(s.id.clone()));
         let c = if selected { t.selection } else { t.ink };
-        let stroke = Stroke::new(xf.len(0.3).max(1.0), c);
+        let stroke = Stroke::new(line_width(&xf, weights, 0.3, 1.0), c);
         let Some(sym) = open.symbols.get(&s.symbol) else {
             let r = Rect::from_center_size(xf.s(s.at), Vec2::splat(xf.len(8.0)));
             painter.rect_stroke(r, 0.0, Stroke::new(1.5_f32, t.error), egui::StrokeKind::Middle);
@@ -1384,6 +1479,12 @@ pub fn show(
     let tol = (6.0 / f64::from(xf.zoom)).max(0.8);
 
     end_drag_off_select(ed);
+    if let Some(vt) = ed.view_tool {
+        if vt == ViewTool::ZoomArea {
+            zoom_area_tool(&painter, &resp, ed, &shown, rect.size(), &t);
+        }
+        return;
+    }
     match ed.tool {
         Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, tol, snap_step, held),
         Tool::Place => place_tool(&painter, &resp, open, ed, &xf, &t),
@@ -1405,7 +1506,7 @@ pub fn show(
             }
         }
         Tool::Line | Tool::Rect | Tool::Circle | Tool::Arc | Tool::Polyline | Tool::Dimension | Tool::Cloud => {
-            shape_tool(&painter, &resp, open, ed, &xf, &shown, &t, finish, snap_step)
+            shape_tool(&painter, &resp, open, ed, &page, &xf, &shown, &t, finish, snap_step)
         }
         Tool::RevisionTable => {
             if resp.clicked_by(egui::PointerButton::Primary)
@@ -1424,6 +1525,45 @@ pub fn show(
             }
         }
         Tool::BlackBox => black_box_tool(&painter, &resp, ed, &page, &xf, &shown, &t, finish, tol, snap_step),
+    }
+}
+
+/// View > Zoom to area: a primary-button drag draws a rectangle; on release the view fits it
+/// and the tool ends. A drag smaller than a few points changes nothing.
+fn zoom_area_tool(
+    painter: &egui::Painter,
+    resp: &egui::Response,
+    ed: &mut Editor,
+    shown: &Xf,
+    size: Vec2,
+    t: &theme::Theme,
+) {
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(from) = resp.ctx.input(|i| i.pointer.press_origin())
+    {
+        let at = shown.mm(from);
+        ed.zoom_area = Some((at, at));
+    }
+    if let Some((from, _)) = ed.zoom_area
+        && let Some(now) = resp.interact_pointer_pos().or(resp.hover_pos())
+    {
+        ed.zoom_area = Some((from, shown.mm(now)));
+    }
+    if resp.drag_stopped_by(egui::PointerButton::Primary) {
+        if let Some((a, b)) = ed.zoom_area.take()
+            && shown.len((a.x - b.x).abs()) >= ZOOM_AREA_MIN_PX
+            && shown.len((a.y - b.y).abs()) >= ZOOM_AREA_MIN_PX
+        {
+            ed.view.fit_area(a, b, size, ZOOM_LIMITS);
+            ed.view_tool = None;
+            ed.message.clear();
+        }
+        return;
+    }
+    if let Some((a, b)) = ed.zoom_area {
+        let r = Rect::from_two_pos(shown.s(a), shown.s(b));
+        painter.rect_filled(r, 0.0, t.selection.gamma_multiply(0.08));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Middle);
     }
 }
 
@@ -2577,12 +2717,22 @@ fn shape_tool(
     resp: &egui::Response,
     open: &mut Open,
     ed: &mut Editor,
+    page: &Page,
     xf: &Xf,
     shown: &Xf,
     t: &theme::Theme,
     enter: bool,
     snap_step: f64,
 ) {
+    let catch = f64::from(OBJECT_SNAP_PX / shown.zoom);
+    let caught = |open: &Open, ed: &Editor, raw: Point| {
+        if ed.layers.shown(Layer::Drawings) {
+            object_snap_point(open, page, ed.object_snap, raw, catch)
+        } else {
+            None
+        }
+    };
+    ed.snapped_to = resp.hover_pos().and_then(|h| caught(open, ed, shown.mm(h)));
     // Enter ends a polyline wherever the pointer is.
     if enter && ed.tool == Tool::Polyline && ed.shape_points.len() >= 2 {
         finish_shape(open, ed);
@@ -2600,13 +2750,20 @@ fn shape_tool(
         } else {
             f64::from(REPEAT_SLOP_PX / shown.zoom)
         };
-        shape_input(open, ed, snap(shown.mm(pos), snap_step), now, tol);
+        let raw = shown.mm(pos);
+        let at = caught(open, ed, raw).unwrap_or_else(|| ortho_point(ed, snap(raw, snap_step)));
+        shape_input(open, ed, at, now, tol);
     }
     let Some(cur) = ed.cursor else { return };
+    if let Some(p) = ed.snapped_to {
+        // A square round the point object snap caught.
+        let r = Rect::from_center_size(xf.s(p), Vec2::splat(10.0));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.5_f32, t.accent), egui::StrokeKind::Middle);
+    }
     let ghost = Stroke::new(1.5_f32, t.ghost);
     if !ed.shape_points.is_empty() {
         let mut pts = ed.shape_points.clone();
-        pts.push(cur);
+        pts.push(ed.snapped_to.unwrap_or_else(|| ortho_point(ed, cur)));
         match drawn_shape(ed.tool, &pts) {
             Some(s) => paint_shape(painter, xf, &s, ghost),
             // An arc with its centre and start only: show the full circle it lies on.
@@ -2615,6 +2772,106 @@ fn shape_tool(
             }
             None => {}
         }
+    }
+}
+
+/// The points of graphic `g` that object snap `os` catches: endpoints (of lines, polylines,
+/// arcs and dimensions, and a rectangle's corners), midpoints (of each straight side, and
+/// of an arc) and the centres of circles and arcs.
+pub(crate) fn graphic_snap_points(g: &Shape, os: ObjectSnap, out: &mut Vec<Point>) {
+    let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let sides = |pts: &[Point], closed: bool, out: &mut Vec<Point>| {
+        if os.endpoints {
+            out.extend_from_slice(pts);
+        }
+        if os.midpoints {
+            out.extend(pts.windows(2).map(|w| mid(w[0], w[1])));
+            if closed && let (Some(&a), Some(&b)) = (pts.last(), pts.first()) {
+                out.push(mid(a, b));
+            }
+        }
+    };
+    match g {
+        Shape::Line { a, b } => sides(&[*a, *b], false, out),
+        Shape::Polyline { points, closed, .. } => sides(points, *closed, out),
+        Shape::Rect { min, max } => {
+            let corners = [*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y)];
+            sides(&corners, true, out);
+        }
+        Shape::Circle { center, .. } => {
+            if os.centres {
+                out.push(*center);
+            }
+        }
+        Shape::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let on = |deg: f64| {
+                let t = deg.to_radians();
+                Point::new(center.x + radius * t.cos(), center.y + radius * t.sin())
+            };
+            if os.centres {
+                out.push(*center);
+            }
+            if os.endpoints {
+                out.push(on(*start));
+                out.push(on(*end));
+            }
+            if os.midpoints {
+                out.push(on(start + arc_sweep(*start, *end) / 2.0));
+            }
+        }
+        Shape::Dimension { a, b, .. } => {
+            if os.endpoints {
+                out.push(*a);
+                out.push(*b);
+            }
+        }
+        Shape::Text { .. } => {}
+    }
+}
+
+/// The point object snap `os` catches nearest `at`, within `catch` mm: a pin, or a point of a
+/// graphic on `page` ([`graphic_snap_points`]). None while object snap is off.
+pub(crate) fn object_snap_point(open: &Open, page: &Page, os: ObjectSnap, at: Point, catch: f64) -> Option<Point> {
+    if !os.on {
+        return None;
+    }
+    let mut points = Vec::new();
+    if let Some((_, _, p)) = open.pin_near(page, at, catch) {
+        points.push(p);
+    }
+    for g in &page.graphics {
+        graphic_snap_points(g, os, &mut points);
+    }
+    points
+        .into_iter()
+        .filter(|p| p.distance(at) <= catch)
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+}
+
+/// With orthomode on, the next point of a line, polyline or dimension at `at`, lined up with the
+/// point before it on the axis it is furthest along (a click as far along both goes
+/// horizontal); else `at`. A rectangle is square to the page already, and a circle, an arc and a
+/// dimension's offset click are left as they are.
+pub(crate) fn ortho_point(ed: &Editor, at: Point) -> Point {
+    let lined = match ed.tool {
+        Tool::Line | Tool::Polyline => true,
+        Tool::Dimension => ed.shape_points.len() == 1,
+        _ => false,
+    };
+    match ed.shape_points.last() {
+        Some(&last) if ed.ortho && lined => {
+            if (at.x - last.x).abs() >= (at.y - last.y).abs() {
+                Point::new(at.x, last.y)
+            } else {
+                Point::new(last.x, at.y)
+            }
+        }
+        _ => at,
     }
 }
 
@@ -4868,6 +5125,344 @@ mod tests {
         painted(ctx, o, ed, t, vec![egui::Event::PointerMoved(pos)]);
         painted(ctx, o, ed, t + 0.01, vec![button(true)]);
         painted(ctx, o, ed, t + 0.02, vec![button(false)]);
+    }
+
+    /// The grid is drawn at the spacing set in View > Parameters (#2030).
+    #[test]
+    fn the_grid_is_drawn_at_the_spacing_set() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let colour = crate::theme::Theme::of(&ctx).grid;
+        let dots = |o: &mut Open, ed: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, true, 1.0, true));
+            });
+            out.shapes
+                .iter()
+                .filter(|c| matches!(&c.shape, EShape::Circle(c) if c.fill == colour))
+                .count()
+        };
+        dots(&mut o, &mut ed);
+        ed.view = View {
+            zoom: 4.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        let five = dots(&mut o, &mut ed);
+        ed.grid_step = 10.0;
+        let ten = dots(&mut o, &mut ed);
+        assert!(five > 0 && ten > 0, "{five} {ten}");
+        assert!(
+            ten * 3 < five,
+            "a 10 mm grid has about a quarter of the dots: {ten} vs {five}"
+        );
+    }
+
+    /// Two clicks with the Line tool at one point per mm, with orthomode on or off; returns the
+    /// last graphic of page 2.
+    fn line_by_clicks(ortho: bool, from: egui::Pos2, to: egui::Pos2) -> Option<Shape> {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor {
+            page: 1,
+            ortho,
+            ..Editor::default()
+        };
+        ed.tool = Tool::Line;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        ed.view = View {
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        click_at(&ctx, &mut o, &mut ed, from, 1.0);
+        click_at(&ctx, &mut o, &mut ed, to, 2.0);
+        o.project.pages[1].graphics.last().cloned()
+    }
+
+    /// View > Orthomode: a line drawn on the canvas goes horizontal or vertical, along the axis
+    /// the second click is furthest along (#2030).
+    #[test]
+    fn orthomode_draws_lines_horizontal_or_vertical() {
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(380.0, 215.0));
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(false, a, b) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.y != q.y && p.x != q.x, "off, it slants: {p:?} {q:?}");
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(true, a, b) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.y == q.y && p.x != q.x, "on, it is horizontal: {p:?} {q:?}");
+        let Some(Shape::Line { a: p, b: q }) = line_by_clicks(true, a, egui::pos2(310.0, 290.0)) else {
+            unreachable!("a line is drawn")
+        };
+        assert!(p.x == q.x && p.y != q.y, "on, it is vertical: {p:?} {q:?}");
+    }
+
+    /// Object snap: a line started near another line's end and ended near its middle runs
+    /// exactly from that end to that middle, and a marker shows the caught point; with object
+    /// snap off the clicks follow the grid only (#2030).
+    #[test]
+    fn object_snap_catches_graphic_endpoints_and_midpoints() {
+        let drawn = |os: ObjectSnap| {
+            let (_tmp, mut o) = project();
+            let mut ed = Editor {
+                page: 1,
+                object_snap: os,
+                ..Editor::default()
+            };
+            ed.tool = Tool::Line;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+            ed.view = View {
+                zoom: 1.0,
+                offset: Vec2::ZERO,
+                fit: false,
+                ..ed.view
+            };
+            // The first line, from (300, 200) to (380, 200) on screen.
+            ed.object_snap.on = false;
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(300.0, 200.0), 1.0);
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(380.0, 200.0), 2.0);
+            ed.object_snap = os;
+            painted(
+                &ctx,
+                &mut o,
+                &mut ed,
+                2.5,
+                vec![egui::Event::PointerMoved(egui::pos2(303.0, 204.0))],
+            );
+            let marked = ed.snapped_to;
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(303.0, 204.0), 3.0);
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(342.0, 196.0), 4.0);
+            let g = &o.project.pages[1].graphics;
+            (g.first().cloned(), g.get(1).cloned(), marked)
+        };
+        let (Some(Shape::Line { a, b }), Some(Shape::Line { a: p, b: q }), marked) = drawn(ObjectSnap::default())
+        else {
+            unreachable!("two lines are drawn")
+        };
+        assert_eq!(p, a, "the start is caught on the first line's end");
+        assert_eq!(q, Point::new((a.x + b.x) / 2.0, a.y), "the end on its middle");
+        assert_eq!(marked, Some(a), "the caught point is marked");
+        let off = ObjectSnap {
+            on: false,
+            ..ObjectSnap::default()
+        };
+        let (Some(Shape::Line { a, .. }), Some(Shape::Line { a: p, .. }), marked) = drawn(off) else {
+            unreachable!("two lines are drawn")
+        };
+        assert!(p != a && marked.is_none(), "off: {p:?} {a:?}");
+    }
+
+    /// Object snap's kinds: endpoints, midpoints and circle and arc centres are each caught only
+    /// while their kind is on (#2030).
+    #[test]
+    fn object_snap_kinds_pick_the_points() {
+        let p = Point::new;
+        let points = |g: &Shape, os: ObjectSnap| {
+            let mut v = Vec::new();
+            graphic_snap_points(g, os, &mut v);
+            v
+        };
+        let all = ObjectSnap::default();
+        let only = |endpoints, midpoints, centres| ObjectSnap {
+            on: true,
+            endpoints,
+            midpoints,
+            centres,
+        };
+        let line = Shape::Line {
+            a: p(0.0, 0.0),
+            b: p(10.0, 0.0),
+        };
+        assert_eq!(points(&line, all), vec![p(0.0, 0.0), p(10.0, 0.0), p(5.0, 0.0)]);
+        assert_eq!(points(&line, only(false, true, false)), vec![p(5.0, 0.0)]);
+        let circle = Shape::Circle {
+            center: p(3.0, 4.0),
+            radius: 2.0,
+            filled: false,
+        };
+        assert_eq!(points(&circle, all), vec![p(3.0, 4.0)]);
+        assert!(points(&circle, only(true, true, false)).is_empty());
+        let arc = Shape::Arc {
+            center: p(0.0, 0.0),
+            radius: 10.0,
+            start: 0.0,
+            end: 90.0,
+        };
+        let got = points(&arc, all);
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!(got[0], p(0.0, 0.0));
+        assert!(got[1].distance(p(10.0, 0.0)) < 1e-9 && got[2].distance(p(0.0, 10.0)) < 1e-9);
+        let h = 10.0 / 2f64.sqrt();
+        assert!(got[3].distance(p(h, h)) < 1e-9, "{:?}", got[3]);
+        let rect = Shape::Rect {
+            min: p(0.0, 0.0),
+            max: p(4.0, 2.0),
+        };
+        assert_eq!(
+            points(&rect, only(false, true, false)).len(),
+            4,
+            "a midpoint on each side"
+        );
+    }
+
+    /// View > Line weights: shown, the frame and graphics are drawn at their widths, which grow
+    /// with the zoom; hidden, every page line is drawn at the thin width (#2030).
+    #[test]
+    fn line_weights_hidden_draw_every_page_line_thin() {
+        let (_tmp, mut o) = project();
+        o.add_graphic(
+            1,
+            Shape::Line {
+                a: Point::new(40.0, 40.0),
+                b: Point::new(60.0, 40.0),
+            },
+        );
+        let mut ed = Editor {
+            page: 1,
+            ..Editor::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let ink = crate::theme::Theme::of(&ctx).ink;
+        // The widths of the lines of one frame drawn in the ink colour.
+        let widths = |o: &mut Open, ed: &mut Editor| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, false, 1.0, true));
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    EShape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(ink) => Some(p.stroke.width),
+                    EShape::LineSegment { stroke, .. } if stroke.color == ink => Some(stroke.width),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+        widths(&mut o, &mut ed);
+        ed.view = View {
+            zoom: 8.0,
+            offset: Vec2::new(-200.0, -200.0),
+            fit: false,
+            ..ed.view
+        };
+        let shown = widths(&mut o, &mut ed);
+        assert!(shown.iter().any(|w| *w > 1.5), "weights shown: {shown:?}");
+        ed.line_weights = false;
+        let hidden = widths(&mut o, &mut ed);
+        assert!(!hidden.is_empty(), "the page is still drawn");
+        assert!(hidden.iter().all(|w| *w == THIN_LINE_PX), "weights hidden: {hidden:?}");
+    }
+
+    /// Press the primary button at `from`, drag to `to` over a few frames and release there.
+    fn drag_from_to(ctx: &egui::Context, o: &mut Open, ed: &mut Editor, from: egui::Pos2, to: egui::Pos2, t: f64) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        painted(ctx, o, ed, t, vec![egui::Event::PointerMoved(from)]);
+        painted(ctx, o, ed, t + 0.01, vec![button(from, true)]);
+        for k in 1..=4 {
+            let at = from + (to - from) * (k as f32 / 4.0);
+            painted(
+                ctx,
+                o,
+                ed,
+                t + 0.02 * f64::from(k + 1),
+                vec![egui::Event::PointerMoved(at)],
+            );
+        }
+        painted(ctx, o, ed, t + 0.2, vec![button(to, false)]);
+        painted(ctx, o, ed, t + 0.3, vec![]);
+    }
+
+    /// View > Zoom to area: the dragged rectangle fills the canvas, centred, and the tool ends;
+    /// nothing on the page is selected or moved by the drag (#2030).
+    #[test]
+    fn zoom_to_area_fits_the_dragged_rectangle() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        let before = o.project.pages[0].clone();
+        // One point per mm, so the pointer's page spot (snapped to 1 mm) is near exact.
+        ed.view = View {
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(400.0, 260.0));
+        let spot = |o: &mut Open, ed: &mut Editor, at| {
+            painted(&ctx, o, ed, 0.6, vec![egui::Event::PointerMoved(at)]);
+            ed.cursor
+                .unwrap_or_else(|| unreachable!("the pointer is on the canvas"))
+        };
+        let (pa, pb) = (spot(&mut o, &mut ed, a), spot(&mut o, &mut ed, b));
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 1.0);
+        assert_eq!(ed.view_tool, None, "one zoom, then the tool ends");
+        assert!(ed.view.zoom > 4.0, "{}", ed.view.zoom);
+        // The canvas centre shows the rectangle's centre.
+        let shown = (ed.view.size / 2.0 - ed.view.offset) / ed.view.zoom;
+        let want = Vec2::new(((pa.x + pb.x) / 2.0) as f32, ((pa.y + pb.y) / 2.0) as f32);
+        assert!((shown - want).length() < 1.0, "{shown:?} vs {want:?}");
+        assert!(ed.selection.is_empty());
+        assert_eq!(o.project.pages[0], before);
+
+        // A slip of a drag changes nothing and keeps the tool.
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        let view = (ed.view.zoom, ed.view.offset);
+        drag_from_to(&ctx, &mut o, &mut ed, a, a + Vec2::new(1.0, 1.0), 2.0);
+        assert_eq!((ed.view.zoom, ed.view.offset), view);
+        assert_eq!(ed.view_tool, Some(ViewTool::ZoomArea));
+        assert!(!ed.escape(), "Escape leaves the tool and stays on the drawing tool");
+        assert_eq!(ed.view_tool, None);
+    }
+
+    /// View > Pan: a left-button drag moves the view by as much, selects nothing, and Escape
+    /// ends the tool (#2030).
+    #[test]
+    fn the_pan_tool_pans_with_the_left_button_until_escape() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        ed.view_tool = Some(ViewTool::Pan);
+        let offset = ed.view.offset;
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(380.0, 250.0));
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 1.0);
+        let moved = ed.view.offset - offset;
+        assert!((moved - (b - a)).length() < 12.0, "{moved:?}");
+        assert!(moved.length() > 60.0, "{moved:?}");
+        assert!(ed.selection.is_empty(), "no selection box");
+        assert_eq!(ed.view_tool, Some(ViewTool::Pan), "it stays on");
+        assert!(!ed.escape());
+        assert_eq!(ed.view_tool, None);
+        // Without the tool, the same drag does not pan.
+        let offset = ed.view.offset;
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 2.0);
+        assert_eq!(ed.view.offset, offset);
     }
 
     #[test]

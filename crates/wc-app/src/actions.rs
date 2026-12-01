@@ -16,6 +16,9 @@ pub enum Action {
     SaveAs,
     /// File > Recent projects: a list of the projects opened lately to pick one from.
     OpenRecent,
+    /// File > Project manager: a table of the recent projects and of every project in the
+    /// projects folders, to filter, sort and open from.
+    ProjectManager,
     /// File > Close project: back to the start screen.
     CloseProject,
     /// File > Exit: close the window.
@@ -60,6 +63,8 @@ pub enum Action {
     RenamePageFolder,
     PrevPage,
     NextPage,
+    /// View > Go to page: open a page by its number or a part of its title.
+    GoToPage,
     DeletePage,
     NewPanel,
     NewDoorPanel,
@@ -69,9 +74,24 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomFit,
+    /// View > Zoom to area: drag a rectangle, and the view fits it.
+    ZoomArea,
+    /// View > Pan: the primary button pans until Escape.
+    PanTool,
     ToggleGrid,
+    /// View > Snap: clicks and drags snap to the snap step, or not.
+    ToggleSnap,
+    /// View > Orthomode: lines and other graphics drawn on the canvas go horizontal or vertical.
+    ToggleOrtho,
+    /// View > Object snap: drawing clicks catch pins and graphic endpoints, midpoints and centres.
+    ToggleObjectSnap,
+    /// View > Line weights: page lines drawn at their widths, or all thin (the canvas only).
+    ToggleLineWeights,
+    /// View > Parameters: the snap step, the grid spacing and the object snap kinds.
+    Parameters,
     Layers,
     ToggleAutoWire,
+    LibraryManager,
     LibraryStatus,
     LibraryUpdate,
     NewSymbol,
@@ -171,6 +191,7 @@ impl Action {
         Action::Save,
         Action::SaveAs,
         Action::OpenRecent,
+        Action::ProjectManager,
         Action::CloseProject,
         Action::Exit,
         Action::Undo,
@@ -213,6 +234,7 @@ impl Action {
         Action::RenamePageFolder,
         Action::PrevPage,
         Action::NextPage,
+        Action::GoToPage,
         Action::DeletePage,
         Action::NewPanel,
         Action::NewDoorPanel,
@@ -222,9 +244,17 @@ impl Action {
         Action::ZoomIn,
         Action::ZoomOut,
         Action::ZoomFit,
+        Action::ZoomArea,
+        Action::PanTool,
         Action::ToggleGrid,
+        Action::ToggleSnap,
+        Action::ToggleOrtho,
+        Action::ToggleObjectSnap,
+        Action::ToggleLineWeights,
+        Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
+        Action::LibraryManager,
         Action::LibraryStatus,
         Action::LibraryUpdate,
         Action::NewSymbol,
@@ -325,6 +355,12 @@ impl Action {
                 "Recent projects",
                 "Open one of the projects opened lately (a folder that is gone shows muted)",
                 Icon::History,
+                "",
+            ),
+            Action::ProjectManager => i(
+                "Project manager",
+                "A table of projects (the recent ones, or all in the projects folders) to filter, sort and open from",
+                Icon::Library,
                 "",
             ),
             Action::CloseProject => i(
@@ -554,6 +590,12 @@ impl Action {
             ),
             Action::PrevPage => i("Previous page", "Open the page before this one", Icon::PagePrev, "PgUp"),
             Action::NextPage => i("Next page", "Open the page after this one", Icon::PageNext, "PgDn"),
+            Action::GoToPage => i(
+                "Go to page",
+                "Open a page by its number or a part of its title",
+                Icon::PageProps,
+                "",
+            ),
             Action::DeletePage => i("Delete page", "Delete this page (asks first)", Icon::PageDelete, ""),
             Action::NewPanel => i(
                 "Panel layout",
@@ -588,7 +630,49 @@ impl Action {
             Action::ZoomIn => i("Zoom in", "Show the page larger", Icon::ZoomIn, "+"),
             Action::ZoomOut => i("Zoom out", "Show the page smaller", Icon::ZoomOut, "-"),
             Action::ZoomFit => i("Fit page", "Show the whole page", Icon::ZoomFit, "F"),
+            Action::ZoomArea => i(
+                "Zoom to area",
+                "Drag a rectangle round the part of the page to show; the view fits it (Esc cancels)",
+                Icon::ZoomIn,
+                "",
+            ),
+            Action::PanTool => i(
+                "Pan",
+                "Drag with the left button to move the view, until Esc (the middle and right buttons always pan)",
+                Icon::Select,
+                "",
+            ),
             Action::ToggleGrid => i("Grid", "Show or hide the grid", Icon::Grid, "G"),
+            Action::ToggleSnap => i(
+                "Snap",
+                "Snap clicks and drags to the snap step (set in Parameters), or let them land where the pointer is",
+                Icon::Grid,
+                "",
+            ),
+            Action::ToggleOrtho => i(
+                "Orthomode",
+                "Keep lines, polylines and dimensions drawn on the canvas horizontal or vertical (wires are always)",
+                Icon::Polyline,
+                "",
+            ),
+            Action::ToggleObjectSnap => i(
+                "Object snap",
+                "Let drawing clicks catch pins and graphic endpoints, midpoints and circle centres (the kinds are set in Parameters)",
+                Icon::Circle,
+                "",
+            ),
+            Action::ToggleLineWeights => i(
+                "Line weights",
+                "Show lines at their weights on the canvas, or draw every line thin (PDF and other exports are not changed)",
+                Icon::Line,
+                "",
+            ),
+            Action::Parameters => i(
+                "Parameters",
+                "Set the snap step, the grid spacing and what object snap catches",
+                Icon::Properties,
+                "",
+            ),
             Action::Layers => i(
                 "Layers",
                 "Show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets on the canvas",
@@ -599,6 +683,12 @@ impl Action {
                 "Auto-wire",
                 "Draw wires between pins that line up when a symbol is placed or moved (hold Alt to skip once)",
                 Icon::Wire,
+                "",
+            ),
+            Action::LibraryManager => i(
+                "Library manager",
+                "Manage the project's library sources (add, remove, reorder, sync) and browse, rename, recategorise and delete its symbols",
+                Icon::Library,
                 "",
             ),
             Action::LibraryStatus => i(
@@ -887,6 +977,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::Open,
                     Action::OpenArchive,
                     Action::OpenRecent,
+                    Action::ProjectManager,
                     Action::Save,
                     Action::SaveAs,
                     Action::CloseProject,
@@ -972,8 +1063,6 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::NewPageFolder,
                     Action::MovePageToFolder,
                     Action::RenamePageFolder,
-                    Action::PrevPage,
-                    Action::NextPage,
                     Action::DeletePage,
                 ],
             ),
@@ -992,8 +1081,29 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
         "View",
         &[
-            ("Zoom", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
-            ("Show", &[Action::ToggleGrid, Action::Layers]),
+            ("Navigation", &[Action::PrevPage, Action::NextPage, Action::GoToPage]),
+            (
+                "Zoom",
+                &[
+                    Action::ZoomArea,
+                    Action::ZoomFit,
+                    Action::ZoomIn,
+                    Action::ZoomOut,
+                    Action::PanTool,
+                ],
+            ),
+            (
+                "Drawing options",
+                &[
+                    Action::ToggleGrid,
+                    Action::ToggleSnap,
+                    Action::ToggleOrtho,
+                    Action::ToggleObjectSnap,
+                    Action::ToggleLineWeights,
+                    Action::Parameters,
+                ],
+            ),
+            ("Show", &[Action::Layers]),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
             ("Assistant", &[Action::Assistant]),
         ],
@@ -1028,7 +1138,10 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
         "Library",
         &[
-            ("Library", &[Action::LibraryStatus, Action::LibraryUpdate]),
+            (
+                "Library",
+                &[Action::LibraryManager, Action::LibraryStatus, Action::LibraryUpdate],
+            ),
             (
                 "Symbols",
                 &[Action::NewSymbol, Action::EditSymbol, Action::ImportSymbols],

@@ -16,11 +16,13 @@ mod icons;
 mod import_symbols;
 mod imports;
 mod layers;
+mod library_manager;
 mod live_check;
 mod macro_form;
 mod panel_view;
 mod panels;
 mod prefs;
+mod project_manager;
 mod racks_form;
 mod report_layout_form;
 mod rules_form;
@@ -172,6 +174,20 @@ enum Dialog {
         error: Option<String>,
     },
     DeletePage(usize),
+    /// View > Go to page: the page number or title fragment typed, whether the field has had
+    /// the focus, and why the last try found no page.
+    GoToPage {
+        text: String,
+        focused: bool,
+        error: Option<String>,
+    },
+    /// View > Parameters: the snap step and grid spacing being edited (mm).
+    Parameters {
+        snap: f64,
+        grid: f64,
+        /// The object snap kinds being edited.
+        osnap: canvas::ObjectSnap,
+    },
     /// The project's texts with their translations, saved to `translations.toml`.
     Translations(translations_form::Form),
     /// The language to export the PDF in: an index into `langs` (the dictionary's languages,
@@ -404,12 +420,16 @@ struct App {
     symbol_editor: Option<symbol_editor::SymbolEditor>,
     /// The find and replace window, while it is open.
     find: Option<find_window::FindState>,
+    /// The project manager window, while it is open.
+    project_manager: Option<project_manager::ProjectManager>,
     /// A picker an action asked for, shown once the frame's actions have run.
     pending: Option<Pending>,
     /// The project folder open when the waiting picker was asked for: it is for that project.
     pending_for: Option<PathBuf>,
     /// The terminal strip editor, while open.
     strip_editor: Option<strip_editor::StripEditor>,
+    /// The Library manager window, while open.
+    library_manager: Option<library_manager::LibraryManager>,
     /// The layer list window is open.
     show_layers: bool,
     /// The project check that runs after each edit (Check while drawing).
@@ -509,7 +529,13 @@ fn allowed_while_importing(a: Action) -> bool {
         Action::ZoomIn
             | Action::ZoomOut
             | Action::ZoomFit
+            | Action::ZoomArea
+            | Action::PanTool
             | Action::ToggleGrid
+            | Action::ToggleSnap
+            | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
@@ -538,6 +564,47 @@ fn import_view_control_on(a: Action, prefs: &Prefs, show_layers: bool) -> bool {
         Action::ToggleTheme => prefs.theme == theme::Mode::Dark,
         Action::Layers => show_layers,
         _ => false,
+    }
+}
+
+/// The page View > Go to page means by `typed`: the page with that number (ignoring case),
+/// else the first page whose title holds it (ignoring case), else why there is none.
+fn find_page(pages: &[wc_core::Page], typed: &str) -> Result<usize, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type a page number or a part of a page title.".into());
+    }
+    let low = t.to_lowercase();
+    pages
+        .iter()
+        .position(|p| p.number.trim().eq_ignore_ascii_case(t))
+        .or_else(|| pages.iter().position(|p| p.title.to_lowercase().contains(&low)))
+        .ok_or_else(|| format!("No page has the number or a title with \u{201c}{t}\u{201d}."))
+}
+
+impl App {
+    /// View > Parameters' OK: keep the snap step and grid spacing that can be used; a value
+    /// that cannot keeps the one before.
+    fn set_parameters(&mut self, snap: f64, grid: f64) {
+        if prefs::valid_snap(snap) {
+            self.prefs.snap = snap;
+        }
+        if prefs::valid_grid(grid) {
+            self.prefs.grid = grid;
+        }
+        self.prefs.save();
+    }
+
+    /// View > Go to page: show the page `typed` names ([`find_page`]), as a click in the page
+    /// tree does, or say why not.
+    fn go_to_page(&mut self, typed: &str) -> Result<(), String> {
+        let open = self.open.as_ref().ok_or("No project is open.")?;
+        let i = find_page(&open.project.pages, typed)?;
+        // A wire started on this page cannot end on another one.
+        if self.ed.show_page(i) {
+            self.ed.wire = None;
+        }
+        Ok(())
     }
 }
 
@@ -746,6 +813,12 @@ impl chrome::Status for StatusView<'_> {
             Action::RevisionTableTool => self.ed.tool == Tool::RevisionTable,
             Action::BlackBoxTool => self.ed.tool == Tool::BlackBox,
             Action::ToggleGrid => self.prefs.show_grid,
+            Action::ToggleSnap => self.prefs.snap_on,
+            Action::ToggleOrtho => self.prefs.ortho,
+            Action::ToggleObjectSnap => self.prefs.osnap,
+            Action::ToggleLineWeights => self.prefs.line_weights,
+            Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
+            Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
             Action::ToggleAutoWire => self.prefs.auto_wire,
             Action::LiveCheck => self.prefs.live_check,
@@ -779,11 +852,17 @@ impl chrome::Status for StatusView<'_> {
             Action::NewProject
             | Action::Open
             | Action::OpenRecent
+            | Action::ProjectManager
             | Action::Exit
             | Action::OpenArchive
             | Action::ToggleChrome
             | Action::ToggleTheme
             | Action::ToggleGrid
+            | Action::ToggleSnap
+            | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
+            | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
             | Action::LiveCheck
@@ -912,7 +991,10 @@ impl App {
             || self.assistant.enter_typed
             || self.closing != Closing::No
             || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
-            || matches!(self.dialog, Some(Dialog::Unsaved(_)));
+            || matches!(self.dialog, Some(Dialog::Unsaved(_)))
+            // A project picked to open waits for the next frame: a join now would replace the
+            // open project before the user's Open runs.
+            || self.chrome.open_recent.is_some();
         let page = self.open.as_ref().and_then(|o| match self.ed.panel {
             Some(_) => None,
             None => o.project.pages.get(self.ed.page).map(|p| p.id.clone()),
@@ -1069,10 +1151,12 @@ impl App {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             show_layers: prefs.show_layers,
             strip_editor: None,
+            library_manager: None,
             live: Default::default(),
             check_follows_live: false,
             fetch: None,
@@ -2040,6 +2124,7 @@ impl App {
         self.panels.reset();
         self.find = None;
         self.strip_editor = None;
+        self.library_manager = None;
         self.ed.message = format!("Closed {}", closed.dir.display());
     }
 
@@ -2217,6 +2302,13 @@ impl App {
                 self.share.show_join();
                 return;
             }
+            Action::LibraryManager => {
+                if let Some(o) = self.open.as_ref() {
+                    self.library_manager
+                        .get_or_insert_with(|| library_manager::LibraryManager::for_project(o));
+                }
+                return;
+            }
             _ => {}
         }
         // Each would replace or close the project, and with it the symbol editor: stopped
@@ -2232,6 +2324,11 @@ impl App {
             Action::CloseProject => self.ask_close_project(),
             // As the window's close button: asks about unsaved changes first.
             Action::Exit => self.close_or_ask(),
+            Action::ProjectManager => {
+                if self.project_manager.is_none() {
+                    self.project_manager = Some(Default::default());
+                }
+            }
             Action::OpenRecent => {
                 self.ed.message =
                     "Pick a recent project under File > Recent projects, in the ribbon's list or on the start screen."
@@ -2272,6 +2369,49 @@ impl App {
             Action::ToggleGrid => {
                 self.prefs.show_grid = !self.prefs.show_grid;
                 self.prefs.save();
+            }
+            Action::ToggleSnap => {
+                self.prefs.snap_on = !self.prefs.snap_on;
+                self.prefs.save();
+                self.ed.message = if self.prefs.snap_on {
+                    format!("Snap is on: clicks and drags snap to {} mm.", self.prefs.snap)
+                } else {
+                    "Snap is off: clicks and drags land where the pointer is.".into()
+                };
+            }
+            Action::ToggleOrtho => {
+                self.prefs.ortho = !self.prefs.ortho;
+                self.prefs.save();
+                self.ed.message = if self.prefs.ortho {
+                    "Orthomode is on: lines and other graphics go horizontal or vertical.".into()
+                } else {
+                    "Orthomode is off: lines and other graphics go at any angle.".into()
+                };
+            }
+            Action::ToggleObjectSnap => {
+                self.prefs.osnap = !self.prefs.osnap;
+                self.prefs.save();
+                self.ed.message = if self.prefs.osnap {
+                    "Object snap is on: drawing clicks catch pins and graphic points nearby.".into()
+                } else {
+                    "Object snap is off: drawing clicks follow the grid only.".into()
+                };
+            }
+            Action::ToggleLineWeights => {
+                self.prefs.line_weights = !self.prefs.line_weights;
+                self.prefs.save();
+                self.ed.message = if self.prefs.line_weights {
+                    "Line weights are shown on the canvas.".into()
+                } else {
+                    "Line weights are hidden: every line is drawn thin on the canvas (exports are not changed).".into()
+                };
+            }
+            Action::Parameters => {
+                self.dialog = Some(Dialog::Parameters {
+                    snap: self.prefs.snap,
+                    grid: self.prefs.grid,
+                    osnap: self.prefs.object_snap(),
+                });
             }
             Action::Layers => self.set_layers_open(!self.show_layers),
             Action::ToggleAutoWire => {
@@ -2356,6 +2496,19 @@ impl App {
             Action::ZoomIn => self.zoom(1.25),
             Action::ZoomOut => self.zoom(0.8),
             Action::ZoomFit => self.ed.view.fit = true,
+            Action::ZoomArea | Action::PanTool => {
+                let (vt, hint) = if a == Action::ZoomArea {
+                    (
+                        canvas::ViewTool::ZoomArea,
+                        "Drag a rectangle round the part to show (Esc cancels).",
+                    )
+                } else {
+                    (canvas::ViewTool::Pan, "Drag to move the view; Esc ends panning.")
+                };
+                self.ed.view_tool = Some(vt);
+                self.ed.zoom_area = None;
+                self.ed.message = hint.into();
+            }
             // Undoing in a shared session takes back only this person's own change: the whole
             // project is not swapped, so other people's work stays.
             Action::Undo | Action::Redo if self.share.active() => {
@@ -2724,6 +2877,13 @@ impl App {
                 {
                     self.ed.wire = None;
                 }
+            }
+            Action::GoToPage => {
+                self.dialog = Some(Dialog::GoToPage {
+                    text: String::new(),
+                    focused: false,
+                    error: None,
+                });
             }
             Action::PageProps => {
                 if let Some(p) = open.project.pages.get(page) {
@@ -3197,6 +3357,8 @@ impl App {
             Dialog::PageProps { .. } => "Page properties",
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
+            Dialog::GoToPage { .. } => "Go to page",
+            Dialog::Parameters { .. } => "Parameters",
             Dialog::PageFolder { rename: Some(_), .. } => "Rename folder",
             Dialog::PageFolder { new: true, .. } => "New folder",
             Dialog::PageFolder { .. } => "Move to folder",
@@ -5076,6 +5238,54 @@ impl App {
                         }
                     });
                 }
+                Dialog::Parameters { snap, grid, osnap } => {
+                    egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
+                        ui.label("Snap step (mm)");
+                        ui.add(egui::DragValue::new(snap).speed(0.1).range(0.1..=100.0));
+                        ui.end_row();
+                        ui.label("Grid spacing (mm)");
+                        ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
+                        ui.end_row();
+                    });
+                    ui.label("Object snap catches pins, and:");
+                    ui.checkbox(&mut osnap.endpoints, "Endpoints");
+                    ui.checkbox(&mut osnap.midpoints, "Midpoints");
+                    ui.checkbox(&mut osnap.centres, "Circle and arc centres");
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            self.set_parameters(*snap, *grid);
+                            self.prefs.set_object_snap_kinds(*osnap);
+                            self.prefs.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::GoToPage { text, focused, error } => {
+                    ui.label("Page number, or a part of the page title:");
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(260.0));
+                    if !*focused {
+                        r.request_focus();
+                        *focused = true;
+                    }
+                    if let Some(e) = error.as_ref() {
+                        ui.colored_label(theme::Theme::of(ui.ctx()).error, e.as_str());
+                    }
+                    ui.horizontal(|ui| {
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Go")).clicked() || enter {
+                            match self.go_to_page(text) {
+                                Ok(()) => keep = false,
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::DeletePage(i) => {
                     let i = *i;
                     let what = self
@@ -5751,6 +5961,7 @@ impl App {
             || self.importing.is_some()
             || self.symbol_editor.is_some()
             || self.strip_editor.is_some()
+            || self.library_manager.is_some()
             || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
         {
             if matches!(self.dialog, Some(Dialog::Fetching(_))) {
@@ -7748,12 +7959,16 @@ impl eframe::App for App {
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
                 self.ed.auto_wire = self.prefs.auto_wire;
                 self.ed.layers = self.prefs.layers.clone();
+                self.ed.grid_step = self.prefs.grid;
+                self.ed.ortho = self.prefs.ortho;
+                self.ed.object_snap = self.prefs.object_snap();
+                self.ed.line_weights = self.prefs.line_weights;
                 canvas::show(
                     ui,
                     open,
                     &mut self.ed,
                     self.prefs.show_grid,
-                    self.prefs.snap,
+                    self.prefs.snap_step(),
                     keyboard_edits,
                 );
                 let held = open
@@ -7878,7 +8093,9 @@ impl eframe::App for App {
                 .windows(ctx, self.open.as_mut(), self.assistant.command_running());
             self.symbol_editor_window(ctx);
             self.find_window(ctx);
+            self.project_manager_window(ctx);
             self.strip_editor_window(ctx);
+            self.library_manager_window(ctx);
             self.layers_window(ctx);
         }
         // The import window shows the layer list itself: it takes the clicks for any other.
@@ -8002,6 +8219,51 @@ impl App {
             return actions;
         };
         actions.into_iter().filter(|a| !symbol_editor_edit(ed, *a)).collect()
+    }
+
+    /// The project manager: opens, forgets and adds folders as its window asks.
+    fn project_manager_window(&mut self, ctx: &egui::Context) {
+        let Some(pm) = self.project_manager.as_mut() else {
+            return;
+        };
+        let folders = self.prefs.projects_folders();
+        match pm.show(ctx, &self.prefs.recent, &folders) {
+            project_manager::Outcome::None => {}
+            project_manager::Outcome::Close => self.project_manager = None,
+            project_manager::Outcome::Open(d) => {
+                // As a project picked from File > Recent projects, after the panels.
+                self.chrome.open_recent = Some(d);
+                self.project_manager = None;
+                ctx.request_repaint();
+            }
+            project_manager::Outcome::Forget(d) => {
+                self.prefs.forget(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::AddFolder(d) => match self.prefs.add_projects_folder(&d) {
+                Ok(()) => self.prefs.save(),
+                Err(e) => self.ed.message = e,
+            },
+            project_manager::Outcome::RemoveFolder(d) => {
+                self.prefs.remove_projects_folder(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::PickFolder => {
+                let start = folders.first().map(|d| d.display().to_string()).unwrap_or_default();
+                match pick_folder("Add a projects folder", &start) {
+                    Picked::Path(d) => match self.prefs.add_projects_folder(&d) {
+                        Ok(()) => self.prefs.save(),
+                        Err(e) => self.ed.message = e,
+                    },
+                    Picked::Failed(e) | Picked::Unsure(e) => self.ed.message = e,
+                    Picked::Cancelled => {}
+                }
+            }
+            project_manager::Outcome::Run(a) => {
+                self.project_manager = None;
+                self.run(a);
+            }
+        }
     }
 
     fn find_window(&mut self, ctx: &egui::Context) {
@@ -8158,6 +8420,46 @@ impl App {
         if !ed.show(ctx, open) {
             self.strip_editor = None;
         }
+    }
+
+    /// The Library manager, while open and its project is; a symbol it opens goes to the symbol
+    /// editor.
+    fn library_manager_window(&mut self, ctx: &egui::Context) {
+        let (Some(m), Some(open)) = (self.library_manager.as_mut(), self.open.as_mut()) else {
+            self.library_manager = None;
+            return;
+        };
+        // The window belongs to the project it was opened in, as the strip editor does.
+        if m.owner.as_deref() != Some(open.dir.as_path()) {
+            self.library_manager = None;
+            return;
+        }
+        m.shared = self.share.active();
+        let (keep, out) = m.show(ctx, open);
+        if !keep {
+            self.library_manager = None;
+        }
+        if let library_manager::Outcome::Edit { id, symbol, source } = out {
+            self.edit_symbol_from_manager(&id, *symbol, &source);
+        }
+    }
+
+    /// Open `symbol` (from library `source`) in the symbol editor, as Edit symbol does.
+    fn edit_symbol_from_manager(&mut self, id: &str, symbol: wc_core::Symbol, source: &str) {
+        let Some(open) = self.open.as_ref() else { return };
+        if self.symbol_editor.is_some() {
+            if let Some(m) = self.library_manager.as_mut() {
+                m.message = "The symbol editor is open already: close it first.".into();
+            }
+            return;
+        }
+        let targets = wc_library::Library::open(&open.dir, &open.project)
+            .map(|l| folder_targets(&l, open))
+            .unwrap_or_default();
+        let mut ed = symbol_editor::SymbolEditor::edit(id, symbol, source, targets);
+        ed.owner = Some(open.dir.clone());
+        ed.choices = open.library.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
+        self.symbol_editor = Some(ed);
     }
 
     /// Show a find hit: open its page and select the item.
@@ -8605,6 +8907,10 @@ fn welcome(
                             *start = Some(Action::Open);
                         }
                     });
+                    let pm = Action::ProjectManager.info();
+                    if ui.link(pm.label).on_hover_text(pm.tip).clicked() {
+                        *start = Some(Action::ProjectManager);
+                    }
                 });
                 if !recent.is_empty() {
                     ui.add_space(18.0);
@@ -9989,9 +10295,11 @@ mod nudge_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -11631,6 +11939,154 @@ mod nudge_tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.dir, first, "not joined while the Open waits");
         assert!(open.dirty, "nothing was saved without asking");
+    }
+
+    /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and
+    /// grid spacing it can use, which the canvas then draws and snaps with (#2030).
+    #[test]
+    fn snap_toggle_and_parameters_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.snap_on);
+        app.run(Action::ToggleSnap);
+        assert!(!app.prefs.snap_on);
+        assert_eq!(app.prefs.snap_step(), 0.0);
+        app.run(Action::ToggleSnap);
+        assert!(app.prefs.snap_on);
+        app.run(Action::Parameters);
+        assert!(matches!(app.dialog, Some(Dialog::Parameters { .. })));
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Parameters { .. })),
+            "the dialog draws"
+        );
+        app.dialog = None;
+        app.set_parameters(1.0, 10.0);
+        assert_eq!((app.prefs.snap, app.prefs.grid), (1.0, 10.0));
+        app.set_parameters(0.0, 1e9);
+        assert_eq!(
+            (app.prefs.snap, app.prefs.grid),
+            (1.0, 10.0),
+            "unusable values are not taken"
+        );
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
+    }
+
+    /// View > Orthomode turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn orthomode_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
+        app.run(Action::ToggleOrtho);
+        assert!(app.prefs.ortho);
+        assert!(app.ed.message.contains("Orthomode is on"), "{}", app.ed.message);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.ortho, "the canvas draws in orthomode");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(kept.ortho, "kept in the preferences");
+        app.run(Action::ToggleOrtho);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
+    }
+
+    /// View > Object snap turns on and off, its kinds come from the preferences (set in View >
+    /// Parameters) and both reach the canvas (#2030).
+    #[test]
+    fn object_snap_toggle_and_kinds_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.osnap);
+        app.run(Action::ToggleObjectSnap);
+        assert!(!app.prefs.osnap);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.object_snap.on, "off on the canvas");
+        app.run(Action::ToggleObjectSnap);
+        app.prefs.set_object_snap_kinds(canvas::ObjectSnap {
+            on: false,
+            endpoints: false,
+            midpoints: true,
+            centres: false,
+        });
+        assert!(app.prefs.osnap, "the kinds do not turn it off");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert_eq!(kept.object_snap(), app.prefs.object_snap(), "kept in the preferences");
+        app.run(Action::Parameters);
+        let Some(Dialog::Parameters { osnap, .. }) = &app.dialog else {
+            unreachable!("the Parameters dialog opens")
+        };
+        assert!(
+            !osnap.endpoints && osnap.midpoints && !osnap.centres,
+            "it shows the kinds"
+        );
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app.dialog = None;
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(
+            app.ed.object_snap,
+            canvas::ObjectSnap {
+                on: true,
+                endpoints: false,
+                midpoints: true,
+                centres: false,
+            }
+        );
+    }
+
+    /// View > Line weights turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn line_weights_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.line_weights && app.ed.line_weights);
+        app.run(Action::ToggleLineWeights);
+        assert!(!app.prefs.line_weights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.line_weights, "the canvas draws every line thin");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(!kept.line_weights, "kept in the preferences");
+        app.run(Action::ToggleLineWeights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.line_weights);
+    }
+
+    /// View > Go to page opens the page with the number typed, else the first one whose title
+    /// holds the text, and keeps the dialog with the reason when none does (#2030).
+    #[test]
+    fn go_to_page_finds_a_page_by_number_or_title_fragment() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        {
+            let o = app.open.as_mut().unwrap();
+            let mut extra = o.project.pages[0].clone();
+            for (i, (number, title)) in [("10", "Power supply"), ("11", "Motor feeders")]
+                .into_iter()
+                .enumerate()
+            {
+                extra.id = format!("goto-{i}");
+                extra.number = number.into();
+                extra.title = title.into();
+                o.project.pages.push(extra.clone());
+            }
+        }
+        let n = app.open.as_ref().unwrap().project.pages.len();
+        app.ed.page = 0;
+        app.run(Action::GoToPage);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        // The dialog itself draws.
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        app.go_to_page("11").unwrap();
+        assert_eq!(app.ed.page, n - 1, "by number");
+        app.go_to_page("POWER").unwrap();
+        assert_eq!(app.ed.page, n - 2, "by a part of the title, ignoring case");
+        let err = app.go_to_page("no such page").unwrap_err();
+        assert!(err.contains("no such page"), "{err}");
+        assert_eq!(app.ed.page, n - 2, "a page not found changes nothing");
+        assert!(find_page(&app.open.as_ref().unwrap().project.pages, "  ").is_err());
     }
 
     /// Page > Renumber pages numbers the pages again in their order, in one undo step, and a
@@ -13368,9 +13824,11 @@ mod menu_action_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -13403,6 +13861,24 @@ mod menu_action_tests {
             },
             |ctx| a.dialogs(ctx),
         );
+    }
+
+    #[test]
+    fn the_library_manager_opens_for_the_open_project_and_closes_with_it() {
+        let (_tmp, mut a, _) = app();
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let dir = a.open.as_ref().map(|o| o.dir.clone());
+        assert!(dir.is_some());
+        assert_eq!(a.library_manager.as_ref().and_then(|m| m.owner.clone()), dir);
+        // Another project in its place closes the window.
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        if let Some(m) = a.library_manager.as_mut() {
+            m.owner = Some(std::path::PathBuf::from("elsewhere"));
+        }
+        let _ = ctx.run(egui::RawInput::default(), |ctx| a.library_manager_window(ctx));
+        assert!(a.library_manager.is_none());
     }
 
     #[test]

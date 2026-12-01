@@ -15,8 +15,8 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog) and
-up to six **Recent projects** (hover one to see its full path). The status bar then says
+With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog), a
+**Project manager** link (File > Project manager) and up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 
 The window title is the project name followed by "– WiringCraft". A "•" in front of it means
@@ -78,7 +78,8 @@ the window is narrow, groups move to a second row rather than being cut off.
 | | Fit page | Show the whole page |
 | | Grid | Show or hide the grid |
 | | Layers | Show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets on the canvas |
-| Library | Library | Compare the project's library items with the library |
+| Library | Library manager | Manage the project's library sources and symbols ([library-manager.md](library-manager.md)) |
+| | Library | Compare the project's library items with the library |
 | | Update | Take the newer library versions of the project's symbols and parts, then show the library status |
 | | New symbol | Draw a new symbol and save it into a library folder |
 | | Edit symbol | Change a library symbol (the selected one, or pick one) |
@@ -106,7 +107,7 @@ it. The tabs follow the menus: every command of the menus is on one tab, once. T
 their groups are:
 
 - **File**: Project (New project, Open, Open archive, Recent projects, a drop-down list of the
-  projects opened lately, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
+  projects opened lately, Project manager, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
   Cut list, WAGO marking, WAGO configurator), Settings (Project properties, Translations), Exit.
   It is a tab like the others, not a full-window page.
 - **Home**: Draw (Select, Symbol, Wire, Black box, Rotate, Mirror), Insert (Auto-wire, Macro,
@@ -114,12 +115,23 @@ their groups are:
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
 - **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename
-  folder, Previous and Next page), Panels (Panel layout,
-  Door layout, Arrange devices, Copy and Delete panel layout).
-- **View**: Zoom, Show (Grid, Layers), Appearance (Layout, Dark mode), Assistant.
+  folder), Panels (Panel layout, Door layout, Arrange devices, Copy and Delete panel layout).
+- **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
+  Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Line weights,
+  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
+  for a page number or a part of a page title and opens the page with that number, else the
+  first page whose title holds the text (case does not matter). **Zoom to area** fits the view
+  to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
+  Escape. **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
+  vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
+  midpoint or circle centre nearby, marked with a small square. **Line weights** off draws
+  every line of the page thin on the canvas (exports are not changed). **Snap**, **Orthomode**,
+  **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set
+  in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
-- **Library**: Library, Symbols (also Import symbols).
+- **Library**: Library (Library manager, see [library-manager.md](library-manager.md), Library,
+  Update), Symbols (also Import symbols).
 - **Tools**: Check (Check, Check while drawing), Documents (Reports, PLC racks), Wiring (Number
   wires, Terminal strips, Wire values by potential), Find: the entries of the Tools menu.
 - **Versions**: Versions, Review, Session.
