@@ -604,7 +604,7 @@ fn dxf_fills_junction_dots_and_filled_shapes() {
 }
 
 #[test]
-fn filled_outlines_become_dxf_solids_when_convex() {
+fn filled_outlines_become_dxf_solids_unless_they_cross_themselves() {
     let Some(quad) = crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0), (0.0, 0.0)])
     else {
         unreachable!("a rectangle is convex")
@@ -615,8 +615,28 @@ fn filled_outlines_become_dxf_solids_when_convex() {
         unreachable!("a pentagon is convex")
     };
     assert_eq!(fan.len(), 3);
-    // An arrow with a notch is not convex: it stays an outline.
-    assert!(crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)]).is_none());
+    // An arrow with a notch is not convex: it is cut into two triangles that cover it and
+    // nothing else (#2083).
+    let Some(notched) = crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)]) else {
+        unreachable!("a simple outline is cut into triangles")
+    };
+    assert_eq!(notched.len(), 2, "{notched:?}");
+    let area: f64 = notched
+        .iter()
+        .map(|[a, b, c, _]| ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0)
+        .sum();
+    assert!((area - 6.0).abs() < 1e-9, "the arrow's area: {area}");
+    // An outline that crosses itself (a bow tie) stays an outline.
+    assert!(crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)]).is_none());
+    // So does one with more points than the ear clipping takes.
+    let many: Vec<(f64, f64)> = (0..=crate::vector::MAX_EAR_POINTS)
+        .map(|k| {
+            let t = k as f64 / (crate::vector::MAX_EAR_POINTS + 1) as f64 * std::f64::consts::TAU;
+            let r = if k % 2 == 0 { 10.0 } else { 5.0 };
+            (r * t.cos(), r * t.sin())
+        })
+        .collect();
+    assert!(crate::vector::solid_triangles(&many).is_none());
     // A rectangle with a segment drawn back over itself turns half a turn each way at the
     // reversals: a fan would paint outside it, so it stays an outline.
     assert!(
@@ -626,16 +646,16 @@ fn filled_outlines_become_dxf_solids_when_convex() {
 }
 
 #[test]
-fn dxf_keeps_a_filled_path_that_is_not_convex_as_a_closed_outline() {
-    // An open, filled notched arrow: PDF and SVG fill it as if closed, so the DXF outline is
-    // closed too (group 70 is 1), and there is no SOLID.
+fn dxf_keeps_a_filled_path_that_crosses_itself_as_a_closed_outline() {
+    // An open, filled bow tie: PDF and SVG fill it as if closed, so the DXF outline is closed
+    // too (group 70 is 1), and there is no SOLID.
     let page = PageDrawing {
         id: "a".into(),
         number: "1".into(),
         title: String::new(),
         size_mm: (100.0, 100.0),
         prims: vec![crate::writer::Prim::Path {
-            points: vec![(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)],
+            points: vec![(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)],
             closed: false,
             filled: true,
             ink: crate::writer::Stroke {
@@ -5370,4 +5390,73 @@ fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
     let (bytes, _) = export(&project, &BTreeMap::new(), &Options::default());
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("1.000 1.000 1.000 rg"), "white fill set");
+}
+
+/// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so
+/// the line under it is hidden there as on screen and in PDF and SVG (#2083).
+#[test]
+fn a_mask_that_is_not_convex_is_white_solids_in_dxf() {
+    let mut project = Project::new("Masks");
+    let mut p1 = Page::new("p1", "1", "Masked");
+    p1.graphics.push(Shape::Line {
+        a: Point::new(100.0, 95.0),
+        b: Point::new(200.0, 95.0),
+    });
+    let l = [
+        (140.0, 90.0),
+        (160.0, 90.0),
+        (160.0, 110.0),
+        (150.0, 110.0),
+        (150.0, 100.0),
+        (140.0, 100.0),
+    ];
+    p1.graphics.push(Shape::Mask {
+        points: l.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+    });
+    project.pages = vec![p1];
+    let (pages, _) = page_drawings(&project, &BTreeMap::new(), &Options::default());
+    let d = dxf(&pages[0]);
+    let h = pages[0].size_mm.1;
+    // Each SOLID's four corners, back in page coordinates (y down).
+    let lines: Vec<&str> = d.lines().collect();
+    let mut solids: Vec<[(f64, f64); 4]> = Vec::new();
+    for (k, w) in lines.windows(2).enumerate() {
+        if w == ["0", "SOLID"] {
+            let value = |code: &str| {
+                lines[k..]
+                    .chunks(2)
+                    .skip(1)
+                    .take_while(|c| c.first() != Some(&"0"))
+                    .find(|c| c.first() == Some(&code))
+                    .and_then(|c| c.get(1)?.parse::<f64>().ok())
+                    .unwrap_or(f64::NAN)
+            };
+            assert_eq!(value("62"), 255.0, "white: {d}");
+            let corner = |i: u8| (value(&(10 + i).to_string()), h - value(&(20 + i).to_string()));
+            solids.push([corner(0), corner(1), corner(2), corner(3)]);
+        }
+    }
+    assert_eq!(solids.len(), 4, "the L is cut into four triangles: {d}");
+    let tri_area = |[a, b, c, _]: &[(f64, f64); 4]| ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0;
+    let area: f64 = solids.iter().map(tri_area).sum();
+    assert!((area - 300.0).abs() < 1e-6, "they cover the L's 300 mm²: {area}");
+    // Every point of the line inside the L lies in a SOLID; the notch (x 140..150 below y 100)
+    // is left uncovered, so its triangles stay inside the L.
+    let inside = |p: (f64, f64), [a, b, c, _]: &[(f64, f64); 4]| {
+        let s = |u: (f64, f64), v: (f64, f64)| (v.0 - u.0) * (p.1 - u.1) - (v.1 - u.1) * (p.0 - u.0);
+        let (x, y, z) = (s(*a, *b), s(*b, *c), s(*c, *a));
+        (x >= -1e-9 && y >= -1e-9 && z >= -1e-9) || (x <= 1e-9 && y <= 1e-9 && z <= 1e-9)
+    };
+    for x in [141.0, 145.0, 150.0, 155.0, 159.0] {
+        assert!(
+            solids.iter().any(|t| inside((x, 95.0), t)),
+            "({x}, 95) is covered: {solids:?}"
+        );
+    }
+    for p in [(145.0, 105.0), (155.0, 115.0), (139.0, 95.0)] {
+        assert!(
+            !solids.iter().any(|t| inside(p, t)),
+            "{p:?} is outside the L: {solids:?}"
+        );
+    }
 }
