@@ -310,7 +310,7 @@ wiringcraft-cli import page-dwg [OPTIONS] --page <PAGE> <FILE>
 ```
 
 The same options as `page-dxf`, with `<FILE>` a DWG file. WiringCraft's own DWG reader (AutoCAD
-2004 to 2018) reads the file. Only when it refuses the file is it converted to DXF by an
+2000 to 2018) reads the file. Only when it refuses the file is it converted to DXF by an
 installed converter: the command in `WIRINGCRAFT_DWG2DXF` (with `{in}` and `{out}`), else
 `dwg2dxf`, else the ODA File Converter. The output says which one read the file. With no
 converter, the command fails with the reader's reason and `no DWG converter found`.

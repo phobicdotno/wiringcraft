@@ -42,12 +42,12 @@ DWG reader, which reads AutoCAD 2004, 2007, 2010, 2013 and 2018 drawings. A file
 handed to a converter that turns it into DXF. With no converter installed you get both reasons:
 
 ```
-error: WiringCraft's own DWG reader refused the file (DWG: drawing version AC1015 is not supported; save it as AutoCAD 2018, 2013, 2010, 2007 or 2004); no DWG converter found: install ODA File Converter or dwg2dxf, or set WIRINGCRAFT_DWG2DXF
+error: WiringCraft's own DWG reader refused the file (DWG: drawing version AC1014 is not supported; save it as AutoCAD 2018, 2013, 2010, 2007, 2004 or 2000); no DWG converter found: install ODA File Converter or dwg2dxf, or set WIRINGCRAFT_DWG2DXF
 ```
 
 What to do:
 
-- Save the drawing again in AutoCAD 2018, 2013, 2010, 2007 or 2004 format, or
+- Save the drawing again in AutoCAD 2018, 2013, 2010, 2007, 2004 or 2000 format, or
 - install a converter: `dwg2dxf` (from LibreDWG) or the ODA File Converter
   (`ODAFileConverter`), on the `PATH`, or
 - set `WIRINGCRAFT_DWG2DXF` to your own command, with `{in}` for the DWG file and `{out}` for

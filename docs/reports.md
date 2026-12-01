@@ -162,13 +162,15 @@ them up. See [Power loss](panel-layouts.md#power-loss).
 
 ### mounting: Mounting material
 
-Columns: `Panel`, `Item`, `No`, `Length`, `Width`.
+Columns: `Panel`, `Item`, `No`, `Length`, `Width`, `Runs`, `At`.
 
 One row per DIN rail and wire duct on each panel layout, in the layout's order: the panel's name,
 `DIN rail` or `Duct`, its number on the panel (rails and ducts counted apart, as `panel show` and
 the duct fill number them), and its length and width in whole mm (a duct's length is its longer side,
-a rail is 35 mm wide). Then `Total` rows: the length of all DIN rails, and of all ducts of each
-width, narrowest first, to order and cut them. See [Panel layouts](panel-layouts.md).
+a rail is 35 mm wide), which way it runs (`across` or `down` the plate), and where it goes on the
+plate: `x,y` in whole mm from the plate's top-left corner, for a rail its left end on its centre
+line, for a duct its top-left corner. Then `Total` rows (with no `Runs` or `At`): the length of
+all DIN rails, and of all ducts of each width, narrowest first, to order, cut and mount them. See [Panel layouts](panel-layouts.md).
 
 ## Empty reports
 

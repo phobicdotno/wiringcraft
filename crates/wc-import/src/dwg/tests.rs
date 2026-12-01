@@ -486,9 +486,9 @@ fn other_versions_are_refused_with_a_reason() {
         "{}",
         message(&r2007)
     );
-    let old = message(b"AC1015 and more");
+    let old = message(b"AC1014 and more");
     assert!(
-        old.contains("AC1015") && old.contains("2018, 2013, 2010, 2007 or 2004"),
+        old.contains("AC1014") && old.contains("2018, 2013, 2010, 2007, 2004 or 2000"),
         "{old}"
     );
     let newer = message(b"AC1033 and more");
