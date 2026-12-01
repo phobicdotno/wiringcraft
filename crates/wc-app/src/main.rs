@@ -245,8 +245,9 @@ enum Dialog {
     History(Vec<wc_vcs::subway::Row>),
     Library(Vec<wc_library::ItemStatus>),
     Message(String),
-    /// Save refused: this project file waits to be written again after a failed Undo or Redo,
-    /// but was changed outside WiringCraft since (#662). Asks which version to keep.
+    /// Save refused: this project file waits to be written again (after a failed Undo or Redo,
+    /// #662, or a symbol file held back for the save, #2089), but was changed outside
+    /// WiringCraft since. Asks which version to keep.
     ChangedOutside(PathBuf),
     /// Save changes to the open project before what was asked drops them? (#1019)
     Unsaved(Leave),
@@ -3875,8 +3876,8 @@ impl App {
                 }
                 Dialog::ChangedOutside(path) => {
                     ui.label(format!(
-                        "Not saved: {} was changed outside WiringCraft after an Undo or Redo could not \
-                         write it as the project needs it.\n\nKeep the version changed outside, or write \
+                        "Not saved: {} was changed outside WiringCraft while it waited to be written \
+                         as the project needs it.\n\nKeep the version changed outside, or write \
                          the project's version over it?",
                         path.display()
                     ));
