@@ -173,6 +173,8 @@ enum Dialog {
     Parameters {
         snap: f64,
         grid: f64,
+        /// The object snap kinds being edited.
+        osnap: canvas::ObjectSnap,
     },
     /// The project's texts with their translations, saved to `translations.toml`.
     Translations(translations_form::Form),
@@ -516,6 +518,7 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::ToggleGrid
             | Action::ToggleSnap
             | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
@@ -795,6 +798,7 @@ impl chrome::Status for StatusView<'_> {
             Action::ToggleGrid => self.prefs.show_grid,
             Action::ToggleSnap => self.prefs.snap_on,
             Action::ToggleOrtho => self.prefs.ortho,
+            Action::ToggleObjectSnap => self.prefs.osnap,
             Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
             Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
@@ -837,6 +841,7 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleGrid
             | Action::ToggleSnap
             | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
             | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
@@ -2311,10 +2316,20 @@ impl App {
                     "Orthomode is off: lines and other graphics go at any angle.".into()
                 };
             }
+            Action::ToggleObjectSnap => {
+                self.prefs.osnap = !self.prefs.osnap;
+                self.prefs.save();
+                self.ed.message = if self.prefs.osnap {
+                    "Object snap is on: drawing clicks catch pins and graphic points nearby.".into()
+                } else {
+                    "Object snap is off: drawing clicks follow the grid only.".into()
+                };
+            }
             Action::Parameters => {
                 self.dialog = Some(Dialog::Parameters {
                     snap: self.prefs.snap,
                     grid: self.prefs.grid,
+                    osnap: self.prefs.object_snap(),
                 });
             }
             Action::Layers => self.set_layers_open(!self.show_layers),
@@ -5065,7 +5080,7 @@ impl App {
                         }
                     });
                 }
-                Dialog::Parameters { snap, grid } => {
+                Dialog::Parameters { snap, grid, osnap } => {
                     egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
                         ui.label("Snap step (mm)");
                         ui.add(egui::DragValue::new(snap).speed(0.1).range(0.1..=100.0));
@@ -5074,9 +5089,15 @@ impl App {
                         ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
                         ui.end_row();
                     });
+                    ui.label("Object snap catches pins, and:");
+                    ui.checkbox(&mut osnap.endpoints, "Endpoints");
+                    ui.checkbox(&mut osnap.midpoints, "Midpoints");
+                    ui.checkbox(&mut osnap.centres, "Circle and arc centres");
                     ui.horizontal(|ui| {
                         if ui.button("OK").clicked() {
                             self.set_parameters(*snap, *grid);
+                            self.prefs.set_object_snap_kinds(*osnap);
+                            self.prefs.save();
                             keep = false;
                         }
                         if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -7700,6 +7721,7 @@ impl eframe::App for App {
                 self.ed.layers = self.prefs.layers.clone();
                 self.ed.grid_step = self.prefs.grid;
                 self.ed.ortho = self.prefs.ortho;
+                self.ed.object_snap = self.prefs.object_snap();
                 canvas::show(
                     ui,
                     open,
@@ -11568,6 +11590,46 @@ mod nudge_tests {
         app.run(Action::ToggleOrtho);
         app_frame(&mut app, &ctx, Vec::new(), false);
         assert!(!app.prefs.ortho && !app.ed.ortho);
+    }
+
+    /// View > Object snap turns on and off, its kinds come from the preferences (set in View >
+    /// Parameters) and both reach the canvas (#2030).
+    #[test]
+    fn object_snap_toggle_and_kinds_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.osnap);
+        app.run(Action::ToggleObjectSnap);
+        assert!(!app.prefs.osnap);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.object_snap.on, "off on the canvas");
+        app.run(Action::ToggleObjectSnap);
+        app.prefs.set_object_snap_kinds(canvas::ObjectSnap {
+            on: false,
+            endpoints: false,
+            midpoints: true,
+            centres: false,
+        });
+        assert!(app.prefs.osnap, "the kinds do not turn it off");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert_eq!(kept.object_snap(), app.prefs.object_snap(), "kept in the preferences");
+        app.run(Action::Parameters);
+        let Some(Dialog::Parameters { osnap, .. }) = &app.dialog else {
+            unreachable!("the Parameters dialog opens")
+        };
+        assert!(!osnap.endpoints && osnap.midpoints && !osnap.centres, "it shows the kinds");
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app.dialog = None;
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(
+            app.ed.object_snap,
+            canvas::ObjectSnap {
+                on: true,
+                endpoints: false,
+                midpoints: true,
+                centres: false,
+            }
+        );
     }
 
     /// View > Go to page opens the page with the number typed, else the first one whose title

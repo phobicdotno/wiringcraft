@@ -205,6 +205,7 @@ const MENUS: &[(&str, &[Item])] = &[
             Do(Action::ToggleGrid),
             Do(Action::ToggleSnap),
             Do(Action::ToggleOrtho),
+            Do(Action::ToggleObjectSnap),
             Do(Action::Parameters),
             Line,
             Do(Action::Layers),

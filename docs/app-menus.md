@@ -122,7 +122,8 @@ Drawing options:
 - **Grid**: show or hide the grid.
 - **Snap**: snap clicks and drags to the snap step, or let them land where the pointer is.
 - **Orthomode**: while it is on, each new point of a line, polyline or dimension lines up with the point before it, horizontally or vertically (whichever way the pointer is further along). Rectangles, circles and arcs are not changed, and wires are always orthogonal. Kept in the [preferences](preferences.md).
-- **Parameters**: set the snap step and the grid spacing (mm), kept in the [preferences](preferences.md).
+- **Object snap**: while it is on, a click with a drawing tool (line, rectangle, circle, arc, polyline, dimension, cloud) near a pin or a graphic's endpoint, midpoint or circle or arc centre lands exactly on that point, and a small square marks the point under the pointer. Which kinds of graphic points it catches is set in Parameters; hidden drawings are not caught. Kept in the [preferences](preferences.md).
+- **Parameters**: set the snap step and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
 - ---
 - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets.
 - **Layout**: switch between the classic toolbars and the ribbon.

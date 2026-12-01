@@ -32,6 +32,15 @@ pub struct Prefs {
     pub grid: f64,
     /// Lines and other graphics drawn on the canvas go horizontal or vertical (View > Orthomode).
     pub ortho: bool,
+    /// A drawing tool's clicks catch pins and the kinds of graphic points below (View > Object
+    /// snap).
+    pub osnap: bool,
+    /// Object snap catches graphic endpoints (View > Parameters).
+    pub osnap_endpoints: bool,
+    /// Object snap catches the midpoints of graphic sides (View > Parameters).
+    pub osnap_midpoints: bool,
+    /// Object snap catches circle and arc centres (View > Parameters).
+    pub osnap_centres: bool,
     pub recent: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
@@ -104,6 +113,10 @@ impl Default for Prefs {
             snap_on: true,
             grid: 5.0,
             ortho: false,
+            osnap: true,
+            osnap_endpoints: true,
+            osnap_midpoints: true,
+            osnap_centres: true,
             recent: Vec::new(),
             show_assistant: false,
             show_layers: false,
@@ -369,6 +382,23 @@ impl Prefs {
             p.grid = Self::default().grid;
         }
         p
+    }
+
+    /// What object snap catches on the canvas.
+    pub fn object_snap(&self) -> crate::canvas::ObjectSnap {
+        crate::canvas::ObjectSnap {
+            on: self.osnap,
+            endpoints: self.osnap_endpoints,
+            midpoints: self.osnap_midpoints,
+            centres: self.osnap_centres,
+        }
+    }
+
+    /// Keep the object snap kinds of `os` (not whether it is on).
+    pub fn set_object_snap_kinds(&mut self, os: crate::canvas::ObjectSnap) {
+        self.osnap_endpoints = os.endpoints;
+        self.osnap_midpoints = os.midpoints;
+        self.osnap_centres = os.centres;
     }
 
     /// The snap step the canvas uses: the step, or 0 (no snapping) while snap is off.

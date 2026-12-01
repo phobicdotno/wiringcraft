@@ -178,7 +178,36 @@ pub struct Editor {
     /// Orthomode: each new point of a line, polyline or dimension lines up with the one
     /// before, horizontally or vertically (the app sets it from the preferences).
     pub ortho: bool,
+    /// What a drawing tool's clicks catch besides the grid (the app sets it from the
+    /// preferences).
+    pub object_snap: ObjectSnap,
+    /// The point object snap caught under the pointer, marked on the canvas.
+    pub snapped_to: Option<Point>,
 }
+
+/// Object snap: a drawing tool's click near a pin or, with their kinds on, near a graphic's
+/// endpoint, midpoint or circle or arc centre lands on that point exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectSnap {
+    pub on: bool,
+    pub endpoints: bool,
+    pub midpoints: bool,
+    pub centres: bool,
+}
+
+impl Default for ObjectSnap {
+    fn default() -> Self {
+        Self {
+            on: true,
+            endpoints: true,
+            midpoints: true,
+            centres: true,
+        }
+    }
+}
+
+/// How far (in screen points) object snap reaches from the pointer.
+const OBJECT_SNAP_PX: f32 = 8.0;
 
 impl Default for Editor {
     fn default() -> Self {
@@ -224,6 +253,8 @@ impl Default for Editor {
             zoom_area: None,
             grid_step: 5.0,
             ortho: false,
+            object_snap: ObjectSnap::default(),
+            snapped_to: None,
         }
     }
 }
@@ -1451,7 +1482,7 @@ pub fn show(
             }
         }
         Tool::Line | Tool::Rect | Tool::Circle | Tool::Arc | Tool::Polyline | Tool::Dimension | Tool::Cloud => {
-            shape_tool(&painter, &resp, open, ed, &xf, &shown, &t, finish, snap_step)
+            shape_tool(&painter, &resp, open, ed, &page, &xf, &shown, &t, finish, snap_step)
         }
         Tool::RevisionTable => {
             if resp.clicked_by(egui::PointerButton::Primary)
@@ -2662,12 +2693,22 @@ fn shape_tool(
     resp: &egui::Response,
     open: &mut Open,
     ed: &mut Editor,
+    page: &Page,
     xf: &Xf,
     shown: &Xf,
     t: &theme::Theme,
     enter: bool,
     snap_step: f64,
 ) {
+    let catch = f64::from(OBJECT_SNAP_PX / shown.zoom);
+    let caught = |open: &Open, ed: &Editor, raw: Point| {
+        if ed.layers.shown(Layer::Drawings) {
+            object_snap_point(open, page, ed.object_snap, raw, catch)
+        } else {
+            None
+        }
+    };
+    ed.snapped_to = resp.hover_pos().and_then(|h| caught(open, ed, shown.mm(h)));
     // Enter ends a polyline wherever the pointer is.
     if enter && ed.tool == Tool::Polyline && ed.shape_points.len() >= 2 {
         finish_shape(open, ed);
@@ -2685,14 +2726,20 @@ fn shape_tool(
         } else {
             f64::from(REPEAT_SLOP_PX / shown.zoom)
         };
-        let at = ortho_point(ed, snap(shown.mm(pos), snap_step));
+        let raw = shown.mm(pos);
+        let at = caught(open, ed, raw).unwrap_or_else(|| ortho_point(ed, snap(raw, snap_step)));
         shape_input(open, ed, at, now, tol);
     }
     let Some(cur) = ed.cursor else { return };
+    if let Some(p) = ed.snapped_to {
+        // A square round the point object snap caught.
+        let r = Rect::from_center_size(xf.s(p), Vec2::splat(10.0));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.5_f32, t.accent), egui::StrokeKind::Middle);
+    }
     let ghost = Stroke::new(1.5_f32, t.ghost);
     if !ed.shape_points.is_empty() {
         let mut pts = ed.shape_points.clone();
-        pts.push(ortho_point(ed, cur));
+        pts.push(ed.snapped_to.unwrap_or_else(|| ortho_point(ed, cur)));
         match drawn_shape(ed.tool, &pts) {
             Some(s) => paint_shape(painter, xf, &s, ghost),
             // An arc with its centre and start only: show the full circle it lies on.
@@ -2702,6 +2749,84 @@ fn shape_tool(
             None => {}
         }
     }
+}
+
+/// The points of graphic `g` that object snap `os` catches: endpoints (of lines, polylines,
+/// arcs and dimensions, and a rectangle's corners), midpoints (of each straight side, and
+/// of an arc) and the centres of circles and arcs.
+pub(crate) fn graphic_snap_points(g: &Shape, os: ObjectSnap, out: &mut Vec<Point>) {
+    let mid = |a: Point, b: Point| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let sides = |pts: &[Point], closed: bool, out: &mut Vec<Point>| {
+        if os.endpoints {
+            out.extend_from_slice(pts);
+        }
+        if os.midpoints {
+            out.extend(pts.windows(2).map(|w| mid(w[0], w[1])));
+            if closed && let (Some(&a), Some(&b)) = (pts.last(), pts.first()) {
+                out.push(mid(a, b));
+            }
+        }
+    };
+    match g {
+        Shape::Line { a, b } => sides(&[*a, *b], false, out),
+        Shape::Polyline { points, closed, .. } => sides(points, *closed, out),
+        Shape::Rect { min, max } => {
+            let corners = [*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y)];
+            sides(&corners, true, out);
+        }
+        Shape::Circle { center, .. } => {
+            if os.centres {
+                out.push(*center);
+            }
+        }
+        Shape::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let on = |deg: f64| {
+                let t = deg.to_radians();
+                Point::new(center.x + radius * t.cos(), center.y + radius * t.sin())
+            };
+            if os.centres {
+                out.push(*center);
+            }
+            if os.endpoints {
+                out.push(on(*start));
+                out.push(on(*end));
+            }
+            if os.midpoints {
+                out.push(on(start + arc_sweep(*start, *end) / 2.0));
+            }
+        }
+        Shape::Dimension { a, b, .. } => {
+            if os.endpoints {
+                out.push(*a);
+                out.push(*b);
+            }
+        }
+        Shape::Text { .. } => {}
+    }
+}
+
+/// The point object snap `os` catches nearest `at`, within `catch` mm: a pin, or a point of a
+/// graphic on `page` ([`graphic_snap_points`]). None while object snap is off.
+pub(crate) fn object_snap_point(open: &Open, page: &Page, os: ObjectSnap, at: Point, catch: f64) -> Option<Point> {
+    if !os.on {
+        return None;
+    }
+    let mut points = Vec::new();
+    if let Some((_, _, p)) = open.pin_near(page, at, catch) {
+        points.push(p);
+    }
+    for g in &page.graphics {
+        graphic_snap_points(g, os, &mut points);
+    }
+    points
+        .into_iter()
+        .filter(|p| p.distance(at) <= catch)
+        .min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
 }
 
 /// With orthomode on, the next point of a line, polyline or dimension at `at`, lined up with the
@@ -5057,6 +5182,105 @@ mod tests {
             unreachable!("a line is drawn")
         };
         assert!(p.x == q.x && p.y != q.y, "on, it is vertical: {p:?} {q:?}");
+    }
+
+    /// Object snap: a line started near another line's end and ended near its middle runs
+    /// exactly from that end to that middle, and a marker shows the caught point; with object
+    /// snap off the clicks follow the grid only (#2030).
+    #[test]
+    fn object_snap_catches_graphic_endpoints_and_midpoints() {
+        let drawn = |os: ObjectSnap| {
+            let (_tmp, mut o) = project();
+            let mut ed = Editor {
+                page: 1,
+                object_snap: os,
+                ..Editor::default()
+            };
+            ed.tool = Tool::Line;
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+            ed.view = View {
+                zoom: 1.0,
+                offset: Vec2::ZERO,
+                fit: false,
+                ..ed.view
+            };
+            // The first line, from (300, 200) to (380, 200) on screen.
+            ed.object_snap.on = false;
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(300.0, 200.0), 1.0);
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(380.0, 200.0), 2.0);
+            ed.object_snap = os;
+            painted(&ctx, &mut o, &mut ed, 2.5, vec![egui::Event::PointerMoved(egui::pos2(303.0, 204.0))]);
+            let marked = ed.snapped_to;
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(303.0, 204.0), 3.0);
+            click_at(&ctx, &mut o, &mut ed, egui::pos2(342.0, 196.0), 4.0);
+            let g = &o.project.pages[1].graphics;
+            (g.first().cloned(), g.get(1).cloned(), marked)
+        };
+        let (Some(Shape::Line { a, b }), Some(Shape::Line { a: p, b: q }), marked) = drawn(ObjectSnap::default()) else {
+            unreachable!("two lines are drawn")
+        };
+        assert_eq!(p, a, "the start is caught on the first line's end");
+        assert_eq!(q, Point::new((a.x + b.x) / 2.0, a.y), "the end on its middle");
+        assert_eq!(marked, Some(a), "the caught point is marked");
+        let off = ObjectSnap {
+            on: false,
+            ..ObjectSnap::default()
+        };
+        let (Some(Shape::Line { a, .. }), Some(Shape::Line { a: p, .. }), marked) = drawn(off) else {
+            unreachable!("two lines are drawn")
+        };
+        assert!(p != a && marked.is_none(), "off: {p:?} {a:?}");
+    }
+
+    /// Object snap's kinds: endpoints, midpoints and circle and arc centres are each caught only
+    /// while their kind is on (#2030).
+    #[test]
+    fn object_snap_kinds_pick_the_points() {
+        let p = Point::new;
+        let points = |g: &Shape, os: ObjectSnap| {
+            let mut v = Vec::new();
+            graphic_snap_points(g, os, &mut v);
+            v
+        };
+        let all = ObjectSnap::default();
+        let only = |endpoints, midpoints, centres| ObjectSnap {
+            on: true,
+            endpoints,
+            midpoints,
+            centres,
+        };
+        let line = Shape::Line {
+            a: p(0.0, 0.0),
+            b: p(10.0, 0.0),
+        };
+        assert_eq!(points(&line, all), vec![p(0.0, 0.0), p(10.0, 0.0), p(5.0, 0.0)]);
+        assert_eq!(points(&line, only(false, true, false)), vec![p(5.0, 0.0)]);
+        let circle = Shape::Circle {
+            center: p(3.0, 4.0),
+            radius: 2.0,
+            filled: false,
+        };
+        assert_eq!(points(&circle, all), vec![p(3.0, 4.0)]);
+        assert!(points(&circle, only(true, true, false)).is_empty());
+        let arc = Shape::Arc {
+            center: p(0.0, 0.0),
+            radius: 10.0,
+            start: 0.0,
+            end: 90.0,
+        };
+        let got = points(&arc, all);
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!(got[0], p(0.0, 0.0));
+        assert!(got[1].distance(p(10.0, 0.0)) < 1e-9 && got[2].distance(p(0.0, 10.0)) < 1e-9);
+        let h = 10.0 / 2f64.sqrt();
+        assert!(got[3].distance(p(h, h)) < 1e-9, "{:?}", got[3]);
+        let rect = Shape::Rect {
+            min: p(0.0, 0.0),
+            max: p(4.0, 2.0),
+        };
+        assert_eq!(points(&rect, only(false, true, false)).len(), 4, "a midpoint on each side");
     }
 
     /// Press the primary button at `from`, drag to `to` over a few frames and release there.

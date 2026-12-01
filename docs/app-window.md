@@ -116,11 +116,13 @@ their groups are:
 - **Pages**: Pages (also Move page up or down), Panels (Panel layout, Door layout, Arrange
   devices, Copy and Delete panel layout).
 - **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
-  Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Parameters), Show (Layers),
-  Appearance (Layout, Dark mode), Assistant. **Zoom to area** fits the view to a rectangle
-  dragged on the page; **Pan** makes a left-button drag move the view until Escape.
+  Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Parameters), Show
+  (Layers), Appearance (Layout, Dark mode), Assistant. **Zoom to area** fits the view to a
+  rectangle dragged on the page; **Pan** makes a left-button drag move the view until Escape.
   **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
-  vertical. **Snap**, **Orthomode** and the grid spacing and snap step set in **Parameters**
+  vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
+  midpoint or circle centre nearby, marked with a small square. **Snap**, **Orthomode**,
+  **Object snap** and the grid spacing, snap step and object snap kinds set in **Parameters**
   are kept in the preferences. **Go to page** asks for
   a page number or a part of a page title and opens the page with that number, else the first
   page whose title holds the text (case does not matter).
