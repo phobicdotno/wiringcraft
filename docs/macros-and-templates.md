@@ -149,7 +149,7 @@ one more: the generated `export/` folder (drawings, cut lists and other exports)
 saved template, since each project makes its own. A base project given as a folder to `new
 --template` keeps its `export/`, in case its exports are wanted. A name taken by a symbolic link
 in the templates folder is refused, also with Replace, and so is replacing a template whose
-folder holds the open project (deleting that template is refused too). New project lists the saved templates by
+folder holds the open project (renaming or deleting that template is refused too). New project lists the saved templates by
 name under Template, where they can also be renamed and deleted (a templates folder that cannot
 be read is told there, with its path), and `wiringcraft-cli new <dir> --template <name>` starts
 from one by name. That name is looked up among the saved templates unless a folder (not an

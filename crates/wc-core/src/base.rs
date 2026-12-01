@@ -240,13 +240,16 @@ pub fn save_template(dir: &Path, project: &Project, templates: &Path, name: &str
     Ok(target)
 }
 
-/// Rename the saved template `from` in `templates` to `to`.
-pub fn rename_template(templates: &Path, from: &str, to: &str) -> Result<PathBuf> {
+/// Rename the saved template `from` in `templates` to `to`. With `open`, the folder of the
+/// project open now, a template that holds that project is refused: renaming it would move the
+/// open project away from where it is open.
+pub fn rename_template(templates: &Path, from: &str, to: &str, open: Option<&Path>) -> Result<PathBuf> {
     if let Some(p) = template_name_problem(to) {
         return Err(Error::Invalid(p));
     }
     let old = find_template(templates, from)
         .ok_or_else(|| Error::Invalid(format!("no template named \"{from}\" is saved")))?;
+    refuse_holding_open(&old, open)?;
     let new = templates.join(to);
     // Only the case changed: the same folder on a system that ignores case.
     if new.exists() && !from.eq_ignore_ascii_case(to) {
@@ -262,17 +265,22 @@ pub fn rename_template(templates: &Path, from: &str, to: &str) -> Result<PathBuf
 pub fn delete_template(templates: &Path, name: &str, open: Option<&Path>) -> Result<()> {
     let dir = find_template(templates, name)
         .ok_or_else(|| Error::Invalid(format!("no template named \"{name}\" is saved")))?;
-    if let Some(open) = open {
-        let full = fs::canonicalize(&dir).map_err(|e| Error::io(&dir, e))?;
-        if resolved(open)?.starts_with(&full) {
-            return Err(Error::Invalid(format!(
-                "the open project {} lies inside the template folder {}; close it or move it out first",
-                open.display(),
-                dir.display()
-            )));
-        }
-    }
+    refuse_holding_open(&dir, open)?;
     fs::remove_dir_all(&dir).map_err(|e| Error::io(&dir, e))
+}
+
+/// An error when the project open in `open` lies inside the template folder `dir`.
+fn refuse_holding_open(dir: &Path, open: Option<&Path>) -> Result<()> {
+    let Some(open) = open else { return Ok(()) };
+    let full = fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
+    if resolved(open)?.starts_with(&full) {
+        return Err(Error::Invalid(format!(
+            "the open project {} lies inside the template folder {}; close it or move it out first",
+            open.display(),
+            dir.display()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -654,8 +662,8 @@ mod tests {
         assert_eq!(made.pages[1].title, "Legend v2");
         // Rename and delete.
         save_template(&b, &open, &root, "Other", false).unwrap();
-        assert!(rename_template(&root, "Panel", "Other").is_err());
-        let renamed = rename_template(&root, "Panel", "Cabinet").unwrap();
+        assert!(rename_template(&root, "Panel", "Other", None).is_err());
+        let renamed = rename_template(&root, "Panel", "Cabinet", None).unwrap();
         let names: Vec<_> = templates(&root).unwrap().into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["Cabinet", "Other"]);
         assert!(store::load(&renamed).is_ok());
@@ -1012,8 +1020,15 @@ mod tests {
         assert!(err.contains("open project"), "{err}");
         assert!(job.join(PROJECT_FILE).is_file());
 
+        let err = rename_template(&root, "Panel", "Moved", Some(&job))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("open project"), "{err}");
+        assert!(job.join(PROJECT_FILE).is_file() && !root.join("Moved").exists());
+
         save_template(&job, &open, &root, "Other", false).unwrap();
-        delete_template(&root, "Other", Some(&job)).unwrap();
+        rename_template(&root, "Other", "Another", Some(&job)).unwrap();
+        delete_template(&root, "Another", Some(&job)).unwrap();
         delete_template(&root, "Panel", Some(&b)).unwrap();
         assert!(!panel.exists());
     }

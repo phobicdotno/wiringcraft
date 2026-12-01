@@ -97,10 +97,12 @@ impl TemplatePick {
             .map(|(n, _)| n.as_str())
     }
 
-    /// Rename the saved template `from` to `to`; Start from follows it.
+    /// Rename the saved template `from` to `to`; Start from follows it. A template holding the
+    /// open project is refused.
     fn rename(&mut self, base: &mut String, from: &str, to: &str) -> Result<(), String> {
         let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
-        let new = wc_core::base::rename_template(&root, from, to.trim()).map_err(|e| e.to_string())?;
+        let new =
+            wc_core::base::rename_template(&root, from, to.trim(), self.open.as_deref()).map_err(|e| e.to_string())?;
         *self = Self::load(self.open.take());
         self.rename = to.trim().to_owned();
         *base = new.to_string_lossy().into_owned();
@@ -11398,6 +11400,11 @@ mod nudge_tests {
             unreachable!("the template holding the open project is kept")
         };
         assert!(e.contains("open project"), "{e}");
+        let Err(e) = templates.rename(&mut b, "Cabinet", "Moved") else {
+            unreachable!("the template holding the open project keeps its name")
+        };
+        assert!(e.contains("open project"), "{e}");
+        assert!(!root.join("Moved").exists());
         assert!(inner.join(wc_core::store::PROJECT_FILE).is_file());
         app.dialog = None;
 
