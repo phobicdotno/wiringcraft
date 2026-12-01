@@ -280,10 +280,15 @@ pub fn section(ui: &mut egui::Ui, title: &str, count: Option<usize>) {
                 .extra_letter_spacing(0.8)
                 .color(t.muted),
         );
-        if let Some(n) = count {
+        // A docked panel's heading carries the small menu that moves or hides it (#2034).
+        let docked = crate::dock::Pane::of_title(title).is_some();
+        if count.is_some() || docked {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                badge(ui, &n.to_string(), &t);
+                crate::dock::header_menu(ui, title);
+                if let Some(n) = count {
+                    ui.add_space(4.0);
+                    badge(ui, &n.to_string(), &t);
+                }
             });
         }
     });
@@ -367,7 +372,8 @@ pub fn row(ui: &mut egui::Ui, selected: bool, lead: Lead, text: RichText, mono: 
     resp
 }
 
-pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>) {
+/// The Pages panel: the pages and their folders.
+pub fn pages(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>) {
     section(ui, "Pages", Some(open.project.pages.len()));
     egui::ScrollArea::vertical()
         .id_salt("pages")
@@ -427,7 +433,6 @@ pub fn navigator(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<
                 }
             }
         });
-    pages_rest(ui, open, ed, out);
 }
 
 /// The page being dragged in the Pages panel, by id.
@@ -646,11 +651,9 @@ fn page_row(
     }
 }
 
-/// The navigator below the pages: the panels and the devices.
-fn pages_rest(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>) {
+/// The Panels panel: the project's panel layouts. Shows nothing while there are none.
+pub fn panel_list(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>) {
     if !open.project.panels.is_empty() {
-        ui.add_space(6.0);
-        ui.separator();
         section(ui, "Panels", Some(open.project.panels.len()));
         ui.spacing_mut().item_spacing.y = 1.0;
         let t = Theme::of(ui.ctx());
@@ -690,46 +693,57 @@ fn pages_rest(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Act
             });
         }
     }
-    ui.add_space(6.0);
-    ui.separator();
+}
+
+/// The Devices panel: every device tag and the pages it is on. With `last` it takes the rest
+/// of the column's height, else half of what is left, so the panels under it still show.
+pub fn devices(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, out: &mut Vec<Action>, last: bool) {
     let index = open.project.tag_index();
     section(ui, "Devices", Some(index.len()));
     let t = Theme::of(ui.ctx());
-    egui::ScrollArea::vertical().id_salt("devices").show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        for (tag, uses) in index {
-            let pages: Vec<String> = uses
-                .iter()
-                .filter_map(|(page_id, _)| open.project.page(page_id).map(|p| p.number.clone()))
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            let selected = ed.selection.iter().any(|sel| match sel {
-                Selection::Symbol(id) => uses.iter().any(|(_, item)| item == id),
-                _ => false,
-            }) && uses
-                .iter()
-                .any(|(pid, _)| open.project.pages.get(ed.page).is_some_and(|p| &p.id == pid));
-            let r = row(ui, selected, Lead::Dot(t.muted), RichText::new(tag.to_string()), true)
-                .on_hover_text(format!("On page {}", pages.join(", ")));
-            if r.clicked()
-                && let Some((page_id, item)) = uses.first()
-                && let Some(i) = open.project.pages.iter().position(|p| &p.id == page_id)
-            {
-                show_device(ed, i, item);
+    let height = if last {
+        f32::INFINITY
+    } else {
+        ui.available_height() * 0.5
+    };
+    egui::ScrollArea::vertical()
+        .id_salt("devices")
+        .max_height(height)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (tag, uses) in index {
+                let pages: Vec<String> = uses
+                    .iter()
+                    .filter_map(|(page_id, _)| open.project.page(page_id).map(|p| p.number.clone()))
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                let selected = ed.selection.iter().any(|sel| match sel {
+                    Selection::Symbol(id) => uses.iter().any(|(_, item)| item == id),
+                    _ => false,
+                }) && uses
+                    .iter()
+                    .any(|(pid, _)| open.project.pages.get(ed.page).is_some_and(|p| &p.id == pid));
+                let r = row(ui, selected, Lead::Dot(t.muted), RichText::new(tag.to_string()), true)
+                    .on_hover_text(format!("On page {}", pages.join(", ")));
+                if r.clicked()
+                    && let Some((page_id, item)) = uses.first()
+                    && let Some(i) = open.project.pages.iter().position(|p| &p.id == page_id)
+                {
+                    show_device(ed, i, item);
+                }
+                // A terminal's strip can have its markers exported on their own.
+                if let Some(strip) = terminal_strip_of(open, &tag, &uses) {
+                    r.context_menu(|ui| {
+                        if ui.button(format!("Export markers of {strip}...")).clicked() {
+                            ed.marking_strip = Some(strip.clone());
+                            out.push(Action::ExportWagoMarking);
+                            ui.close_menu();
+                        }
+                    });
+                }
             }
-            // A terminal's strip can have its markers exported on their own.
-            if let Some(strip) = terminal_strip_of(open, &tag, &uses) {
-                r.context_menu(|ui| {
-                    if ui.button(format!("Export markers of {strip}...")).clicked() {
-                        ed.marking_strip = Some(strip.clone());
-                        out.push(Action::ExportWagoMarking);
-                        ui.close_menu();
-                    }
-                });
-            }
-        }
-    });
+        });
 }
 
 /// The strip a terminal tag belongs to, named as the terminal plan names it (`-X1` of
@@ -1393,7 +1407,6 @@ pub fn properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps: &mut 
             ui.label(RichText::new(format!("{} symbols, {} wires", p.symbols.len(), p.wires.len())).color(t.muted));
         }
         ui.label(RichText::new("Select an item on the sheet to edit it.").color(t.muted));
-        page_comments(ui, open, ed, &t);
         return;
     }
     // On a page someone else holds the values are shown, not edited. A value half typed when
@@ -1461,7 +1474,6 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                 ui.label(RichText::new(format!("{} symbols, {} wires", p.symbols.len(), p.wires.len())).color(t.muted));
             }
             ui.label(RichText::new("Select an item on the sheet to edit it.").color(t.muted));
-            page_comments(ui, open, ed, t);
         }
         Some(Selection::Symbol(id)) => {
             let Some(placed) = open.project.pages.get(page_idx).and_then(|p| p.symbol(&id)).cloned() else {
@@ -1623,6 +1635,7 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
             let kind = match &g {
                 Shape::Line { .. } => "Line",
                 Shape::Polyline { .. } => "Polyline",
+                Shape::Mask { .. } => "Mask",
                 Shape::Rect { .. } => "Rectangle",
                 Shape::Circle { .. } => "Circle",
                 Shape::Arc { .. } => "Arc",
@@ -2103,8 +2116,18 @@ fn device_section(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: 
     );
 }
 
-/// The review comments on the current page, open ones first; clicking one shows it.
-fn page_comments(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, t: &Theme) {
+/// The page shown has review comments, so the Comments panel has something to show.
+pub fn has_page_comments(open: &Open, ed: &Editor) -> bool {
+    open.project
+        .pages
+        .get(ed.page)
+        .is_some_and(|p| open.project.page_comments(&p.id).next().is_some())
+}
+
+/// The Comments panel: the review comments on the current page, open ones first; clicking one
+/// shows it. Shows nothing while the page has none.
+pub fn page_comments(ui: &mut egui::Ui, open: &Open, ed: &mut Editor) {
+    let t = &Theme::of(ui.ctx());
     let Some(page) = open.project.pages.get(ed.page) else {
         return;
     };
@@ -2113,7 +2136,6 @@ fn page_comments(ui: &mut egui::Ui, open: &Open, ed: &mut Editor, t: &Theme) {
         return;
     }
     list.sort_by_key(|c| c.resolved);
-    ui.add_space(10.0);
     let open_count = list.iter().filter(|c| !c.resolved).count();
     section(ui, "Comments", Some(open_count));
     for c in list {

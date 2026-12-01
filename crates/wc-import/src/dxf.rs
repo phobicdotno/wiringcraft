@@ -2,7 +2,8 @@
 //!
 //! Supported entities: LINE, CIRCLE, ARC, ELLIPSE, SPLINE, HATCH, SOLID/TRACE, LWPOLYLINE,
 //! POLYLINE/VERTEX, TEXT, MTEXT, POINT, INSERT (block references, exploded or turned into
-//! library symbols) and DIMENSION (drawn by its block). Ellipses and splines become polylines through sampled points; a solid hatch
+//! library symbols), DIMENSION (drawn by its block) and WIPEOUT (a mask filled with the paper's
+//! colour). Ellipses and splines become polylines through sampled points; a solid hatch
 //! and a SOLID become filled outlines, a patterned hatch its outline. Other entities are counted
 //! in one warning per kind.
 //! DXF has y pointing up; WiringCraft pages have y pointing down, so y is flipped on the way in.
@@ -746,6 +747,19 @@ fn shapes(
                     angle: normal_angle(angle + xf.rot),
                 })
             }
+            // A mask: its clip boundary, filled with the paper's colour (#2044).
+            "WIPEOUT" => {
+                let pts: Option<Vec<Point>> = wipeout_outline(e).map(|o| o.into_iter().map(|(x, y)| q(x, y)).collect());
+                match pts {
+                    Some(points) if points.len() >= 3 && points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) => {
+                        Some(Shape::Mask { points })
+                    }
+                    _ => {
+                        *skipped.entry(WIPEOUT_NOT_NUMBERS.to_owned()).or_default() += 1;
+                        None
+                    }
+                }
+            }
             "SOLID" | "TRACE" => {
                 // Corners in the order 1, 2, 4, 3: the third and fourth make a "Z".
                 let mut pts = vec![q(e.f(10), e.f(20)), q(e.f(11), e.f(21)), q(e.f(13), e.f(23))];
@@ -898,7 +912,7 @@ fn finite_points(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
         Shape::Line { a, b } | Shape::Rect { min: a, max: b } | Shape::Dimension { a, b, .. } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, .. } | Shape::Arc { center, .. } => pt(center),
         Shape::Text { at, .. } => pt(at),
     }
@@ -909,7 +923,7 @@ fn finite_shape(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
         Shape::Line { a, b } | Shape::Rect { min: a, max: b } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, radius, .. } => pt(center) && radius.is_finite(),
         Shape::Arc {
             center,
@@ -936,6 +950,49 @@ fn vertices(e: &Entity) -> Vec<((f64, f64), f64)> {
         }
     }
     vs
+}
+
+/// The outline of a WIPEOUT in the entity's own coordinates. Its clip boundary points (14/24,
+/// repeated) are pixel coordinates of an image of 13/23 pixels whose pixel 0,0 is the top left
+/// one, centred on its pixel: with the insertion point 10/20 and the U and V vectors 11/21 and
+/// 12/22 (one pixel's width and height), pixel (px, py) is at
+/// `insert + u (px + 0.5) + v (height - py - 0.5)`. A rectangle boundary (71 = 1, or two points)
+/// gives two opposite corners. The mapping follows how ezdxf places a WIPEOUT's boundary
+/// (inferred, not from the DXF reference, which leaves it out); it puts a WIPEOUT of size 1 x 1
+/// with corners (-0.5, -0.5) and (0.5, 0.5) over insert to insert + u + v.
+///
+/// `None` when a placement value (10/20, 11/21, 12/22, 23) is given but is not a number, or a
+/// boundary point is not numbers: the whole WIPEOUT is left out rather than drawn somewhere
+/// else or with a corner dropped. An absent placement value takes its default (0, or 1 pixel
+/// high).
+fn wipeout_outline(e: &Entity) -> Option<Vec<(f64, f64)>> {
+    let mut boundary: Vec<(f64, f64)> = Vec::new();
+    for (code, v) in &e.codes {
+        let n = v.trim().parse::<f64>().unwrap_or(f64::NAN);
+        match (*code, boundary.last_mut()) {
+            (14, _) => boundary.push((n, f64::NAN)),
+            (24, Some(last)) => last.1 = n,
+            _ => {}
+        }
+    }
+    if let [a, b] = boundary[..] {
+        boundary = vec![a, (b.0, a.1), b, (a.0, b.1)];
+    }
+    let given = |code: i32, d: f64| match e.get(code) {
+        None => Some(d),
+        Some(v) => v.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+    };
+    let (ix, iy) = (given(10, 0.0)?, given(20, 0.0)?);
+    let (ux, uy, vx, vy) = (given(11, 0.0)?, given(21, 0.0)?, given(12, 0.0)?, given(22, 0.0)?);
+    let height = given(23, 1.0)?;
+    boundary
+        .into_iter()
+        .map(|(px, py)| {
+            let (a, b) = (px + 0.5, height - py - 0.5);
+            let (x, y) = (ix + ux * a + vx * b, iy + uy * a + vy * b);
+            (x.is_finite() && y.is_finite()).then_some((x, y))
+        })
+        .collect()
 }
 
 /// A polyline of at least two points, or nothing.
@@ -1127,6 +1184,9 @@ const POLYLINE_NOT_NUMBERS: &str = "LWPOLYLINE whose points are not numbers once
 /// The key under which hatches with a boundary that is not all numbers are counted.
 const HATCH_NOT_NUMBERS: &str = "HATCH with a boundary that is not numbers";
 /// The `skipped` key of a line whose ends are not numbers once placed.
+/// The skipped-count key for a WIPEOUT whose placement or boundary is not numbers, or whose
+/// boundary has fewer than three points.
+const WIPEOUT_NOT_NUMBERS: &str = "WIPEOUT whose placement or boundary is not numbers";
 const LINE_NOT_NUMBERS: &str = "LINE whose ends are not numbers once placed";
 /// The `skipped` key of any other entity that is not numbers once placed (e.g. a radius).
 const NOT_NUMBERS_PLACED: &str = "entity whose size is not a number once placed";
@@ -4618,6 +4678,45 @@ mod tests {
         let (square, closed, filled) = poly(&g[1]);
         assert!(closed && filled);
         assert_eq!(square[2], Point::new(1.0, -1.0), "the fourth corner comes third");
+        Ok(())
+    }
+
+    /// A WIPEOUT becomes a mask over its clip boundary (#2044): one of a single pixel with a
+    /// rectangle boundary, one of 100 x 50 pixels with the same rectangle as four points. Both
+    /// cover (10, 20) to (40, 35).
+    #[test]
+    fn a_wipeout_is_a_mask() -> Result<()> {
+        let ents = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n\
+            0\nWIPEOUT\n10\n10\n20\n20\n11\n0.3\n21\n0\n12\n0\n22\n0.3\n13\n100\n23\n50\n\
+            71\n2\n91\n4\n14\n-0.5\n24\n-0.5\n14\n99.5\n24\n-0.5\n14\n99.5\n24\n49.5\n14\n-0.5\n24\n49.5\n";
+        let (g, skipped) = drawn(ents, "")?;
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(g.len(), 2, "{g:?}");
+        for shape in &g {
+            let Shape::Mask { points } = shape else {
+                unreachable!("not a mask: {shape:?}")
+            };
+            assert_eq!(points.len(), 4, "{points:?}");
+            let (min, max) = shape.bounds();
+            let close = |a: Point, b: Point| a.distance(b) < 1e-9;
+            assert!(close(min, Point::new(10.0, -35.0)), "{points:?}");
+            assert!(close(max, Point::new(40.0, -20.0)), "{points:?}");
+        }
+        Ok(())
+    }
+
+    /// A WIPEOUT with a corner that is not a number, or an insertion point that is not a
+    /// number, is left out and counted, not drawn as a triangle or at 0,0 (#2062 review).
+    #[test]
+    fn a_wipeout_that_is_not_numbers_is_left_out() -> Result<()> {
+        let ents = "0\nWIPEOUT\n10\n10\n20\n20\n11\n0.3\n21\n0\n12\n0\n22\n0.3\n13\n100\n23\n50\n\
+            71\n2\n91\n4\n14\n-0.5\n24\n-0.5\n14\n99.5\n24\n-0.5\n14\nnan\n24\n49.5\n14\n-0.5\n24\n49.5\n\
+            0\nWIPEOUT\n10\nbad\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        let (g, skipped) = drawn(ents, "")?;
+        assert!(g.is_empty(), "{g:?}");
+        assert_eq!(skipped.get(WIPEOUT_NOT_NUMBERS), Some(&2), "{skipped:?}");
         Ok(())
     }
 

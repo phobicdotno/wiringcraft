@@ -24,6 +24,7 @@ while a text field has the keyboard, so typing an S in a field does not start th
 | Ctrl+R | Reports |
 | Ctrl+F | Find and replace |
 | Ctrl+J | Show or hide the assistant |
+| Ctrl+G | Go to a page by its number or a part of its title |
 
 While the symbol editor has changes not saved to the library, Ctrl+W and Ctrl+Q (and Open, New
 project and opening a recent project) do not ask about them: they stop with a message, and the
@@ -79,7 +80,19 @@ being drawn, the first Esc switches to Select and keeps the selection, and a sec
 | + or = | Zoom in (also with Shift held) |
 | - | Zoom out |
 | F | Fit the page |
-| G | Show or hide the grid |
+| Z | Zoom to area: drag a rectangle, the view fits it |
+| P | Pan: a left-button drag moves the view until Esc |
+| G or F7 | Show or hide the grid |
+| F9 | Snap on or off |
+| F8 | Orthomode on or off |
+| F3 | Object snap on or off |
+
+F3, F7, F8 and F9 are the keys other CAD tools use for object snap, grid, orthomode and
+snap. Line weights and Parameters have no key; they are in the View menu and the ribbon's
+View tab. While the symbol editor is open, Z and P are held back like the tool keys. While
+Zoom to area or Pan is on, a left click on the page only zooms or pans: it
+selects nothing and does not open a cross-reference or a comment. This holds in the panel
+layout view too.
 
 ## Mouse on a schematic page
 
@@ -93,8 +106,8 @@ being drawn, the first Esc switches to Select and keeps the selection, and a sec
 | Drag on empty paper | Select everything in the box; with Shift or Ctrl held, add it to the selection |
 | Alt held when a move ends | Do not auto-wire pins that now line up |
 | Right-click an item | Select it and open its menu: rotate, mirror, copy, cut, duplicate and delete; for wires also the route style |
-| Click a cross-reference | Jump to the page it points to |
-| Click a comment bubble | Open the comment in the properties panel |
+| Click a cross-reference | Jump to the page it points to (not while Zoom to area or Pan is on) |
+| Click a comment bubble | Open the comment in the properties panel (not while Zoom to area or Pan is on) |
 | Drag a corner of a selected black box | Resize it |
 | Drag the project logo | Move it; drag its bottom-right corner to resize it |
 
@@ -127,7 +140,8 @@ being drawn, the first Esc switches to Select and keeps the selection, and a sec
 | Wheel or pinch, right or middle drag | Zoom and pan, as on a page |
 | Click or right-click | Pick the device, rail or duct under the pointer |
 | Drag | Move the picked item; a device near a DIN rail clips onto it. Drag a rail's or duct's handle to change its size |
-| Arrow keys | Move the picked device one snap step (at most 5 mm, 1 mm with snapping off) |
+| Arrow keys | Move the picked device one snap step (at most 5 mm), also with snapping off |
+| Z, P (Zoom to area, Pan) | A left-button drag zooms to its rectangle or pans; the left button picks and moves no device, rail or duct (a right-click still picks) |
 | Esc during a drag | Put the item back |
 | R, Del | Rotate or delete the picked item (also in its right-click menu) |
 | Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z | Undo and redo, in order with the arrow presses |

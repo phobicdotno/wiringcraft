@@ -91,6 +91,51 @@ fn git_cache_dir(name: &str, cache: Option<&Path>) -> Result<PathBuf> {
     Ok(root.join("git").join(name))
 }
 
+/// Lock the git cache folder of source `name` for one sync: a lock file in the cache's `locks`
+/// folder (`<cache>/locks/<name>.lock`, beside `<cache>/git/<name>`, so no source's clone can
+/// share its name), held by this process until the returned file is dropped. The operating
+/// system lets go of it when the process ends, so a crash leaves no lock behind. A sync that
+/// holds it already, in this program or another (the app and `wiringcraft-cli lib sync`),
+/// makes this an error that says so.
+pub(crate) fn lock_git_cache(name: &str, cache: Option<&Path>) -> Result<std::fs::File> {
+    let dir = git_cache_dir(name, cache)?;
+    let locks = dir
+        .parent()
+        .and_then(Path::parent)
+        .map_or_else(|| PathBuf::from("locks"), |root| root.join("locks"));
+    std::fs::create_dir_all(&locks).map_err(|e| Error::Core(wc_core::Error::io(&locks, e)))?;
+    let lock_path = locks.join(format!("{name}.lock"));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| Error::Core(wc_core::Error::io(&lock_path, e)))?;
+    // Waited for a moment first: a lock just let go can still be held for an instant by a
+    // program another thread of this process is starting (it holds the open files until it
+    // has started).
+    let give_up = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < give_up => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(Error::Source {
+                    name: name.into(),
+                    message: "another sync of this source is running (in the app or `lib sync`); sync it again once that one is done"
+                        .into(),
+                });
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(Error::Core(wc_core::Error::io(&lock_path, e))),
+        }
+    }
+}
+
+/// How long a sync waits for another sync of its source to let go of the lock before it gives up.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn git(args: &[&str], cwd: Option<&Path>, name: &str) -> Result<()> {
     let mut cmd = Command::new("git");
     cmd.args(args);
@@ -357,6 +402,9 @@ fn sync_one_raw(project_dir: &Path, s: &LibrarySource, cache: Option<&Path>) -> 
         }
         "git" => {
             let dir = git_cache_dir(&s.name, cache)?;
+            // Held until this sync is done: a second sync of the source (the app's or `lib
+            // sync`'s) is refused meanwhile, so two never clone or fetch into one folder.
+            let _lock = lock_git_cache(&s.name, cache)?;
             let reference = s.reference.as_deref().unwrap_or("HEAD");
             if dir.join(".git").is_dir() {
                 // Fetch from the location as it is now, not the one the cache was cloned from.

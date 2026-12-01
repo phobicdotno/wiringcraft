@@ -117,6 +117,25 @@ const EXPORT_MENU: &[Item] = &[
     Do(Action::ExportWagoConfigurator),
 ];
 
+/// View > Dockable panels: show or hide each side panel, and save, restore or reset their
+/// layout (#2034).
+const DOCK_MENU: &[Item] = &[
+    Heading("Show"),
+    Do(Action::PanePages),
+    Do(Action::PanePanels),
+    Do(Action::PaneDevices),
+    Do(Action::PaneSymbols),
+    Do(Action::PaneProperties),
+    Do(Action::PaneComments),
+    Do(Action::Layers),
+    Do(Action::Assistant),
+    Line,
+    Heading("Panel layout"),
+    Do(Action::SavePanelLayout),
+    Do(Action::RestorePanelLayout),
+    Do(Action::ResetPanelLayout),
+];
+
 const MENUS: &[(&str, &[Item])] = &[
     (
         "File",
@@ -221,11 +240,10 @@ const MENUS: &[(&str, &[Item])] = &[
             Do(Action::ToggleLineWeights),
             Do(Action::Parameters),
             Line,
-            Do(Action::Layers),
+            Sub("Dockable panels", DOCK_MENU),
+            Line,
             Do(Action::ToggleChrome),
             Do(Action::ToggleTheme),
-            Line,
-            Do(Action::Assistant),
         ],
     ),
     (
@@ -1625,6 +1643,39 @@ mod tests {
         }
         let page = menu_actions(menu("Page"));
         assert!(!page.contains(&A::PrevPage) && !page.contains(&A::NextPage), "{page:?}");
+    }
+
+    /// The View tab's Dockable panels and Panel layout groups and View > Dockable panels hold
+    /// the same commands: a toggle for each side panel, and Save, Restore and Reset (#2034).
+    #[test]
+    fn the_view_tab_and_menu_show_hide_and_lay_out_the_panels() {
+        use Action as A;
+        let group = |name: &str| -> Vec<Action> {
+            RIBBON
+                .iter()
+                .filter(|(t, _)| *t == "View")
+                .flat_map(|(_, g)| {
+                    g.iter()
+                        .filter(|(n, _)| *n == name)
+                        .flat_map(|(_, a)| a.iter().copied())
+                })
+                .collect()
+        };
+        let toggles = [
+            A::PanePages,
+            A::PanePanels,
+            A::PaneDevices,
+            A::PaneSymbols,
+            A::PaneProperties,
+            A::PaneComments,
+            A::Layers,
+            A::Assistant,
+        ];
+        let layout = [A::SavePanelLayout, A::RestorePanelLayout, A::ResetPanelLayout];
+        assert_eq!(group("Dockable panels"), toggles);
+        assert_eq!(group("Panel layout"), layout);
+        let sub = submenu(menu("View"), "Dockable panels");
+        assert_eq!(sub, toggles.into_iter().chain(layout).collect::<Vec<_>>());
     }
 
     /// Click the menu entry labelled `label` where the frame painted it, then one more frame;

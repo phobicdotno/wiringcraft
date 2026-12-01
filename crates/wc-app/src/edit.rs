@@ -412,6 +412,14 @@ pub fn graphic_hit(g: &Shape, at: Point, tol: f64) -> bool {
             }
             near_path(&pts) || (*filled && inside_outline(at, points))
         }
+        // A mask is hit inside it, as a filled polyline is.
+        Shape::Mask { points } => {
+            let mut pts = points.clone();
+            if let Some(f) = points.first() {
+                pts.push(*f);
+            }
+            near_path(&pts) || inside_outline(at, points)
+        }
         Shape::Rect { min, max } => near_path(&[*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y), *min]),
         Shape::Circle { center, radius, filled } => {
             let d = at.distance(*center);
@@ -1315,6 +1323,22 @@ mod tests {
         );
         assert!(!graphic_hit(&sq(true), Point::new(30.0, 10.0), 1.0), "outside");
         assert!(graphic_hit(&sq(true), Point::new(20.5, 10.0), 1.0), "near the edge");
+    }
+
+    /// A mask is hit inside it and near its closing edge (#2062 review).
+    #[test]
+    fn a_click_inside_a_mask_hits_it() {
+        let mask = Shape::Mask {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(20.0, 0.0),
+                Point::new(20.0, 20.0),
+                Point::new(0.0, 20.0),
+            ],
+        };
+        assert!(graphic_hit(&mask, Point::new(10.0, 10.0), 1.0), "inside");
+        assert!(!graphic_hit(&mask, Point::new(30.0, 10.0), 1.0), "outside");
+        assert!(graphic_hit(&mask, Point::new(-0.5, 10.0), 1.0), "near the closing edge");
     }
 
     fn setup() -> (tempfile::TempDir, Open, usize, String, String) {

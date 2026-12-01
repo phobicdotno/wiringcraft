@@ -38,6 +38,8 @@ log = "0.4"
 dirs = "6"
 # File > Archive project and Unarchive (project_zip.rs).
 zip.workspace = true
+# The system recycle bin, for the project manager's Delete (never a hard delete).
+trash = "5"
 
 # macOS: turn off winit's default application menu, whose Quit skips the unsaved question
 # (main.rs `quit_through_exit`). The same winit eframe uses.

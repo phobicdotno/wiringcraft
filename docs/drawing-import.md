@@ -47,7 +47,10 @@ From the `ENTITIES` and `BLOCKS` sections:
 - LEADER, with its arrow head;
 - INSERT (a block reference), drawn as the block's contents, turned, scaled, mirrored and as an
   array as placed. Blocks inside blocks are followed 8 levels deep;
-- DIMENSION, drawn by the block the file keeps for it.
+- DIMENSION, drawn by the block the file keeps for it;
+- WIPEOUT, as a mask: its clip boundary filled with the paper's colour, so what is drawn before
+  it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
+  dark mode; PDF and SVG fill it white.
 
 A binary DXF is refused (`save as ASCII DXF`).
 

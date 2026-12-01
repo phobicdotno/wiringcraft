@@ -71,7 +71,9 @@ layers; a browser just draws them. A layer appears only when the sheet has somet
 - **DXF** is the R12 ASCII format. Colours become the nearest AutoCAD colour index (black is
   colour 7, which a CAD program shows white on a dark background). Lines wider than the default
   0.25 mm pen are polylines that carry their width; thinner lines are plain lines. Filled shapes
-  are `SOLID` entities. DXF has no pictures: the logo and underlays are left out, with a warning.
+  are `SOLID` entities. A mask (an imported WIPEOUT) is a `SOLID` in colour 255, white on any
+  background, drawn after what it hides (R12 has no WIPEOUT; a mask that is not convex stays a
+  white outline), as is the white box of a panel layout's device. DXF has no pictures: the logo and underlays are left out, with a warning.
 
 ## From the command line
 
