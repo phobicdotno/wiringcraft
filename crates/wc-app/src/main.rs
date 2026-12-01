@@ -8243,6 +8243,26 @@ impl App {
                 self.project_manager = None;
                 self.run(a);
             }
+            project_manager::Outcome::Duplicate(d, name) => match project_manager::duplicate(&d, &name) {
+                Ok(copy) => {
+                    // Listed on the Recent tab too, so the copy is found where it was asked for.
+                    self.prefs.remember(copy.clone());
+                    self.prefs.save();
+                    pm.duplicated(copy);
+                }
+                Err(e) => pm.note = Some(e),
+            },
+            project_manager::Outcome::Delete(d) => {
+                let open = self.open.as_ref().map(|o| o.dir.clone());
+                match project_manager::delete(&d, open.as_deref(), |p| trash::delete(p).map_err(|e| e.to_string())) {
+                    Ok(()) => {
+                        self.prefs.forget(&d);
+                        self.prefs.save();
+                        pm.deleted(&d);
+                    }
+                    Err(e) => pm.note = Some(e),
+                }
+            }
         }
     }
 
