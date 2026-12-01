@@ -15,7 +15,7 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open folder…** and
+With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog) and
 up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 
@@ -113,20 +113,20 @@ their groups are:
   Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
-- **Pages**: Pages (also Move page up or down), Panels (Panel layout, Door layout, Arrange
-  devices, Copy and Delete panel layout).
+- **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename
+  folder), Panels (Panel layout, Door layout, Arrange devices, Copy and Delete panel layout).
 - **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
   Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Line weights,
-  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Line weights** off
-  draws every line of the page thin on the canvas (exports are not changed). **Zoom to area** fits the view to a
-  rectangle dragged on the page; **Pan** makes a left-button drag move the view until Escape.
-  **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
+  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
+  for a page number or a part of a page title and opens the page with that number, else the
+  first page whose title holds the text (case does not matter). **Zoom to area** fits the view
+  to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
+  Escape. **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
   vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
-  midpoint or circle centre nearby, marked with a small square. **Snap**, **Orthomode**,
-  **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set in **Parameters**
-  are kept in the preferences. **Go to page** asks for
-  a page number or a part of a page title and opens the page with that number, else the first
-  page whose title holds the text (case does not matter).
+  midpoint or circle centre nearby, marked with a small square. **Line weights** off draws
+  every line of the page thin on the canvas (exports are not changed). **Snap**, **Orthomode**,
+  **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set
+  in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
 - **Library**: Library, Symbols (also Import symbols).
@@ -139,9 +139,18 @@ their groups are:
 
 - **Pages** (with a count): every page as number and title; click one to open it. Double-click
   opens its page properties, or for the cover page the cover page form. Right-click for Page
-  properties, Duplicate page, Move page up, Move page down and Delete page. A page a colleague
-  has open in a shared session is shown in italics with their name, and is read-only for you.
-  **+ Cover page** shows when the project has no cover page.
+  properties, Duplicate page, Move page up, Move page down, New folder, Move to folder, Rename
+  folder and Delete page. A page a colleague has open in a shared session is shown in italics
+  with their name, and is read-only for you. **+ Cover page** shows when the project has no
+  cover page.
+  - **Folders**: pages in a folder (book) are listed under the folder's row, which shows where
+    its first page comes; click the row to close or open it, right-click it for Rename folder.
+  - **Dragging pages**: drag a page's row onto another page to give it that page's place (and
+    folder), as that many Move page up / down steps would: the numbers stay in their places.
+    Drop it on a folder's row to put it in that folder, directly after the folder's last page.
+    Each drag is one undo step, and is refused with a message when a colleague has one of the
+    pages it renumbers open. The cover page is not dragged, put in a folder or given another
+    page's place.
 - **Panels** (only when the project has panel layouts): click one to show it on the canvas.
   Hovering shows its size and how many devices it holds. Right-click for Arrange devices and
   Delete panel layout.

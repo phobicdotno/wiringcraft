@@ -1012,6 +1012,41 @@ mod tests {
         Ok(())
     }
 
+    /// A page folder is written in the page's file only when the page has one: a project without
+    /// folders writes byte for byte as before, and taking the folder off again gives the old
+    /// bytes back.
+    #[test]
+    fn a_page_folder_is_saved_only_when_set() -> Result<()> {
+        let dir = tempfile::tempdir().map_err(|e| Error::io("tmp", e))?;
+        let mut p = sample()?;
+        save(dir.path(), &p)?;
+        let file = dir.path().join(PAGES_DIR).join(format!("p0002{PAGE_SUFFIX}"));
+        let read = |path: &Path| fs::read_to_string(path).map_err(|e| Error::io(path, e));
+        let before = read(&file)?;
+        assert!(!before.contains("folder"), "{before}");
+        let i = p.pages.iter().position(|pg| pg.id == "p0002").unwrap_or(usize::MAX);
+        assert!(p.set_page_folder(i, Some("  Motors "))?);
+        save(dir.path(), &p)?;
+        assert!(read(&file)?.contains("\"folder\": \"Motors\""), "{}", read(&file)?);
+        let back = load(dir.path())?;
+        assert_eq!(back.page_folders(), ["Motors"]);
+        assert_eq!(back, p);
+        assert!(p.set_page_folder(i, None)?);
+        save(dir.path(), &p)?;
+        assert_eq!(read(&file)?, before);
+        Ok(())
+    }
+
+    /// A page file with a field this version does not know still loads (no field is denied), so
+    /// an older WiringCraft opens a page that has a folder.
+    #[test]
+    fn a_page_with_an_unknown_field_still_loads() -> Result<()> {
+        let page: Page = serde_json::from_str(r#"{"id":"p1","number":"1","title":"","shelf":"Motors"}"#)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        assert_eq!(page.id, "p1");
+        Ok(())
+    }
+
     #[test]
     fn a_load_lists_locations_in_natural_order() -> Result<()> {
         let dir = tempfile::tempdir().map_err(|e| Error::io("tmp", e))?;

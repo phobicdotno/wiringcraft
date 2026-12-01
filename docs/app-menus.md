@@ -13,8 +13,8 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 ### File
 
 - **New project**: create a new project folder, which is also a git repository.
-- **Open**: open a project folder. The typed form it falls back to (when no folder picker can open) also takes a project file, as Open archive does.
-- **Open archive**: open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same. In the ribbon it is on the **File** tab.
+- **Open**: a file dialog titled "Open a WiringCraft project or another tool's project file", with the file types it opens: **All openable files** (the default), **WiringCraft project (project.toml)**, **SolidWorks Electrical archive (\*.tewzip)** and **EPLAN project (\*.elk, \*.zip)**. Picking a project's `project.toml` opens that project folder. Picking a `.tewzip`, `.elk` or `.zip` does what Open archive does (below), with the same options dialog. Any other file is refused with a message listing these types. The typed form it falls back to (when no file dialog can open) takes a project folder or any file the dialog takes, and does with a typed file what picking it does (a `project.toml` opens its project, an unknown file gets the same message). A file given on the command line is handled the same way. A project folder can also be opened from Recent projects or the start screen's recent list, or given on the command line.
+- **Open archive**: the same as picking one of these files in Open, with a file dialog that shows only them. Open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same (with a `project.toml` as the argument it opens that project). In the ribbon it is on the **File** tab.
 - **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. In the ribbon it is a drop-down on the File tab.
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
@@ -90,8 +90,12 @@ the schematic behind it.
 - **Page properties**: edit this page's number, title, sheet size, page type and its own title-block values. The page type is schematic, line diagram, graphic, or a report page (Report: Parts list, ...), where the PDF prints that report among the pages ([report pages](pdf-output.md#report-pages)); the canvas shows which report it holds.
 - **Renumber pages**: number the pages again in their order, with a prefix (such as `=A1/`), a first number and a step, optionally only from the page shown on. New numbers that would change the page order or repeat a kept number are refused. One undo step, like `wiringcraft-cli page renumber`.
 - ---
-- **Move page up**: swap this page's number with the one before.
-- **Move page down**: swap this page's number with the one after.
+- **Move page up**: swap this page's number with the one before. Not on the page right after the cover page: the cover page stays first.
+- **Move page down**: swap this page's number with the one after. Not on the cover page itself.
+- **New folder...**: put this page in a new folder (book) of the Pages panel; the page stays where it is. A name another folder has, letter case aside, is that folder: the page joins it and moves directly after that folder's pages, as with Move to folder.
+- **Move to folder**: put this page in one of the folders, or take it out of its folder with **No folder**. It moves directly after the folder's last page (leaving a folder from its middle: after that folder's pages), so a folder's pages stay together; the numbers stay in their places, as with Move page up / down. One undo step.
+- **Rename folder...**: rename the folder this page is in, on every page in it. A name another folder has merges the two (the pages go after that folder's pages) and the status line says "Merged into folder X".
+- Folder names are trimmed; a blank name, a line break or another control character, `/` or `\` (kept for folders inside folders later), and `Other sheets` (the table of contents' heading for the sheets after the pages) are refused with the reason. Letter case aside a name is the folder that has it, also for letters such as Æ/æ and Ø/ø. The cover page stays outside every folder, and a folder change (menu or drag), a Move page up / down or a merge that would move a page past the cover page, and so give the cover another number, is refused.
 - ---
 - **Delete page**: delete this page (asks first).
 - ---
@@ -218,7 +222,9 @@ Right-click an item on the mounting plate:
 Right-click a page in the left panel. The page is opened first.
 
 - **Cover page**: only on the cover page.
-- **Page properties**, **Duplicate page**, **Move page up**, **Move page down**, **Delete page**: as in the Page menu. Move up is greyed out on the first page, Move down on the last, and Delete when it is the only page.
+- **Page properties**, **Duplicate page**, **Move page up**, **Move page down**, **New folder...**, **Move to folder** (a submenu of the folders, No folder and New folder...), **Rename folder...**, **Delete page**: as in the Page menu. Move up is greyed out on the first page and the page right after the cover page, Move down on the last page and the cover page, Rename folder on a page in no folder, and Delete when it is the only page.
+
+Right-click a folder's row for **Rename folder...**.
 
 Right-click a panel layout under **Panels**:
 
