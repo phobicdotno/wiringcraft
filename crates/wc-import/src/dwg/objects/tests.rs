@@ -4091,9 +4091,27 @@ fn a_damaged_wipeout_draws_nothing() -> TestResult {
         .b(false)
         .bs(2)
         .bl(100_001);
-    // An insertion point that is not a number.
+    // An insertion point that is not a number, in an otherwise whole WIPEOUT with a valid
+    // rectangle boundary, so it is the number check that rejects it.
     let mut nan = entity(v, 500, 0x301, head(None));
-    nan.data.bl(0).bd3((f64::NAN, 0.0, 0.0));
+    nan.data
+        .bl(0)
+        .bd3((f64::NAN, 0.0, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bd3((0.0, 1.0, 0.0))
+        .rd(1.0)
+        .rd(1.0)
+        .bs(7)
+        .b(true)
+        .rc(50)
+        .rc(50)
+        .rc(0)
+        .b(false)
+        .bs(1)
+        .rd(-0.5)
+        .rd(-0.5)
+        .rd(0.5)
+        .rd(0.5);
     let objs = vec![
         entry(v, LAYER, LAYER_H, "0"),
         entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
@@ -4105,6 +4123,13 @@ fn a_damaged_wipeout_draws_nothing() -> TestResult {
     assert_eq!(d.skipped.get(DAMAGED), Some(&2), "{:?}", d.skipped);
     assert!(
         d.damaged.iter().any(|r| r.contains("100001 boundary points")),
+        "{:?}",
+        d.damaged
+    );
+    assert!(
+        d.damaged
+            .iter()
+            .any(|r| r.contains("a WIPEOUT has a value that is not a number")),
         "{:?}",
         d.damaged
     );

@@ -1325,6 +1325,22 @@ mod tests {
         assert!(graphic_hit(&sq(true), Point::new(20.5, 10.0), 1.0), "near the edge");
     }
 
+    /// A mask is hit inside it and near its closing edge (#2062 review).
+    #[test]
+    fn a_click_inside_a_mask_hits_it() {
+        let mask = Shape::Mask {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(20.0, 0.0),
+                Point::new(20.0, 20.0),
+                Point::new(0.0, 20.0),
+            ],
+        };
+        assert!(graphic_hit(&mask, Point::new(10.0, 10.0), 1.0), "inside");
+        assert!(!graphic_hit(&mask, Point::new(30.0, 10.0), 1.0), "outside");
+        assert!(graphic_hit(&mask, Point::new(-0.5, 10.0), 1.0), "near the closing edge");
+    }
+
     fn setup() -> (tempfile::TempDir, Open, usize, String, String) {
         let (tmp, mut o) = project();
         let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
