@@ -2821,6 +2821,8 @@ pub(crate) fn graphic_snap_points(g: &Shape, os: ObjectSnap, out: &mut Vec<Point
     match g {
         Shape::Line { a, b } => sides(&[*a, *b], false, out),
         Shape::Polyline { points, closed, .. } => sides(points, *closed, out),
+        // A mask's outline is closed, like a filled polyline's.
+        Shape::Mask { points } => sides(points, true, out),
         Shape::Rect { min, max } => {
             let corners = [*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y)];
             sides(&corners, true, out);
