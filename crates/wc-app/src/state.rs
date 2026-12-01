@@ -4089,8 +4089,8 @@ impl Open {
             return Ok(Vec::new());
         };
         let new = plan.symbol.clone();
-        self.check_box_file_unchanged(&symbol_id, &old)?;
         self.check_symbol_repair_baseline(&symbol_id)?;
+        self.check_box_file_unchanged(&symbol_id, &old)?;
         // A file that holds the version the saved lock pins keeps it until the next save, as
         // Library manager changes do (#2084): leaving without saving then keeps the file in
         // step with the saved lock. Otherwise (a box not saved yet, or a file already ahead of
@@ -4160,12 +4160,11 @@ impl Open {
     /// Before a black box edit writes its symbol file: the file must still hold `loaded`, the
     /// version the edit starts from. Another program (`wiringcraft-cli box-edit`) may have changed
     /// it since the project was loaded, and writing over it would lose that change (#608). A
-    /// file the app itself could not put back ([`Self::mark_symbol_file_stale`]) is the app's
-    /// to write, and a missing file has nothing to lose.
+    /// file the app holds back for the next save, or could not put back
+    /// ([`Self::mark_symbol_file_stale`]), may hold any version the app had; a missing file has
+    /// nothing to lose.
     fn check_box_file_unchanged(&self, symbol_id: &str, loaded: &Symbol) -> Result<(), String> {
-        if self.stale_symbol_files.contains(symbol_id) {
-            return Ok(());
-        }
+        let stale = self.stale_symbol_files.contains(symbol_id);
         let path = store::vendor_path(&self.dir, ItemKind::Symbol, symbol_id).map_err(|e| e.to_string())?;
         let exists = path
             .try_exists()
@@ -4176,9 +4175,15 @@ impl Open {
         let reload = "reopen the project to load it before editing the box";
         match store::read_vendored_symbol(&self.dir, symbol_id) {
             Ok(on_disk) if on_disk.hash() == loaded.hash() => Ok(()),
+            // A file the app holds back for the next save (#2084), or could not put back, still
+            // holds a version the app had: the saved one or an earlier edit. Any other version
+            // was written by another program since (#608).
+            Ok(on_disk) if stale && self.symbol_versions.contains_key(&on_disk.hash()) => Ok(()),
             Ok(_) => Err(format!(
                 "the file of symbol {symbol_id} changed on disk since it was loaded; {reload}"
             )),
+            // One the app could not put back may be left unreadable; the app writes it again.
+            Err(_) if stale => Ok(()),
             Err(e) => Err(format!(
                 "the file of symbol {symbol_id} cannot be read ({e}), so it may have changed on disk since it was loaded; {reload}"
             )),
@@ -4500,8 +4505,11 @@ impl Open {
         let pin = |o: &Self, id: &str| o.project.lock.symbols.get(id).map(|e| e.hash.clone());
         for (id, was) in &mark.symbols {
             let replaced = self.symbols.get(id).filter(|now| now.hash() != was.hash());
+            // A box edit held back for the save (#2084) left the file at `was`: nothing to put back.
+            let untouched = || store::read_vendored_symbol(&self.dir, id).is_ok_and(|d| d.hash() == was.hash());
             let written = replaced
                 .filter(|now| pinned_by_change.get(id).is_some_and(|e| e.hash == now.hash()))
+                .filter(|_| !untouched())
                 .cloned();
             if let Some(wrote) = written
                 && pin(self, id) == Some(was.hash())
@@ -4540,6 +4548,13 @@ impl Open {
                 self.symbols
                     .get(id)
                     .is_some_and(|s| pin(self, id).is_none_or(|h| h == s.hash()))
+            })
+            // A file that already holds the loaded version (a box edit held back for the save
+            // and taken back, #2084) has nothing left to write, unless a repair waits for it.
+            .filter(|id| {
+                self.symbol_repairs.values().any(|(r, _)| r == id)
+                    || !store::read_vendored_symbol(&self.dir, id)
+                        .is_ok_and(|d| self.symbols.get(id).is_some_and(|s| s.hash() == d.hash()))
             })
             .collect();
         // A repair queued by a change taken back inside this one is for the version that change
@@ -8539,6 +8554,16 @@ pub(crate) mod tests {
         (tmp, o, id, symbol_id)
     }
 
+    /// [`saved_box`] edited (25 mm wide) and its file written, so the file is ahead of the saved
+    /// lock: further edits write it at once (#2084) and a refused one leaves a repair.
+    fn written_box() -> (tempfile::TempDir, Open, String, String) {
+        let (tmp, mut o, id, symbol_id) = saved_box();
+        o.edit_black_box(1, &id, (25.0, 10.0), &box_pin(), &BTreeMap::new(), &Default::default())
+            .unwrap();
+        o.rewrite_stale_symbol_files().unwrap();
+        (tmp, o, id, symbol_id)
+    }
+
     /// The one point of the box [`saved_box`] places.
     fn box_pin() -> [wc_core::BoxPin; 1] {
         [wc_core::BoxPin {
@@ -8582,6 +8607,39 @@ pub(crate) mod tests {
             o.symbols[&symbol_id]
         );
         box_file_matches_saved_lock(&o, &symbol_id);
+    }
+
+    #[test]
+    fn a_box_file_changed_outside_after_an_edit_held_for_the_save_is_not_written_over() {
+        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let saved = o.symbols[&symbol_id].clone();
+        widen_box(&mut o, &id);
+        // Another program (`wiringcraft-cli box-edit`) changes the file the edit left as saved.
+        let outside = wc_core::black_box(&symbol_id, "Black box", 50.0, 50.0, &box_pin()).unwrap();
+        assert_ne!(outside, saved);
+        store::write_vendored_symbol(&o.dir, &outside).unwrap();
+        let steps = o.undo_mark();
+        let err = o
+            .edit_black_box(1, &id, (40.0, 10.0), &box_pin(), &BTreeMap::new(), &Default::default())
+            .unwrap_err();
+        assert!(err.contains("changed on disk"), "{err}");
+        assert_eq!(
+            store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(),
+            outside,
+            "file kept"
+        );
+        assert_eq!(o.undo_mark(), steps, "no undo step");
+    }
+
+    #[test]
+    fn a_refused_box_edit_held_for_the_save_leaves_nothing_unsaved() {
+        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let saved = o.symbols[&symbol_id].clone();
+        let m = o.mark();
+        widen_box(&mut o, &id);
+        o.back_to(m).unwrap();
+        assert_eq!(o.symbols[&symbol_id], saved);
+        assert!(!o.dirty, "the file never left the saved version");
     }
 
     #[test]
@@ -8635,7 +8693,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_box_edit_repeated_after_a_refusal_is_not_saved_over_by_the_repair() {
-        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let (_tmp, mut o, id, symbol_id) = written_box();
         let m = o.mark();
         widen_box(&mut o, &id);
         o.back_to(m).unwrap();
@@ -8653,7 +8711,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_box_edit_repeated_over_a_file_changed_outside_while_its_repair_waits_is_refused() {
-        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let (_tmp, mut o, id, symbol_id) = written_box();
         let old = o.symbols[&symbol_id].clone();
         let m = o.mark();
         widen_box(&mut o, &id);
@@ -8739,12 +8797,12 @@ pub(crate) mod tests {
         o.refresh_library();
         let inner = o.mark();
         widen_box(&mut o, &id);
+        // The edit is held for the save (#2084): its file keeps the pinned copy.
         o.back_to(inner).unwrap();
-        assert!(o.stale_symbol_files.contains(&symbol_id));
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), pinned);
         o.back_to(outer).unwrap();
         assert_eq!(o.symbols[&symbol_id], other, "the symbol loaded at the mark is back");
         assert_eq!(o.library, listed, "and so is its list row");
-        assert!(o.dirty, "the box file still holds the refused edit");
         o.save().unwrap();
         assert_eq!(
             store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(),
@@ -8795,7 +8853,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_symbol_file_changed_outside_while_its_repair_waits_is_not_written_over_unasked() {
-        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let (_tmp, mut o, id, symbol_id) = written_box();
         let old = o.symbols[&symbol_id].clone();
         let m = o.mark();
         widen_box(&mut o, &id);
@@ -8816,7 +8874,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_symbol_repair_written_over_an_outside_change_on_request_holds_the_pinned_version() {
-        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let (_tmp, mut o, id, symbol_id) = written_box();
         let old = o.symbols[&symbol_id].clone();
         let m = o.mark();
         widen_box(&mut o, &id);
@@ -8833,7 +8891,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_box_edit_refused_inside_a_refused_change_is_unsaved_work() {
-        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let (_tmp, mut o, id, symbol_id) = written_box();
         let old = o.symbols[&symbol_id].clone();
         let outer = o.mark();
         let inner = o.mark();
