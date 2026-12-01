@@ -1971,6 +1971,35 @@ fn a_panel_sheet_dimensions_its_plate() {
     let found = texts(&Panel::new("main", "Cabinet", 612.5, 800.04));
     assert!(found.contains(&("612.5".to_owned(), 0.0)), "{found:?}");
     assert!(found.contains(&("800".to_owned(), 90.0)), "{found:?}");
+    // A plate as wide as the drawing area at 1:1 keeps its dimensions in the room kept for them:
+    // the width's text above the plate and below the area's top, the height's left of the
+    // area's right edge.
+    let (w, _) = page.size.mm();
+    let room = w - 2.0 * layout::MARGIN - 20.0 - 8.0;
+    let wide = Panel::new("main", "Cabinet", room, 50.0);
+    let d = layout::draw_panel_page(&project, &page, 0, 1, &wide, &BTreeMap::new(), &BTreeMap::new(), "", "");
+    let at = |want: &str| {
+        d.prims.iter().find_map(|p| match p {
+            writer::Prim::Text { text, anchor, .. } if text == want => Some(*anchor),
+            _ => None,
+        })
+    };
+    let Some(top) = at(&format!("{room:.0}")) else {
+        unreachable!("the width is dimensioned")
+    };
+    assert!(top.1 >= layout::MARGIN + layout::HEADER + 10.0, "{top:?}");
+    let Some(side) = at("50") else {
+        unreachable!("the height is dimensioned")
+    };
+    assert!(side.0 <= w - layout::MARGIN - 10.0, "{side:?}");
+    // And it is drawn at 1:1: the reserve did not push it to a smaller scale.
+    assert!(
+        d.prims
+            .iter()
+            .any(|p| matches!(p, writer::Prim::Text { text, .. } if text.contains("1:1"))),
+        "{:?}",
+        d.prims.len()
+    );
 }
 
 #[test]

@@ -307,7 +307,7 @@ a plate by itself; place it again as described above.
 P1, P2 and so on in order of layout id. The contents report lists them by that number and the
 layout's name. Each sheet has the frame and title block of the first schematic page and the
 same paper size, with the plate drawn at a standard scale that fits (1:2, 1:2.5, 1:5, 1:10 and
-so on). The plate's width is dimensioned over it and its height beside its right edge, in mm. The caption gives the name, plate size, scale and device count; the line above it says
+so on). The plate's width is dimensioned over it and its height beside its right edge, in mm; the sheet keeps 8 mm above the plate and at its right for them, so a plate that only just fits a scale goes to the next one. The caption gives the name, plate size, scale and device count; the line above it says
 the plate's power loss, and its enclosure's rise and fan when it has one, as the panel view's
 line does ([Power loss](#power-loss); none when no device's part gives a power loss). Devices are labelled by
 their product part (`-K1`), or by the full tag when two devices on the plate share it
