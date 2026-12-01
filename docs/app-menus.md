@@ -139,6 +139,8 @@ Drawing options:
 
 ### Library
 
+- **Library manager**: manage the project's library sources (add, remove, reorder, sync) and browse, rename, recategorise and delete its symbols; see [library-manager.md](library-manager.md).
+- ---
 - **Library**: compare the project's library items with the library.
 - **Update**: take the newer library versions of the project's symbols and parts, then show the library status.
 - ---

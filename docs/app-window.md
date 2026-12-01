@@ -78,7 +78,8 @@ the window is narrow, groups move to a second row rather than being cut off.
 | | Fit page | Show the whole page |
 | | Grid | Show or hide the grid |
 | | Layers | Show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets on the canvas |
-| Library | Library | Compare the project's library items with the library |
+| Library | Library manager | Manage the project's library sources and symbols ([library-manager.md](library-manager.md)) |
+| | Library | Compare the project's library items with the library |
 | | Update | Take the newer library versions of the project's symbols and parts, then show the library status |
 | | New symbol | Draw a new symbol and save it into a library folder |
 | | Edit symbol | Change a library symbol (the selected one, or pick one) |
@@ -129,7 +130,8 @@ their groups are:
   in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
-- **Library**: Library, Symbols (also Import symbols).
+- **Library**: Library (Library manager, see [library-manager.md](library-manager.md), Library,
+  Update), Symbols (also Import symbols).
 - **Tools**: Check (Check, Check while drawing), Documents (Reports, PLC racks), Wiring (Number
   wires, Terminal strips, Wire values by potential), Find: the entries of the Tools menu.
 - **Versions**: Versions, Review, Session.

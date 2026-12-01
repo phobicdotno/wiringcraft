@@ -791,7 +791,7 @@ pub fn removable_box_symbol_files(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Whether a symbol id (or its file name) is a black box's own symbol, `box.<page>.<id>`.
-fn is_box_symbol(id: &str) -> bool {
+pub fn is_box_symbol(id: &str) -> bool {
     id.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("box."))
 }
 

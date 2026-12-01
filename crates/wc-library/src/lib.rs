@@ -287,6 +287,34 @@ pub fn sync(project_dir: &Path, project: &Project) -> Result<Vec<Result<String>>
     source::sync_all(project_dir, &project.meta.libraries)
 }
 
+/// Fetch or refresh one source, as [`sync`] does for each (the Library manager's Sync button).
+/// A folder source needs nothing and says so.
+pub fn sync_source(project_dir: &Path, source: &wc_core::project::LibrarySource) -> Result<String> {
+    source::sync_all(project_dir, std::slice::from_ref(source))?
+        .pop()
+        .unwrap_or_else(|| Ok(String::new()))
+}
+
+/// Add `source` after the sources in `sources`, as `wiringcraft-cli lib add` and the Library
+/// manager do: its name must be a valid id that no source has yet (ignoring case, since a git
+/// source's cache folder is named after it), and its kind `folder` or `git`. Sources listed
+/// earlier win, so the new one loses to them. Says why when it is refused; `sources` is then
+/// left as it was.
+pub fn add_source(
+    sources: &mut Vec<wc_core::project::LibrarySource>,
+    source: wc_core::project::LibrarySource,
+) -> std::result::Result<(), String> {
+    store::check_id(&source.name).map_err(|e| e.to_string())?;
+    if sources.iter().any(|l| l.name.eq_ignore_ascii_case(&source.name)) {
+        return Err(format!("source {:?} exists; pick another name", source.name));
+    }
+    if source.kind != "folder" && source.kind != "git" {
+        return Err(format!("unknown source kind {:?}: use folder or git", source.kind));
+    }
+    sources.push(source);
+    Ok(())
+}
+
 /// How a project's pinned item compares to the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

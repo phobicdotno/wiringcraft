@@ -223,6 +223,8 @@ const MENUS: &[(&str, &[Item])] = &[
     (
         "Library",
         &[
+            Do(Action::LibraryManager),
+            Line,
             Do(Action::LibraryStatus),
             Do(Action::LibraryUpdate),
             Line,
@@ -1590,6 +1592,7 @@ mod tests {
             (&["File", "Import", "EPLAN project"][..], Action::ImportEplan),
             (&["File", "Export", "PDF"][..], Action::ExportPdf),
             (&["Tools", "Number wires"][..], Action::NumberWires),
+            (&["Library", "Library manager"][..], Action::LibraryManager),
         ] {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
@@ -1601,6 +1604,18 @@ mod tests {
             }
             assert_eq!(out, [want], "{path:?}");
         }
+    }
+
+    /// The Library manager (#2035) is first in the Library menu and on the ribbon's Library tab.
+    #[test]
+    fn the_library_manager_is_in_the_library_menu_and_on_the_library_tab() {
+        assert_eq!(menu_actions(menu("Library")).first(), Some(&Action::LibraryManager));
+        let on_tab = RIBBON
+            .iter()
+            .filter(|(n, _)| *n == "Library")
+            .flat_map(|(_, groups)| groups.iter().flat_map(|(_, a)| a.iter().copied()))
+            .any(|a| a == Action::LibraryManager);
+        assert!(on_tab);
     }
 
     #[test]

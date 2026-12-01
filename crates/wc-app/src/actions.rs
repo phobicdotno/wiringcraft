@@ -91,6 +91,7 @@ pub enum Action {
     Parameters,
     Layers,
     ToggleAutoWire,
+    LibraryManager,
     LibraryStatus,
     LibraryUpdate,
     NewSymbol,
@@ -253,6 +254,7 @@ impl Action {
         Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
+        Action::LibraryManager,
         Action::LibraryStatus,
         Action::LibraryUpdate,
         Action::NewSymbol,
@@ -681,6 +683,12 @@ impl Action {
                 "Auto-wire",
                 "Draw wires between pins that line up when a symbol is placed or moved (hold Alt to skip once)",
                 Icon::Wire,
+                "",
+            ),
+            Action::LibraryManager => i(
+                "Library manager",
+                "Manage the project's library sources (add, remove, reorder, sync) and browse, rename, recategorise and delete its symbols",
+                Icon::Library,
                 "",
             ),
             Action::LibraryStatus => i(
@@ -1130,7 +1138,10 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
         "Library",
         &[
-            ("Library", &[Action::LibraryStatus, Action::LibraryUpdate]),
+            (
+                "Library",
+                &[Action::LibraryManager, Action::LibraryStatus, Action::LibraryUpdate],
+            ),
             (
                 "Symbols",
                 &[Action::NewSymbol, Action::EditSymbol, Action::ImportSymbols],
