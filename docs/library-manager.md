@@ -82,10 +82,10 @@ says which one wins.
 - **New part** empties the form below: a maker, an order number, a description, the symbol the
   part is drawn with (a symbol id, optional) and its properties, one `Name = value` a line.
   **Create** makes the part in the project: its id is made from the maker and order number
-  (lower case, other characters as `-`, for example `acme.r-1`), its file is written to
-  `vendor/parts` and it is pinned in the lock to the source `project`, since no library has it
-  (Library > Update leaves it alone while no library has that id). It is offered at once in a
-  device's part picker; undone and saved, its file is removed again. A part
+  (lower case, other characters as `-`, for example `acme.r-1`), it is pinned in the lock to
+  the source `project`, since no library has it (Library > Update leaves it alone while no
+  library has that id), and its file in `vendor/parts` is written by the project's next save.
+  It is offered at once in a device's part picker; undone and saved, it leaves no file. A part
   without a maker or an order number is refused, and so is an id the project or a library
   source already has (ignoring letter case, as file names on Windows and macOS do): give the
   device that library part instead.
@@ -105,9 +105,11 @@ says which one wins.
   it from**, and the project's copy follows as one undo step. A part only the project has (one
   made with New part) is in no library, so attaching to it is refused with that reason.
 
-Save changes is written to the copy's file at once (Undo writes the old version back). A
-deleted copy's file stays until the next save, as for symbols, so a project closed without
-saving still finds every part its saved lock pins.
+A new copy and Save changes are written to the copy's file by the project's next save, like the
+lock that pins them (Undo and Redo change them in the project only until then). A deleted
+copy's file stays until the next save, as for symbols. So a project closed without saving keeps
+every part file as its saved lock pins it: no thrown-away edit comes back as a local change,
+and no unpinned file is left behind.
 
 In a shared session the window shows everything but changes nothing (sources, symbols and
 parts alike, attaching included): stop sharing, or leave the session, first. Sync still works.

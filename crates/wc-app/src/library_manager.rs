@@ -229,7 +229,7 @@ pub fn part_rows(open: &Open, symbols: &[SymbolRow]) -> (Vec<PartRow>, Option<St
     for id in open.project.lock.parts.keys() {
         let copy = match open.parts.get(id) {
             Some(p) => Some(p.clone()),
-            None => wc_core::store::read_vendored_part(&open.dir, id).ok(),
+            None => open.vendored_part(id).ok(),
         };
         if let Some(p) = copy {
             rows.push(row(p, Origin::Project));
@@ -1596,7 +1596,11 @@ mod tests {
         let pin = o.project.lock.parts.get("acme.r-1").cloned();
         let Some(pin) = pin else { unreachable!("pinned") };
         assert_eq!(pin.source, crate::state::OWN_PART_SOURCE);
-        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_err(),
+            "written by the next save"
+        );
+        let file = o.vendored_part("acme.r-1")?;
         assert_eq!(file.hash(), pin.hash);
         assert_eq!(file.properties.get("Coil voltage").map(String::as_str), Some("24 V"));
         assert_eq!(file.symbol.as_deref(), Some("wc.coil"));
@@ -1626,26 +1630,34 @@ mod tests {
         m.apply_part(&mut o, PartChange::Create);
         assert!(m.message.contains("Property line 1"), "{}", m.message);
 
-        // Edited: the file and the pin follow; Undo writes the old version back.
+        // Edited: the copy and the pin follow; Undo brings the old version back.
         m.pick_part((Origin::Project, "acme.r-1".into()));
         assert_eq!(m.part_form.description, "Relay");
         m.part_form.description = "Relay 24 V".into();
         m.apply_part(&mut o, PartChange::Save);
         assert_eq!(m.message, "Saved part acme.r-1.");
-        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        let file = o.vendored_part("acme.r-1")?;
         assert_eq!(file.description, "Relay 24 V");
         assert_eq!(
             o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
             Some(file.hash())
         );
         o.undo();
-        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        let file = o.vendored_part("acme.r-1")?;
         assert_eq!(file.description, "Relay");
         assert_eq!(
             o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
             Some(file.hash())
         );
         o.redo();
+        // The save writes the copy the lock pins.
+        o.save()?;
+        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
 
         // Used by a device: not deleted, and the device is named.
         let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
@@ -1706,6 +1718,61 @@ mod tests {
         o.redo();
         assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_ok());
         assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-2"));
+        Ok(())
+    }
+
+    /// The part file and the lock as a project loaded from disk has them: the pin, and whether
+    /// the file is the version it pins (what `lib take` checks before it takes a part again).
+    fn saved_part(dir: &std::path::Path, id: &str) -> Result<(Option<String>, Option<wc_core::Part>), String> {
+        let saved = crate::state::Open::load(dir)?;
+        let pin = saved.project.lock.parts.get(id).map(|e| e.hash.clone());
+        Ok((pin, wc_core::store::read_vendored_part(dir, id).ok()))
+    }
+
+    #[test]
+    fn an_edited_part_left_without_saving_leaves_the_saved_copy_and_pin() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-3".into();
+        m.part_form.description = "Relay".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        m.pick_part((Origin::Project, "acme.r-3".into()));
+        m.part_form.description = "Relay 24 V".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, "Saved part acme.r-3.");
+        assert_eq!(o.vendored_part("acme.r-3")?.description, "Relay 24 V");
+        // "Don't save": the window goes, the project is loaded again from disk.
+        let dir = o.dir.clone();
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-3")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay", "the edit thrown away stays away");
+        assert_eq!(pin, Some(file.hash()), "no local change against the saved pin");
+        // And a device can use it again: the copy is the version the lock pins.
+        let mut again = crate::state::Open::load(&dir)?;
+        let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
+        again.set_device_part(&k1, Some("acme.r-3"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_part_left_without_saving_leaves_no_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-4".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part acme.r-4"), "{}", m.message);
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-4"), "offered at once");
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(saved_part(&dir, "acme.r-4")?, (None, None), "no pin and no file");
         Ok(())
     }
 
