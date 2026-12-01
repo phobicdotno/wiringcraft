@@ -3462,3 +3462,44 @@ fn a_2004_drawing_in_windows_1251_reads_cyrillic() -> TestResult {
     );
     Ok(())
 }
+
+/// An ACAD_TABLE (custom class) at `at` whose anonymous block is `block`, written as the
+/// specification lays a table out up to 2007: the INSERT's fields first, then (left out here,
+/// as the reader stops before them) the table's own; its block first after the common handles.
+fn table_entity(v: Version, kind: u16, handle: u64, at: (f64, f64), block: u64) -> Obj {
+    let mut t = entity(v, kind, handle, head(None));
+    // Insertion point, scale 1 (data flags 3), rotation, extrusion, no attributes.
+    t.data.bd3((at.0, at.1, 0.0)).bb(3).bd(0.0).bd3((0.0, 0.0, 1.0)).b(false);
+    // The flag for the table value and the horizontal direction: read past, never used.
+    t.data.bs(6).bd3((1.0, 0.0, 0.0));
+    t.handles.h(5, block);
+    t
+}
+
+#[test]
+fn a_table_is_drawn_by_its_anonymous_block() -> TestResult {
+    for v in [Version::R2004, Version::R2007, Version::R2010, Version::R2013, Version::R2018] {
+        let cell = line(v, 0x41, head(Some(0x40)), (0.0, 0.0), (10.0, 0.0));
+        let objs = vec![
+            entry(v, LAYER, LAYER_H, "0"),
+            entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+            entry(v, BLOCK_HEADER, 0x40, "*T1"),
+            cell,
+            table_entity(v, 500, 0x300, (100.0, 50.0), 0x40),
+            // A table whose block is not in the drawing: counted, not drawn.
+            table_entity(v, 500, 0x301, (0.0, 0.0), 0x999),
+        ];
+        let classes = classes_section(v, &[(500, "ACAD_TABLE", true)]);
+        let d = drawing(&sections_with_classes(v, &objs, classes))?;
+        assert!(d.damaged.is_empty(), "{v:?}: {:?}", d.damaged);
+        assert!(
+            has_line(&d.model, Point::new(100.0, -50.0), Point::new(110.0, -50.0)),
+            "{v:?}: {:?}",
+            d.model
+        );
+        assert_eq!(d.model.len(), 1, "{v:?}: {:?}", d.model);
+        assert_eq!(d.skipped.get("ACAD_TABLE"), None, "{v:?}: {:?}", d.skipped);
+        assert_eq!(d.skipped.get(TABLE_UNRESOLVED), Some(&1), "{v:?}: {:?}", d.skipped);
+    }
+    Ok(())
+}

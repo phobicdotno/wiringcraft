@@ -15,7 +15,7 @@
 //! The entities read are LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE (2D and 3D) with their
 //! VERTEXes, TEXT, MTEXT, ATTDEF, ATTRIB, INSERT, DIMENSION (drawn by its anonymous block), HATCH,
 //! ELLIPSE, SPLINE, SOLID,
-//! TRACE and POINT. Each entity belongs to
+//! TRACE and POINT, and the custom ACAD_TABLE (drawn by its anonymous block). Each entity belongs to
 //! the block whose BLOCK_HEADER owns it, or to model space; vertices belong to their polyline
 //! and attributes to their INSERT. The entities become the same entities the DXF reader works
 //! with, so a DWG drawing is drawn exactly like a DXF one: y flipped, block references expanded.
@@ -54,6 +54,8 @@ pub const CLASSES_DAMAGED: &str = "class section damaged (custom entities not co
 pub const BASE_UNREAD: &str = "block base points not read (placed from 0, 0)";
 /// The skipped-count key for INSERTs whose block is not in the drawing (or could not be read).
 pub const UNRESOLVED_INSERT: &str = "block references to a block that is not in the drawing (not drawn)";
+/// The skipped-count key for tables whose anonymous block is not in the drawing.
+pub const TABLE_UNRESOLVED: &str = "ACAD_TABLE (its block is not in the drawing)";
 /// The key under which entities whose owner is not in the drawing are counted.
 pub const ORPHANS: &str = "entities without an owner";
 
@@ -862,6 +864,9 @@ fn decode(
             } else {
                 format!("custom entity type {}", o.kind)
             };
+            if let Some(read) = custom_entity(&name) {
+                return read_custom(&mut o, handle, read, out);
+            }
             *skipped.entry(name).or_default() += 1;
         }
         return Ok(());
@@ -1004,6 +1009,70 @@ fn decode(
         vertices,
     });
     Ok(())
+}
+
+/// A custom entity type (numbered 500 and up) this reader draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Custom {
+    /// ACAD_TABLE: drawn by the anonymous block (`*T...`) holding its lines and texts.
+    Table,
+}
+
+/// The custom entity types read, by the DXF name of their class.
+fn custom_entity(dxf_name: &str) -> Option<Custom> {
+    match dxf_name {
+        "ACAD_TABLE" => Some(Custom::Table),
+        _ => None,
+    }
+}
+
+/// Read a custom entity of a type [`custom_entity`] names into `out`.
+fn read_custom(o: &mut Object, handle: u64, read: Custom, out: &mut Decoded) -> Result<()> {
+    let common = entity_common(o)?;
+    if common.invisible {
+        out.hidden.insert(handle);
+        return Ok(());
+    }
+    let parts = match read {
+        Custom::Table => {
+            let mut e = Codes::default();
+            let block = table(o, &mut e)?;
+            vec![("ACAD_TABLE", e, Some(block))]
+        }
+    };
+    // Every part is checked before any is kept: a damaged entity draws nothing.
+    if parts.iter().any(|(_, e, _)| e.1) {
+        let name = match read {
+            Custom::Table => "ACAD_TABLE",
+        };
+        return Err(bad(format!("a {name} has a value that is not a number")));
+    }
+    for (kind, e, block) in parts {
+        out.items.push(Item {
+            handle,
+            owner: common.owner,
+            layer: common.layer,
+            entity: Entity {
+                kind: kind.to_owned(),
+                codes: e.0,
+            },
+            block,
+            vertices: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+/// ACAD_TABLE; returns the handle of its anonymous block. A table is an INSERT underneath
+/// (specification 20.4.96: "the table entity inherits from the INSERT entity", its texts and
+/// lines are in an anonymous block like a dimension's): up to AutoCAD 2007 its data starts with
+/// the INSERT's insertion point, scale, rotation and extrusion, and its handles (after the
+/// common ones) with the block, as an INSERT's do (specification 20.4.96.1). For 2010 and later
+/// the specification lists only the fields after the INSERT's; that they are still preceded by
+/// the INSERT's fields and block handle is inferred from the inheritance. The cells, styles and
+/// table content after them are not needed: the block holds what they draw.
+fn table(o: &mut Object, e: &mut Codes) -> Result<u64> {
+    insert(o, e)
 }
 
 /// The objects a POLYLINE owns (its vertices), in order: a count in the data, their handles in
@@ -1422,6 +1491,15 @@ impl Decoded {
                         list.push(entity);
                     }
                     None => *skipped.entry("DIMENSION".to_owned()).or_default() += 1,
+                },
+                // Drawn as an INSERT of its anonymous block.
+                "ACAD_TABLE" => match item.block.and_then(|b| blocks.get(&b)) {
+                    Some(name) => {
+                        entity.kind = "INSERT".into();
+                        entity.codes.push((2, name.clone()));
+                        list.push(entity);
+                    }
+                    None => *skipped.entry(TABLE_UNRESOLVED.to_owned()).or_default() += 1,
                 },
                 "INSERT" => {
                     // A reference to a block that is not there draws nothing: counted, while
