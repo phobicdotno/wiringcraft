@@ -555,7 +555,7 @@ fn list_extra_sheets<'a>(
             if t.blank_group_bare
                 && let Some(cell) = t.group.and_then(|g| row.get_mut(g))
             {
-                *cell = "Other sheets".to_owned();
+                *cell = wc_core::OTHER_SHEETS.to_owned();
             }
             t.rows.push(row);
         }

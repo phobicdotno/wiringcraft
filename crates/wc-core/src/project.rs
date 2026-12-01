@@ -2372,6 +2372,51 @@ impl Project {
         Ok(true)
     }
 
+    /// Put the page at `index` in folder `folder` (`None`: outside every folder) and move it to
+    /// [`Project::folder_place`], so a folder's pages stay together. The name goes through
+    /// [`folder_name`] and [`Project::folder_spelling`]. Returns the page's new index, or `None`
+    /// when the page is already in that folder (letter case aside), when nothing changes.
+    /// Refused, with nothing changed, for the cover page or a move past it ([`COVER_STAYS`]).
+    pub fn move_page_to_folder(&mut self, index: usize, folder: Option<&str>) -> crate::Result<Option<usize>> {
+        let folder = match folder {
+            Some(f) => Some(self.folder_spelling(&folder_name(f)?, None)),
+            None => None,
+        };
+        let page = self
+            .pages
+            .get(index)
+            .ok_or_else(|| crate::Error::Invalid(format!("there is no page {}", index.saturating_add(1))))?;
+        if page.folder == folder {
+            return Ok(None);
+        }
+        if page.cover {
+            return Err(crate::Error::Invalid(COVER_STAYS.into()));
+        }
+        let to = self.folder_place(index, folder.as_deref());
+        self.check_page_move(index, to)?;
+        let at = self.move_page_to(index, to)?;
+        if let Some(p) = self.pages.get_mut(at) {
+            p.folder = folder;
+        }
+        Ok(Some(at))
+    }
+
+    /// Whether the page at `page` may move to index `to`: refused when the move would give the
+    /// cover page another number, that is when the cover page is the page moved or one it
+    /// passes over ([`COVER_STAYS`]).
+    pub fn check_page_move(&self, page: usize, to: usize) -> crate::Result<()> {
+        if page == to {
+            return Ok(());
+        }
+        if self
+            .cover_page()
+            .is_some_and(|c| (page.min(to)..=page.max(to)).contains(&c))
+        {
+            return Err(crate::Error::Invalid(COVER_STAYS.into()));
+        }
+        Ok(())
+    }
+
     /// The index the page at `page` moves to when it goes into folder `folder` (`None`: out of
     /// its folder), so a folder's pages stay together in the page order: directly after the
     /// last other page of the folder it joins, or, leaving a folder, after the last page of
@@ -2405,12 +2450,16 @@ impl Project {
 
     /// Move the page at `page` to index `to` among the pages, as that many Page up / Page
     /// down steps would: each step swaps the page's number with its neighbour's, so the numbers
-    /// stay in their places. Returns the page's new index; `None` when either index is out of
-    /// range.
-    pub fn move_page_to(&mut self, page: usize, to: usize) -> Option<usize> {
+    /// stay in their places. Returns the page's new index. Refused, with nothing changed, when
+    /// either index is out of range. Like Page up / Page down it may pass over the cover page;
+    /// the folder moves check that first ([`Project::check_page_move`]).
+    pub fn move_page_to(&mut self, page: usize, to: usize) -> crate::Result<usize> {
         let n = self.pages.len();
         if page >= n || to >= n {
-            return None;
+            return Err(crate::Error::Invalid(format!(
+                "there is no page {}",
+                page.max(to).saturating_add(1)
+            )));
         }
         let id = self.pages[page].id.clone();
         let mut at = page;
@@ -2423,27 +2472,36 @@ impl Project {
             at = other;
         }
         self.sort_pages();
-        self.pages.iter().position(|p| p.id == id)
+        Ok(self.pages.iter().position(|p| p.id == id).unwrap_or(to))
     }
 
     /// Rename page folder `from` to `to` on every page in it. The name goes through
     /// [`folder_name`]; when another folder already has it (letter case aside) the two are
-    /// merged into that one, under its spelling, after its last page.
+    /// merged into that one, under its spelling, after its last page. Refused, with nothing
+    /// changed, when the merge would move a page past the cover page ([`COVER_STAYS`]).
     pub fn rename_page_folder(&mut self, from: &str, to: &str) -> crate::Result<FolderRenamed> {
         let name = folder_name(to)?;
         let name = self.folder_spelling(&name, Some(from));
         let merged = name != from && self.pages.iter().any(|p| p.folder.as_deref() == Some(name.as_str()));
         let mut pages = 0;
         if name != from {
+            // Worked on a copy, so a refused move leaves every page as it was.
+            let mut work = self.clone();
             // Merged pages go after the other folder's, one at a time in their order.
-            while let Some(i) = self.pages.iter().position(|p| p.folder.as_deref() == Some(from)) {
-                let to = if merged { self.folder_place(i, Some(&name)) } else { i };
-                let at = self.move_page_to(i, to).unwrap_or(i);
-                if let Some(p) = self.pages.get_mut(at) {
+            while let Some(i) = work.pages.iter().position(|p| p.folder.as_deref() == Some(from)) {
+                let at = if merged {
+                    let to = work.folder_place(i, Some(&name));
+                    work.check_page_move(i, to)?;
+                    work.move_page_to(i, to)?
+                } else {
+                    i
+                };
+                if let Some(p) = work.pages.get_mut(at) {
                     p.folder = Some(name.clone());
                 }
                 pages += 1;
             }
+            *self = work;
         }
         Ok(FolderRenamed { pages, name, merged })
     }
@@ -2767,6 +2825,10 @@ impl Project {
 /// Why the cover page is not put in a folder or moved by a drag.
 pub const COVER_STAYS: &str = "the cover page stays first and outside every folder";
 
+/// The heading a table of contents grouped by page folder lists the sheets after the pages
+/// under (reports, panel layouts, networks); no folder may have this name ([`folder_name`]).
+pub const OTHER_SHEETS: &str = "Other sheets";
+
 /// What [`Project::rename_page_folder`] did: how many pages it changed, the folder's name
 /// now, and whether that was another folder's name, so the two became one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2792,6 +2854,11 @@ pub fn folder_name(name: &str) -> crate::Result<String> {
         return Err(crate::Error::Invalid(
             "a folder name cannot hold \"/\" or \"\\\" (they are kept for folders inside folders)".into(),
         ));
+    }
+    if name.to_lowercase() == OTHER_SHEETS.to_lowercase() {
+        return Err(crate::Error::Invalid(format!(
+            "\"{OTHER_SHEETS}\" is not a folder name: the table of contents lists the sheets after the pages under it"
+        )));
     }
     Ok(name.to_owned())
 }
@@ -2867,6 +2934,13 @@ mod tests {
         p.pages.iter().map(|pg| (pg.id.clone(), pg.folder.clone())).collect()
     }
 
+    fn numbered(p: &Project) -> Vec<(String, String, Option<String>)> {
+        p.pages
+            .iter()
+            .map(|pg| (pg.id.clone(), pg.number.clone(), pg.folder.clone()))
+            .collect()
+    }
+
     /// Folder names are trimmed and refused when blank, with a control character or with a
     /// slash or backslash; letter case aside a name is the folder that already has it (#2033).
     #[test]
@@ -2916,6 +2990,66 @@ mod tests {
         Ok(())
     }
 
+    /// Letter case aside, folder names with letters outside ASCII are the same folder too
+    /// (#2033).
+    #[test]
+    fn non_ascii_folder_names_match_without_letter_case() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("Æbler"), None, Some("Øst"), None]);
+        assert!(p.set_page_folder(1, Some("æBLER"))?);
+        assert_eq!(p.pages[1].folder.as_deref(), Some("Æbler"));
+        assert_eq!(p.move_page_to_folder(3, Some("ØST"))?, Some(3));
+        assert_eq!(p.pages[3].folder.as_deref(), Some("Øst"));
+        let renamed = p.rename_page_folder("Øst", "ÆBLER")?;
+        assert!(renamed.merged && renamed.name == "Æbler", "{renamed:?}");
+        assert_eq!(p.page_folders(), ["Æbler"]);
+        assert_eq!(p.move_page_to_folder(0, Some("æbler"))?, None, "already there");
+        Ok(())
+    }
+
+    /// A page put in the folder it is in already (letter case aside) stays where it is, with
+    /// its number (#2033).
+    #[test]
+    fn a_page_put_in_its_own_folder_stays() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("Power"), Some("Power"), None]);
+        let before = numbered(&p);
+        assert_eq!(p.move_page_to_folder(0, Some(" power "))?, None);
+        assert_eq!(p.move_page_to_folder(2, None)?, None);
+        assert_eq!(numbered(&p), before);
+        Ok(())
+    }
+
+    /// A folder change or a merge that would move a page past the cover page, and so give it
+    /// another number, is refused with nothing changed, wherever the cover page is (#2033).
+    #[test]
+    fn nothing_moves_past_the_cover_page() -> crate::Result<()> {
+        let mut p = folder_project(&[Some("A"), None, None, Some("B")]);
+        p.pages[1].cover = true;
+        let before = numbered(&p);
+        let Err(e) = p.move_page_to_folder(2, Some("A")) else {
+            unreachable!("p3 would go past the cover")
+        };
+        assert_eq!(e.to_string(), COVER_STAYS);
+        assert!(p.check_page_move(3, 0).is_err());
+        assert!(p.check_page_move(1, 2).is_err(), "the cover itself is not moved");
+        assert!(p.check_page_move(3, 2).is_ok());
+        assert!(p.rename_page_folder("B", "a").is_err());
+        assert_eq!(numbered(&p), before);
+        Ok(())
+    }
+
+    /// "Other sheets" is the contents' heading for the sheets after the pages, so no folder
+    /// has that name (#2033).
+    #[test]
+    fn other_sheets_is_no_folder_name() {
+        for name in [OTHER_SHEETS, " other SHEETS "] {
+            let Err(e) = folder_name(name) else {
+                unreachable!("refused")
+            };
+            assert!(e.to_string().contains(OTHER_SHEETS), "{e}");
+        }
+        assert!(folder_name("Other sheets 2").is_ok());
+    }
+
     /// A page joining a folder goes directly after the folder's last page, a page leaving one
     /// from its middle goes after it, and a merge puts the pages after the other folder's, the
     /// numbers staying in their places (#2033).
@@ -2930,8 +3064,8 @@ mod tests {
         assert_eq!(p.folder_place(0, None), 3);
         // A folder no other page has: the page stays.
         assert_eq!(p.folder_place(1, Some("C")), 1);
-        let at = p.move_page_to(1, 3);
-        assert_eq!(at, Some(3));
+        let at = p.move_page_to(1, 3)?;
+        assert_eq!(at, 3);
         let numbers: Vec<&str> = p.pages.iter().map(|pg| pg.number.as_str()).collect();
         assert_eq!(numbers, ["1", "2", "3", "4", "5"], "the numbers stay in their places");
         let ids: Vec<&str> = p.pages.iter().map(|pg| pg.id.as_str()).collect();

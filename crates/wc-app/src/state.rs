@@ -4103,8 +4103,14 @@ impl Open {
             None => None,
         };
         // The cover page is not dragged, put in a folder or given another page's place.
-        if folder.is_some() && (self.project.pages[page].cover || (to != page && self.project.pages[to].cover)) {
+        if folder.is_some() && self.project.pages[page].cover {
             return Err(capital(wc_core::COVER_STAYS));
+        }
+        // Nor does a folder move past it give it another number.
+        if folder.is_some() {
+            self.project
+                .check_page_move(page, to)
+                .map_err(|e| capital(&e.to_string()))?;
         }
         let refolder = folder
             .as_ref()
@@ -4119,6 +4125,7 @@ impl Open {
             }
         }
         self.checkpoint();
+        // Checked above: both indexes are pages and the move passes no cover page.
         let at = self.project.move_page_to(page, to).unwrap_or(page);
         // Checked above: the name is valid and the page is not the cover.
         if let Some(folder) = folder {

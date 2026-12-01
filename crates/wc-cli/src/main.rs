@@ -4137,18 +4137,14 @@ fn run(mut cli: Cli) -> Res<()> {
                     if folder.is_some_and(|f| f.trim().is_empty()) {
                         return Err("a folder needs a name; use --off to take the page out of its folder".into());
                     }
-                    let name = folder
-                        .map(wc_core::folder_name)
-                        .transpose()
-                        .map_err(|e| e.to_string())?;
-                    let name = name.map(|n| p.folder_spelling(&n, None));
-                    if p.pages.get(i).is_some_and(|pg| pg.cover) && name.is_some() {
-                        return Err(wc_core::COVER_STAYS.into());
-                    }
                     // The page goes next to the folder's other pages, so a folder stays together.
-                    let to = p.folder_place(i, name.as_deref());
-                    let at = p.move_page_to(i, to).unwrap_or(i);
-                    p.set_page_folder(at, name.as_deref()).map_err(|e| e.to_string())?;
+                    if p.move_page_to_folder(i, folder).map_err(|e| e.to_string())?.is_none() {
+                        match p.pages.get(i).and_then(|pg| pg.folder.as_deref()) {
+                            Some(f) => println!("page {id} is already in folder {f}; nothing changed"),
+                            None => println!("page {id} is in no folder; nothing changed"),
+                        }
+                        return Ok(());
+                    }
                 }
                 PageCmd::FolderRename { from, to } => {
                     if !p.pages.iter().any(|pg| pg.folder.as_deref() == Some(from.as_str())) {
@@ -10053,6 +10049,28 @@ mod tests {
                 .contains("cover")
         );
         assert_eq!(order(&dir)[3], row("b", "14", None));
+    }
+
+    /// `page folder` with the folder the page is in already (letter case aside) changes
+    /// nothing: the page keeps its place and number (#2033).
+    #[test]
+    fn page_folder_with_the_page_s_own_folder_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        for (id, n) in [("a", "11"), ("b", "12"), ("c", "13")] {
+            cli(&dir, &["page", "add", id, "--number", n, "--title", id]).unwrap();
+            cli(&dir, &["page", "folder", id, "Power"]).unwrap();
+        }
+        let before = load(&dir).unwrap().pages;
+        cli(&dir, &["page", "folder", "a", "power"]).unwrap();
+        cli(&dir, &["page", "folder", "b", "Power"]).unwrap();
+        let after = load(&dir).unwrap().pages;
+        let numbered = |pages: &[Page]| -> Vec<(String, String)> {
+            pages.iter().map(|p| (p.id.clone(), p.number.clone())).collect()
+        };
+        assert_eq!(numbered(&after), numbered(&before));
+        assert_eq!(after.iter().filter(|p| p.folder.as_deref() == Some("Power")).count(), 3);
     }
 
     #[test]

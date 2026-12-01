@@ -5091,6 +5091,53 @@ fn a_contents_without_folders_prints_as_before() {
 const GOLD_CSV: &str = "93:e4b377b5becb545d";
 const GOLD_PDF: &str = "41960:2bfef254d433e880";
 
+/// A contents with a report layout of its own and a sheet after the pages (a parts list), in a
+/// project without page folders, prints exactly as before folders came (#2033).
+#[test]
+fn a_contents_with_a_layout_and_other_sheets_prints_as_before() {
+    let project = contents_project(false);
+    let symbols = BTreeMap::new();
+    let parts = BTreeMap::new();
+    let inputs = wc_report::Inputs {
+        project: &project,
+        symbols: &symbols,
+        parts: &parts,
+    };
+    let layout = wc_core::report_layout::ReportLayout {
+        title: Some("Sheets".into()),
+        sort: vec!["Title".into()],
+        ..Default::default()
+    };
+    let table = wc_report::contents(&inputs).with_layout(&layout);
+    let parts_list = wc_report::Table {
+        title: "Parts list".into(),
+        columns: vec!["Part".into()],
+        ..Default::default()
+    };
+    let opts = Options {
+        reports: vec![table, parts_list],
+        ..Default::default()
+    };
+    // The contents as printed: with the row for the parts list after the pages.
+    let (listed, _) = list_extra_sheets(
+        opts.reports.iter().map(std::borrow::Cow::Borrowed).collect(),
+        &opts,
+        40,
+        20,
+        |_| true,
+    );
+    let csv: String = listed.iter().map(|t| t.to_csv()).collect();
+    let (pdf, _) = export(&project, &symbols, &opts);
+    assert_eq!(
+        (fingerprint(csv.as_bytes()), fingerprint(&pdf)),
+        (GOLD_SHEETS_CSV.to_owned(), GOLD_SHEETS_PDF.to_owned())
+    );
+}
+// What the code on main (54c0e8d, before page folders) gives for the same project with this
+// same test.
+const GOLD_SHEETS_CSV: &str = "TBD";
+const GOLD_SHEETS_PDF: &str = "TBD";
+
 /// With page folders the contents gets one heading per folder with its pages under it, the
 /// pages without a folder first and bare; the sheets after the pages under a heading of their
 /// own (#2033).

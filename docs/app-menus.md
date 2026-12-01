@@ -91,10 +91,10 @@ the schematic behind it.
 - ---
 - **Move page up**: swap this page's number with the one before.
 - **Move page down**: swap this page's number with the one after.
-- **New folder...**: put this page in a new folder (book) of the Pages panel; the page stays where it is. A name another folder has, letter case aside, is that folder.
-- **Move to folder**: put this page in one of the folders, or out of every folder (a blank name). It moves directly after the folder's last page, so a folder's pages stay together; the numbers stay in their places, as with Move page up / down. One undo step.
+- **New folder...**: put this page in a new folder (book) of the Pages panel; the page stays where it is. A name another folder has, letter case aside, is that folder: the page joins it and moves directly after that folder's pages, as with Move to folder.
+- **Move to folder**: put this page in one of the folders, or take it out of its folder with **No folder**. It moves directly after the folder's last page (leaving a folder from its middle: after that folder's pages), so a folder's pages stay together; the numbers stay in their places, as with Move page up / down. One undo step.
 - **Rename folder...**: rename the folder this page is in, on every page in it. A name another folder has merges the two (the pages go after that folder's pages) and the status line says "Merged into folder X".
-- Folder names are trimmed; a blank name, a line break or another control character, and `/` or `\` (kept for folders inside folders later) are refused with the reason. The cover page stays outside every folder.
+- Folder names are trimmed; a blank name, a line break or another control character, `/` or `\` (kept for folders inside folders later), and `Other sheets` (the table of contents' heading for the sheets after the pages) are refused with the reason. Letter case aside a name is the folder that has it, also for letters such as Æ/æ and Ø/ø. The cover page stays outside every folder, and a folder change (menu or drag) or a merge that would move a page past the cover page, and so give the cover another number, is refused.
 - ---
 - **Previous page**: open the page before this one.
 - **Next page**: open the page after this one.

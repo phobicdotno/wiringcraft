@@ -11318,6 +11318,30 @@ mod nudge_tests {
         }
     }
 
+    /// A cover page in the middle of the pages keeps its number: a folder move from the menu
+    /// or by a drag that would take a page past it is refused (#2033).
+    #[test]
+    fn a_folder_move_past_a_cover_page_in_the_middle_is_refused() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        while app.open.as_ref().unwrap().project.pages.len() < 4 {
+            app.open.as_mut().unwrap().add_page();
+        }
+        let o = app.open.as_mut().unwrap();
+        let was: Vec<String> = o.project.pages.iter().map(|p| p.id.clone()).collect();
+        page_folder_ok(o, &was[0], None, true, "Power").unwrap();
+        assert!(o.project.set_cover(1, true).is_some());
+        let project = o.project.clone();
+        let err = page_folder_ok(o, &was[3], None, false, "Power").unwrap_err();
+        assert!(err.contains("cover page"), "{err}");
+        assert_eq!(o.project, project, "nothing moved");
+        app.ed.page_drop = panels::drop_page(&project, &was[3], panels::DropOn::Folder("Power"));
+        assert!(app.ed.page_drop.is_some());
+        app.apply_page_drop();
+        assert!(app.ed.message.contains("cover page"), "{}", app.ed.message);
+        assert_eq!(app.open.as_ref().unwrap().project, project, "nothing moved");
+    }
+
     #[test]
     fn renumber_pages_numbers_the_pages_again_in_one_undo_step() {
         let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
