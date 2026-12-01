@@ -120,11 +120,14 @@ their groups are:
   Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
   for a page number or a part of a page title and opens the page with that number, else the
   first page whose title holds the text (case does not matter). **Zoom to area** fits the view
-  to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
-  Escape. **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
-  vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
+  to a rectangle dragged on the page (where the button is let go is its far corner); **Pan**
+  makes a left-button drag move the view until Escape. Both work in the panel layout view
+  too, and while either is on a left click only zooms or pans: it picks or moves nothing and
+  opens no cross-reference or comment. **Orthomode** keeps lines, polylines and dimensions
+  drawn on the canvas horizontal or vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
   midpoint or circle centre nearby, marked with a small square. **Line weights** off draws
-  every line of the page thin on the canvas (exports are not changed). **Snap**, **Orthomode**,
+  every line of the page thin on the canvas, and the device outlines and wire routes of
+  the panel layout view (exports are not changed). **Snap**, **Orthomode**,
   **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set
   in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles

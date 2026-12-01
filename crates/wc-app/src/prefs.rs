@@ -341,8 +341,12 @@ pub fn assistant_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The largest snap step (mm) taken from prefs.toml.
-const MAX_SNAP: f64 = 100.0;
+/// The largest snap step (mm) taken from prefs.toml or the Parameters dialog.
+pub const MAX_SNAP: f64 = 100.0;
+
+/// The smallest snap step (mm) the Parameters dialog's field drags or types down to. A smaller
+/// step above 0 from prefs.toml is still valid ([`valid_snap`]) and is shown as it is.
+pub const MIN_TYPED_SNAP: f64 = 0.001;
 
 /// The smallest and largest grid spacing (mm) taken from prefs.toml or the Parameters dialog.
 pub const GRID_LIMITS: (f64, f64) = (0.5, 100.0);

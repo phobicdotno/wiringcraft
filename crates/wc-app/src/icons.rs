@@ -2,7 +2,7 @@
 
 use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
     NewProject,
     Open,
@@ -46,6 +46,12 @@ pub enum Icon {
     ZoomIn,
     ZoomOut,
     ZoomFit,
+    /// View > Zoom to area: a rectangle's corners and a magnifier.
+    ZoomArea,
+    /// View > Pan: arrows four ways.
+    Pan,
+    /// View > Snap: a magnet by grid points.
+    Snap,
     Grid,
     Layers,
     Library,
@@ -474,6 +480,40 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32, accent: Color32) {
                     eframe::egui::StrokeKind::Inside,
                 );
             }
+        }
+        Icon::ZoomArea => {
+            // A dragged rectangle (its corners) with a magnifier over its far corner.
+            for (x, y, dx, dy) in [(3.0, 3.0, 1.0, 1.0), (15.0, 3.0, -1.0, 1.0), (3.0, 13.0, 1.0, -1.0)] {
+                aline((x, y), (x + 3.5 * dx, y));
+                aline((x, y), (x, y + 3.5 * dy));
+            }
+            arc(14.5, 14.5, 4.5, 0.0, 360.0);
+            line((17.8, 17.8), (21.5, 21.5));
+        }
+        Icon::Pan => {
+            // Four arrows out from the middle: the view moves any way.
+            line((12.0, 3.0), (12.0, 21.0));
+            line((3.0, 12.0), (21.0, 12.0));
+            for tip in [
+                [(9.5, 5.5), (12.0, 3.0), (14.5, 5.5)],
+                [(9.5, 18.5), (12.0, 21.0), (14.5, 18.5)],
+                [(5.5, 9.5), (3.0, 12.0), (5.5, 14.5)],
+                [(18.5, 9.5), (21.0, 12.0), (18.5, 14.5)],
+            ] {
+                poly(&tip, false);
+            }
+            p.circle_filled(at(12.0, 12.0), 1.8 * s, accent);
+        }
+        Icon::Snap => {
+            // A horseshoe magnet, its poles picked out, pulling a grid point.
+            line((5.0, 4.0), (5.0, 12.0));
+            line((15.0, 4.0), (15.0, 12.0));
+            arc(10.0, 12.0, 5.0, 0.0, 180.0);
+            aline((5.0, 4.5), (5.0, 7.0));
+            aline((15.0, 4.5), (15.0, 7.0));
+            p.circle_filled(at(20.0, 20.0), 1.6 * s, accent);
+            p.circle_filled(at(14.0, 20.0), 1.1 * s, c);
+            p.circle_filled(at(20.0, 14.0), 1.1 * s, c);
         }
         Icon::Grid => {
             for i in 0..4 {
