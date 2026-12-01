@@ -36,6 +36,8 @@ rfd = "0.15"
 log = "0.4"
 # The user's real home and Documents folders (moved by OneDrive, localized on Linux).
 dirs = "6"
+# File > Archive project and Unarchive (project_zip.rs).
+zip.workspace = true
 
 # macOS: turn off winit's default application menu, whose Quit skips the unsaved question
 # (main.rs `quit_through_exit`). The same winit eframe uses.
@@ -44,7 +46,6 @@ winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
-zip.workspace = true
 # A SolidWorks Electrical project database for the import tests.
 rusqlite.workspace = true
 

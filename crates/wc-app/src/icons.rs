@@ -10,6 +10,10 @@ pub enum Icon {
     Exit,
     Properties,
     Save,
+    /// A box with a zip down its front: Archive project.
+    Archive,
+    /// An open box with an arrow out of it: Unarchive.
+    Unarchive,
     Undo,
     Redo,
     Select,
@@ -120,6 +124,32 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32, accent: Color32) {
                 thin,
                 eframe::egui::StrokeKind::Inside,
             );
+        }
+        Icon::Archive => {
+            // A box with its lid, a zip down the front.
+            poly(&[(3.0, 5.0), (21.0, 5.0), (21.0, 9.0), (3.0, 9.0)], true);
+            poly(&[(4.5, 9.0), (4.5, 20.0), (19.5, 20.0), (19.5, 9.0)], false);
+            aline((12.0, 5.0), (12.0, 17.0));
+            for y in [7.0, 10.0, 13.0] {
+                aline((10.5, y), (13.5, y));
+            }
+        }
+        Icon::Unarchive => {
+            // An open box, an arrow coming up out of it.
+            poly(
+                &[
+                    (3.0, 11.0),
+                    (4.5, 11.0),
+                    (4.5, 20.0),
+                    (19.5, 20.0),
+                    (19.5, 11.0),
+                    (21.0, 11.0),
+                ],
+                false,
+            );
+            aline((12.0, 17.0), (12.0, 3.5));
+            aline((12.0, 3.5), (8.5, 7.0));
+            aline((12.0, 3.5), (15.5, 7.0));
         }
         Icon::Undo | Icon::Redo => {
             let flip = if icon == Icon::Redo { -1.0 } else { 1.0 };
