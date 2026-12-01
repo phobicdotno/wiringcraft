@@ -8212,7 +8212,13 @@ fn only_uncopied(sel: &[Selection]) -> bool {
 /// OK in the folder dialog: rename folder `rename`, or put the page with id `id` in folder
 /// `name` (out of every folder when blank, unless `new` asks for a new folder). Returns the
 /// page's index when it moved.
-fn page_folder_ok(o: &mut Open, id: &str, rename: Option<&str>, new: bool, name: &str) -> Result<Option<usize>, String> {
+fn page_folder_ok(
+    o: &mut Open,
+    id: &str,
+    rename: Option<&str>,
+    new: bool,
+    name: &str,
+) -> Result<Option<usize>, String> {
     if let Some(from) = rename {
         return o.rename_page_folder(from, name).map(|_| None);
     }
@@ -11152,9 +11158,25 @@ mod nudge_tests {
         while app.open.as_ref().unwrap().project.pages.len() < 4 {
             app.open.as_mut().unwrap().add_page();
         }
-        let ids = |app: &App| -> Vec<String> { app.open.as_ref().unwrap().project.pages.iter().map(|p| p.id.clone()).collect() };
+        let ids = |app: &App| -> Vec<String> {
+            app.open
+                .as_ref()
+                .unwrap()
+                .project
+                .pages
+                .iter()
+                .map(|p| p.id.clone())
+                .collect()
+        };
         let numbers = |app: &App| -> Vec<String> {
-            app.open.as_ref().unwrap().project.pages.iter().map(|p| p.number.clone()).collect()
+            app.open
+                .as_ref()
+                .unwrap()
+                .project
+                .pages
+                .iter()
+                .map(|p| p.number.clone())
+                .collect()
         };
         let before = app.open.as_ref().unwrap().project.clone();
         let (was, nums) = (ids(&app), numbers(&app));
@@ -11163,7 +11185,10 @@ mod nudge_tests {
         app.ed.page = 0;
         app.ed.page_drop = panels::drop_page(&before, &was[0], panels::DropOn::Page(2));
         app.apply_page_drop();
-        assert_eq!(ids(&app), [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]);
+        assert_eq!(
+            ids(&app),
+            [was[1].clone(), was[2].clone(), was[0].clone(), was[3].clone()]
+        );
         assert_eq!(numbers(&app), nums, "the numbers stay in their places");
         assert_eq!(app.ed.page, 2, "the dragged page stays shown");
         assert!(app.open.as_mut().unwrap().undo());
@@ -11174,7 +11199,10 @@ mod nudge_tests {
         app.run(Action::NewPageFolder);
         assert!(matches!(app.dialog, Some(Dialog::PageFolder { new: true, .. })));
         let o = app.open.as_mut().unwrap();
-        assert!(page_folder_ok(o, &was[1], None, true, " ").is_err(), "a new folder needs a name");
+        assert!(
+            page_folder_ok(o, &was[1], None, true, " ").is_err(),
+            "a new folder needs a name"
+        );
         page_folder_ok(o, &was[1], None, true, "Motors").unwrap();
         assert_eq!(o.project.pages[1].folder.as_deref(), Some("Motors"));
         assert_eq!(

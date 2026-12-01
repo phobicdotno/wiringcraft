@@ -2717,7 +2717,12 @@ mod tests {
     #[test]
     fn page_folders_come_in_page_order_and_rename_on_every_page() -> crate::Result<()> {
         let mut p = Project::new("t");
-        for (n, folder) in [("1", None), ("2", Some("Power")), ("3", Some("Controls")), ("4", Some("Power"))] {
+        for (n, folder) in [
+            ("1", None),
+            ("2", Some("Power")),
+            ("3", Some("Controls")),
+            ("4", Some("Power")),
+        ] {
             let mut page = Page::new(format!("p{n}"), n, "");
             page.folder = folder.map(str::to_owned);
             p.pages.push(page);

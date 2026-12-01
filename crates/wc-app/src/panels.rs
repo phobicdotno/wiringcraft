@@ -549,7 +549,8 @@ fn page_row(
         }
         if r.dnd_hover_payload::<PageDrag>().is_some() {
             let t = Theme::of(ui.ctx());
-            ui.painter().hline(r.rect.x_range(), r.rect.top(), egui::Stroke::new(2.0_f32, t.accent));
+            ui.painter()
+                .hline(r.rect.x_range(), r.rect.top(), egui::Stroke::new(2.0_f32, t.accent));
         }
         let r = match ed.held_by.get(&p.id) {
             Some(name) => r.on_hover_text(format!("Open by {name}: read-only for you")),
