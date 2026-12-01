@@ -15,7 +15,7 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open folder…** and
+With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog) and
 up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 

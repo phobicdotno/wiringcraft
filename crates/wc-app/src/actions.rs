@@ -284,7 +284,12 @@ impl Action {
                 Icon::NewProject,
                 "Ctrl+N",
             ),
-            Action::Open => i("Open", "Open a project folder", Icon::Open, "Ctrl+O"),
+            Action::Open => i(
+                "Open",
+                "Open a WiringCraft project (its project.toml), a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, .zip)",
+                Icon::Open,
+                "Ctrl+O",
+            ),
             Action::OpenArchive => i(
                 "Open archive",
                 "Open a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, or a zip of it) as a new project next to the file",

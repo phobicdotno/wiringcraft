@@ -1067,10 +1067,14 @@ impl App {
             title: String::new(),
             after_open: None,
         };
-        // A project file given on the command line is opened as File > Open archive opens it,
-        // with the most recent project open meanwhile (#1966).
+        // A file given on the command line is opened as File > Open opens it when picked
+        // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
+        // [`App::open_picked`] once the most recent project is open (#1966).
         let (dir, archive) = match dir {
-            Some(f) if f.is_file() => (None, Some(f)),
+            Some(f) if f.is_file() => match open_target(&f) {
+                OpenTarget::Project(d) => (Some(d), None),
+                _ => (None, Some(f)),
+            },
             d => (d, None),
         };
         let dir = dir.or_else(|| prefs.recent.first().cloned());
@@ -1080,7 +1084,7 @@ impl App {
         app.chrome = chrome::ChromeState::with_ribbon_tab(prefs.ribbon_tab);
         app.prefs = prefs;
         if let Some(f) = archive {
-            app.open_archive(&f);
+            app.open_picked(&f);
         }
         app
     }
@@ -1217,29 +1221,21 @@ impl App {
             return;
         }
         if let Pending::Open = p {
+            // Next to the open project, so its siblings show; else the usual projects folder.
             let start = self
                 .open
                 .as_ref()
-                .map(|o| o.dir.display().to_string())
-                .unwrap_or_default();
-            match pick_folder("Open project", &start) {
-                Picked::Path(d) if d.join(wc_core::store::PROJECT_FILE).is_file() => {
-                    let mut prefs = std::mem::take(&mut self.prefs);
-                    self.open_dir(&d, &mut prefs);
-                    self.prefs = prefs;
-                }
-                Picked::Path(d) => {
-                    let why = format!(
-                        "{} has no {}: pick the project's own folder.",
-                        d.display(),
-                        wc_core::store::PROJECT_FILE
-                    );
-                    let field = prefs::FolderField::typed(d.display().to_string());
-                    self.dialog = Some(Dialog::OpenPath(field, Some(why)));
-                }
-                // Without a picker the folder can still be typed, or picked from the recent ones.
+                .and_then(|o| o.dir.parent())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(prefs::projects_dir);
+            match pick_open_project(&start) {
+                Picked::Path(f) => self.open_picked(&f),
+                // Without a picker the folder or file can still be typed, or picked from the
+                // recent ones.
                 Picked::Failed(e) | Picked::Unsure(e) => {
-                    self.dialog = Some(Dialog::OpenPath(prefs::FolderField::typed(start), Some(e)));
+                    let field = prefs::FolderField::typed(start.display().to_string());
+                    let why = format!("{e} Type the project folder or the file instead.");
+                    self.dialog = Some(Dialog::OpenPath(field, Some(why)));
                 }
                 Picked::Cancelled => {}
             }
@@ -1500,8 +1496,21 @@ impl App {
         }
     }
 
-    /// File > Open archive with the file picked (or typed in the Open form, or given on the
-    /// command line): which import it takes is told from the file ([`imports::archive_kind`]),
+    /// File > Open with the file picked in its file dialog, as [`open_target`] tells (#2054).
+    fn open_picked(&mut self, picked: &Path) {
+        match open_target(picked) {
+            OpenTarget::Project(dir) => {
+                let mut prefs = std::mem::take(&mut self.prefs);
+                self.open_dir(&dir, &mut prefs);
+                self.prefs = prefs;
+            }
+            OpenTarget::Archive(file) => self.open_archive(&file),
+            OpenTarget::Refused(why) => self.dialog = Some(Dialog::Message(why)),
+        }
+    }
+
+    /// File > Open archive with the file picked (or another tool's project file picked in
+    /// File > Open, typed in the Open form, or given on the command line): which import it takes is told from the file ([`imports::archive_kind`]),
     /// then that import's options dialog asks as File > Import does. Nothing is made yet.
     fn open_archive(&mut self, file: &Path) {
         if let Some(why) = self.import_refused() {
@@ -3619,8 +3628,10 @@ impl App {
                             match path.path() {
                                 Ok(p) => {
                                     then = Some(Box::new(move |app: &mut App| {
+                                        // A typed file goes where the same file picked in
+                                        // File > Open's dialog goes ([`open_target`], #2054).
                                         if p.is_file() {
-                                            app.open_archive(&p);
+                                            app.open_picked(&p);
                                             return;
                                         }
                                         let mut prefs = std::mem::take(&mut app.prefs);
@@ -5952,6 +5963,87 @@ fn pick_save(title: &str, dir: &Path, name: &str, filter: Option<(&str, &[&str])
 /// Blocks the window while open, like any modal dialog.
 fn pick_open(title: &str, dir: &Path, filter: (&str, &[&str])) -> Picked {
     let mut dialog = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1);
+    if let Some(d) = nearest_dir(dir) {
+        dialog = dialog.set_directory(d);
+    }
+    applog::take_picker_errors();
+    let shown = std::time::Instant::now();
+    let r = dialog.pick_file();
+    picker_outcome(r, shown.elapsed(), &applog::take_picker_errors())
+}
+
+/// File > Open's file dialog title (#2054).
+const OPEN_TITLE: &str = "Open a WiringCraft project or another tool's project file";
+
+/// File > Open's file type filters, in the order the dialog lists them: the first combines
+/// the others (#2054). A project is picked by its `project.toml`; filters go by extension, so
+/// any `.toml` shows and [`open_target`] refuses one with another name.
+const OPEN_FILTERS: &[(&str, &[&str])] = &[
+    ("All openable files", &["toml", "tewzip", "elk", "zip"]),
+    ("WiringCraft project (project.toml)", &["toml"]),
+    ("SolidWorks Electrical archive (*.tewzip)", &["tewzip"]),
+    ("EPLAN project (*.elk, *.zip)", &["elk", "zip"]),
+];
+
+/// What File > Open does with what was picked in its file dialog ([`open_target`]).
+#[derive(Debug, Clone, PartialEq)]
+enum OpenTarget {
+    /// The project in this folder: its `project.toml` was picked.
+    Project(PathBuf),
+    /// Another tool's project file, opened as File > Open archive does ([`App::open_archive`]).
+    Archive(PathBuf),
+    /// Not a file File > Open takes; the message lists the types it does.
+    Refused(String),
+}
+
+/// What File > Open does with `picked` (#2054): a `project.toml` opens its folder, a
+/// SolidWorks Electrical or EPLAN project file goes to File > Open archive (which tells an
+/// EPLAN zip from another zip), and anything else is refused with the types listed. A folder
+/// holding a `project.toml` (some pickers may hand one back) opens as before.
+fn open_target(picked: &Path) -> OpenTarget {
+    let project = wc_core::store::PROJECT_FILE;
+    if picked.is_dir() && picked.join(project).is_file() {
+        return OpenTarget::Project(picked.to_path_buf());
+    }
+    let name = picked
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.eq_ignore_ascii_case(project) {
+        let dir = picked.parent().map(Path::to_path_buf).unwrap_or_default();
+        return OpenTarget::Project(dir);
+    }
+    let ext = picked
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "tewzip" | "elk" | "zip") {
+        return OpenTarget::Archive(picked.to_path_buf());
+    }
+    OpenTarget::Refused(format!(
+        "{} is not a file WiringCraft opens. File > Open takes a WiringCraft project (the {project} in its folder), \
+         a SolidWorks Electrical archive (.tewzip) or an EPLAN project (.elk, .zip).",
+        picked.display()
+    ))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What the next File > Open file dialog gives in a test, instead of showing the system's.
+    static PICKED_OPEN: std::cell::Cell<Option<Picked>> = const { std::cell::Cell::new(None) };
+}
+
+/// File > Open's file dialog ([`OPEN_TITLE`], [`OPEN_FILTERS`]), in `dir` or its nearest
+/// existing folder. Blocks the window while open, like any modal dialog.
+fn pick_open_project(dir: &Path) -> Picked {
+    #[cfg(test)]
+    if let Some(p) = PICKED_OPEN.take() {
+        return p;
+    }
+    let mut dialog = rfd::FileDialog::new().set_title(OPEN_TITLE);
+    for (label, extensions) in OPEN_FILTERS {
+        dialog = dialog.add_filter(*label, extensions);
+    }
     if let Some(d) = nearest_dir(dir) {
         dialog = dialog.set_directory(d);
     }
@@ -8349,7 +8441,7 @@ fn welcome(
                             *start = Some(Action::NewProject);
                         }
                         if ui
-                            .add(egui::Button::new("Open folder…").min_size(Vec2::new(114.0, 30.0)))
+                            .add(egui::Button::new("Open…").min_size(Vec2::new(114.0, 30.0)))
                             .clicked()
                         {
                             *start = Some(Action::Open);
@@ -10395,7 +10487,7 @@ mod nudge_tests {
         let sent = click_button(&mut app, &ctx, "Don't save");
         assert!(app.open.is_none(), "Don't save closes the project");
         assert!(!sent.contains(&egui::ViewportCommand::Close), "the window stays open");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
     }
 
     /// File > Close project without unsaved changes closes at once and shows the start screen;
@@ -10410,7 +10502,7 @@ mod nudge_tests {
         assert!(app.open.is_none(), "closed");
         assert!(app.dialog.is_none(), "nothing asked");
         assert!(app.find.is_none(), "the find window went with the project");
-        assert!(painted(&mut app, &ctx, "Open folder…"), "the start screen shows");
+        assert!(painted(&mut app, &ctx, "Open…"), "the start screen shows");
         // With no project open the project's own commands do nothing.
         for a in [Action::Save, Action::AddPage, Action::CloseProject, Action::ExportPdf] {
             app.run(a);
@@ -10815,9 +10907,9 @@ mod nudge_tests {
         app_frame(&mut app, &ctx, Vec::new(), false);
         assert!(matches!(app.pending, Some(Pending::Open)), "then asks for the folder");
         assert!(app.open.as_ref().unwrap().dirty, "with the typed value entered");
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and cancelled");
     }
 
@@ -12081,9 +12173,9 @@ mod nudge_tests {
         assert!(matches!(app.pending, Some(Pending::Open)));
         assert!(!app.fetch_may_open(), "the Open asks first");
         // The file dialog ran, or was cancelled: the pending Open is gone.
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app.ask_pending();
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.fetch_may_open(), "the fetch is taken up again");
     }
 
@@ -12113,9 +12205,9 @@ mod nudge_tests {
         });
         app.run(Action::Open);
         assert!(matches!(app.pending, Some(Pending::Open)));
-        PICKED_FOLDER.set(Some(Picked::Cancelled));
+        PICKED_OPEN.set(Some(Picked::Cancelled));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and cancelled");
         assert!(app.fetch.is_some(), "the fetch waited");
         assert_eq!(
@@ -12156,9 +12248,9 @@ mod nudge_tests {
         });
         app.run(Action::Open);
         assert!(matches!(app.pending, Some(Pending::Open)));
-        PICKED_FOLDER.set(Some(Picked::Path(picked.clone())));
+        PICKED_OPEN.set(Some(Picked::Path(picked.join(wc_core::store::PROJECT_FILE))));
         app_frame(&mut app, &ctx, Vec::new(), false);
-        assert!(PICKED_FOLDER.take().is_none(), "the folder picker was shown");
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
         assert!(app.pending.is_none(), "and answered");
         assert!(app.fetch.is_some(), "the fetch waited");
         assert_eq!(app.open.as_ref().unwrap().dir, picked, "the picked project is open");
@@ -12177,6 +12269,94 @@ mod nudge_tests {
             "the fetched project is in the recent ones"
         );
         assert!(new_dir.join(".git").is_dir(), "its first version is recorded");
+    }
+
+    /// File > Open's file dialog lists the types it opens, "All openable files" first, under a
+    /// title that says what it opens (#2054).
+    #[test]
+    fn the_open_dialog_lists_the_file_types_it_opens() {
+        let labels: Vec<&str> = OPEN_FILTERS.iter().map(|(l, _)| *l).collect();
+        assert_eq!(
+            labels,
+            [
+                "All openable files",
+                "WiringCraft project (project.toml)",
+                "SolidWorks Electrical archive (*.tewzip)",
+                "EPLAN project (*.elk, *.zip)",
+            ]
+        );
+        let all: Vec<&str> = OPEN_FILTERS[1..].iter().flat_map(|(_, e)| e.iter().copied()).collect();
+        assert_eq!(OPEN_FILTERS[0].1, all.as_slice(), "the first combines the others");
+        assert_eq!(OPEN_TITLE, "Open a WiringCraft project or another tool's project file");
+    }
+
+    /// What File > Open does with a picked path, without a window (#2054): a project.toml
+    /// opens its folder, another tool's project file goes to Open archive, anything else is
+    /// refused with the types listed.
+    #[test]
+    fn open_tells_what_to_do_with_the_picked_file() -> std::io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let project = tmp.path().join("Panel A");
+        std::fs::create_dir(&project)?;
+        std::fs::write(project.join(wc_core::store::PROJECT_FILE), "")?;
+        assert_eq!(
+            open_target(&project.join(wc_core::store::PROJECT_FILE)),
+            OpenTarget::Project(project.clone())
+        );
+        assert_eq!(
+            open_target(&project.join("PROJECT.TOML")),
+            OpenTarget::Project(project.clone()),
+            "the name in any case"
+        );
+        assert_eq!(
+            open_target(&project),
+            OpenTarget::Project(project.clone()),
+            "a project folder"
+        );
+        for name in ["plant.tewzip", "plant.elk", "plant.zip", "PLANT.TEWZIP"] {
+            let f = tmp.path().join(name);
+            assert_eq!(open_target(&f), OpenTarget::Archive(f.clone()), "{name}");
+        }
+        for name in ["notes.txt", "Cargo.toml", "plant"] {
+            let OpenTarget::Refused(why) = open_target(&tmp.path().join(name)) else {
+                unreachable!("{name} is refused")
+            };
+            for listed in ["project.toml", ".tewzip", ".elk", ".zip", name] {
+                assert!(why.contains(listed), "{name}: {why}");
+            }
+        }
+        let empty = tmp.path().join("empty");
+        std::fs::create_dir(&empty)?;
+        assert!(
+            matches!(open_target(&empty), OpenTarget::Refused(_)),
+            "a folder without a project"
+        );
+        Ok(())
+    }
+
+    /// File > Open through its file dialog: an archive picked gets Open archive's options
+    /// dialog for a new project, an unknown file a message listing the types (#2054).
+    #[test]
+    fn open_takes_an_archive_and_refuses_another_file() {
+        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        let archive = tmp.path().join("plant.tewzip");
+        app.run(Action::Open);
+        PICKED_OPEN.set(Some(Picked::Path(archive.clone())));
+        app.ask_pending();
+        assert!(PICKED_OPEN.take().is_none(), "the Open file dialog was shown");
+        let Some(Dialog::ImportOptions { file, new_project, .. }) = &app.dialog else {
+            unreachable!("Open archive's options dialog: {:?}", app.dialog.is_some())
+        };
+        assert_eq!(file, &archive);
+        assert!(*new_project, "imported as a new project");
+        app.dialog = None;
+        app.run(Action::Open);
+        PICKED_OPEN.set(Some(Picked::Path(tmp.path().join("notes.txt"))));
+        app.ask_pending();
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        assert!(m.contains("notes.txt") && m.contains(".tewzip"), "{m}");
     }
 
     /// A close asked for while a field has the keyboard waits a frame for the typed value; a
@@ -12602,6 +12782,57 @@ mod nudge_tests {
             app_frame(&mut app, &ctx, vec![egui::Event::Text("y".into())], false);
             assert_eq!(typed_path(&app), Some("x"));
         }
+    }
+
+    /// Type `path` into the Open form (shown when no file dialog can open) and press Enter.
+    fn open_typed(app: &mut App, ctx: &egui::Context, path: &Path) {
+        theme::install_fonts(ctx);
+        app.dialog = Some(Dialog::OpenPath(
+            prefs::FolderField::typed(path.to_string_lossy()),
+            None,
+        ));
+        // A frame with the field focused, so Enter makes it lose the focus.
+        app_frame(app, ctx, Vec::new(), false);
+        app_frame(app, ctx, vec![key(Key::Enter, Modifiers::NONE)], false);
+        app_frame(app, ctx, Vec::new(), false);
+    }
+
+    /// A project.toml typed into the Open form opens its project, as when picked in File >
+    /// Open's dialog (#2054).
+    #[test]
+    fn the_open_form_opens_a_typed_project_toml() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let other = tmp.path().join("Panel B");
+        wc_core::store::create(&other, "Panel B").map_err(std::io::Error::other)?;
+        // Saved first, so no unsaved-changes question comes between.
+        let Some(open) = app.open.as_mut() else {
+            unreachable!("the test project is open")
+        };
+        open.save().map_err(std::io::Error::other)?;
+        open_typed(&mut app, &ctx, &other.join(wc_core::store::PROJECT_FILE));
+        let Some(open) = &app.open else {
+            unreachable!("a project is open")
+        };
+        assert_eq!(open.dir, other, "the typed project is open");
+        assert!(!matches!(app.dialog, Some(Dialog::Message(_))), "not refused");
+        Ok(())
+    }
+
+    /// A typed file the Open form does not take gets the message listing what it takes,
+    /// project.toml among them, as when picked in File > Open's dialog (#2054).
+    #[test]
+    fn the_open_form_lists_project_toml_for_an_unknown_typed_file() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let notes = tmp.path().join("notes.txt");
+        std::fs::write(&notes, "")?;
+        open_typed(&mut app, &ctx, &notes);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        for listed in ["notes.txt", "project.toml", ".tewzip", ".elk", ".zip"] {
+            assert!(m.contains(listed), "{listed}: {m}");
+        }
+        Ok(())
     }
 }
 
