@@ -11896,9 +11896,12 @@ mod nudge_tests {
         // would stay on unseen after the editor closes.
         app.dialog = None;
         app.ed.view_tool = None;
-        app.symbol_editor = Some(symbol_editor::SymbolEditor::new(Vec::new()));
+        let mut editor = symbol_editor::SymbolEditor::new(Vec::new());
+        editor.owner = app.open.as_ref().map(|o| o.dir.clone());
+        app.symbol_editor = Some(editor);
         press(&mut app, Key::Z, none);
         press(&mut app, Key::P, none);
+        assert!(app.symbol_editor.is_some(), "the editor is still open");
         assert_eq!(app.ed.view_tool, None);
     }
 
