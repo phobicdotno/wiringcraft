@@ -56,6 +56,11 @@ pub struct Prefs {
     pub live_check: bool,
     /// The main window's size and whether it was maximized when the app was last closed.
     pub window: Window,
+    /// Which side panels show, on which side and how wide (View > Dockable panels). A file
+    /// without it opens with the built-in layout.
+    pub dock: crate::dock::Dock,
+    /// The panel layout kept with View > Save panel layout, for Restore panel layout.
+    pub saved_layout: Option<crate::dock::PanelLayout>,
 }
 
 /// The main window as it was left, so the app opens again the way it was closed.
@@ -127,6 +132,19 @@ impl Default for Prefs {
             layers: crate::layers::Layers::default(),
             live_check: true,
             window: Window::default(),
+            dock: crate::dock::Dock::default(),
+            saved_layout: None,
+        }
+    }
+}
+
+impl Prefs {
+    /// The panel layout as it is now.
+    pub fn panel_layout(&self) -> crate::dock::PanelLayout {
+        crate::dock::PanelLayout {
+            dock: self.dock,
+            layers: self.show_layers,
+            assistant: self.show_assistant,
         }
     }
 }
@@ -739,5 +757,33 @@ mod tests {
         assert!(back.show_layers);
         let old: Prefs = toml::from_str("show_grid = false\n").unwrap();
         assert!(!old.show_layers);
+    }
+
+    #[test]
+    fn the_panel_layout_is_kept_and_older_files_open_with_the_built_in_one() -> Result<(), String> {
+        use crate::dock::{Dock, Pane, Side};
+        let mut p = Prefs::default();
+        p.dock.move_to(Pane::Symbols, Side::Left);
+        p.dock.devices.shown = false;
+        p.dock.set_column_width(Side::Left, 310.0);
+        p.dock.assistant_side = Side::Left;
+        p.saved_layout = Some(p.panel_layout());
+        let text = toml::to_string_pretty(&p).map_err(|e| e.to_string())?;
+        let back: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
+        assert_eq!(back.dock, p.dock);
+        assert_eq!(back.saved_layout, p.saved_layout);
+        assert_eq!(back.dock.symbols.side, Side::Left);
+        assert!(!back.dock.devices.shown);
+        assert_eq!(back.dock.pages.width, 310.0);
+        // A file from before the dockable panels: today's layout, nothing saved.
+        let old: Prefs = toml::from_str("show_grid = false\nshow_assistant = true\n").map_err(|e| e.to_string())?;
+        assert_eq!(old.dock, Dock::default());
+        assert_eq!(old.saved_layout, None);
+        // A file with only part of the layout fills the rest in from the built-in one.
+        let part: Prefs = toml::from_str("[dock.symbols]\nside = \"left\"\n").map_err(|e| e.to_string())?;
+        assert_eq!(part.dock.symbols.side, Side::Left);
+        assert!(part.dock.symbols.shown);
+        assert_eq!(part.dock.pages, Dock::default().pages);
+        Ok(())
     }
 }

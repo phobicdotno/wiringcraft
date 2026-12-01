@@ -131,6 +131,15 @@ pub enum Action {
     ToggleChrome,
     ToggleTheme,
     Assistant,
+    PanePages,
+    PanePanels,
+    PaneDevices,
+    PaneSymbols,
+    PaneProperties,
+    PaneComments,
+    SavePanelLayout,
+    RestorePanelLayout,
+    ResetPanelLayout,
 }
 
 pub struct Info {
@@ -290,6 +299,15 @@ impl Action {
         Action::ToggleChrome,
         Action::ToggleTheme,
         Action::Assistant,
+        Action::PanePages,
+        Action::PanePanels,
+        Action::PaneDevices,
+        Action::PaneSymbols,
+        Action::PaneProperties,
+        Action::PaneComments,
+        Action::SavePanelLayout,
+        Action::RestorePanelLayout,
+        Action::ResetPanelLayout,
         Action::ReportProblem,
         Action::RequestFunction,
         Action::ReportMissing,
@@ -882,6 +900,60 @@ impl Action {
                 Icon::Assistant,
                 "Ctrl+J",
             ),
+            Action::PanePages => i(
+                "Pages",
+                "Show or hide the panel that lists the pages and their folders",
+                Icon::PageProps,
+                "",
+            ),
+            Action::PanePanels => i(
+                "Panels",
+                "Show or hide the panel that lists the panel layouts (shown once the project has one)",
+                Icon::Panel,
+                "",
+            ),
+            Action::PaneDevices => i(
+                "Devices",
+                "Show or hide the panel that lists every device tag and the pages it is on",
+                Icon::Reports,
+                "",
+            ),
+            Action::PaneSymbols => i(
+                "Symbols",
+                "Show or hide the panel to search the symbol library and pick a symbol to place",
+                Icon::Symbol,
+                "",
+            ),
+            Action::PaneProperties => i(
+                "Properties",
+                "Show or hide the panel that edits the selected item",
+                Icon::Properties,
+                "",
+            ),
+            Action::PaneComments => i(
+                "Comments",
+                "Show or hide the panel that lists the review comments on the page shown",
+                Icon::Comment,
+                "",
+            ),
+            Action::SavePanelLayout => i(
+                "Save panel layout",
+                "Keep which panels show, their sides and widths, to bring back later with Restore panel layout",
+                Icon::Save,
+                "",
+            ),
+            Action::RestorePanelLayout => i(
+                "Restore panel layout",
+                "Bring back the panel layout kept with Save panel layout",
+                Icon::Undo,
+                "",
+            ),
+            Action::ResetPanelLayout => i(
+                "Reset panel layout",
+                "Go back to the built-in panel layout: Pages, Panels and Devices on the left, Symbols, Properties and Comments on the right",
+                Icon::Layout,
+                "",
+            ),
         }
     }
 }
@@ -1084,9 +1156,28 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::Parameters,
                 ],
             ),
-            ("Show", &[Action::Layers]),
+            (
+                "Dockable panels",
+                &[
+                    Action::PanePages,
+                    Action::PanePanels,
+                    Action::PaneDevices,
+                    Action::PaneSymbols,
+                    Action::PaneProperties,
+                    Action::PaneComments,
+                    Action::Layers,
+                    Action::Assistant,
+                ],
+            ),
+            (
+                "Panel layout",
+                &[
+                    Action::SavePanelLayout,
+                    Action::RestorePanelLayout,
+                    Action::ResetPanelLayout,
+                ],
+            ),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
-            ("Assistant", &[Action::Assistant]),
         ],
     ),
     (

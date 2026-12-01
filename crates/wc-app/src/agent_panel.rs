@@ -270,13 +270,19 @@ impl App {
         }
     }
 
-    /// The panel on the right of the window.
+    /// The assistant's column, on the side and at the width kept in the preferences (#2034).
     pub(crate) fn assistant_panel(&mut self, ctx: &egui::Context) {
         if !self.prefs.show_assistant {
             return;
         }
         let t = Theme::of(ctx);
-        egui::SidePanel::right("assistant")
+        let side = self.prefs.dock.assistant_side;
+        let id = egui::Id::new(("assistant", side, self.dock_gen));
+        let panel = match side {
+            crate::dock::Side::Left => egui::SidePanel::left(id),
+            crate::dock::Side::Right => egui::SidePanel::right(id),
+        };
+        let shown = panel
             .frame(
                 egui::Frame::new()
                     .fill(t.panel)
@@ -285,10 +291,13 @@ impl App {
             )
             .show_separator_line(false)
             .resizable(true)
-            .default_width(340.0)
+            .default_width(self.prefs.dock.assistant_width.clamp(260.0, 620.0))
             .min_width(260.0)
             .max_width(620.0)
             .show(ctx, |ui| self.assistant_ui(ui, &t));
+        if self.prefs.dock.set_assistant_width(shown.response.rect.width()) {
+            self.prefs.save();
+        }
     }
 
     fn assistant_ui(&mut self, ui: &mut egui::Ui, t: &Theme) {
@@ -305,6 +314,9 @@ impl App {
                     self.prefs.show_assistant = false;
                     self.prefs.save();
                 }
+                ui.menu_button("⋯", |ui| {
+                    crate::dock::assistant_move(ui, self.prefs.dock.assistant_side)
+                });
                 if ui
                     .add_enabled(!busy, egui::Button::new("New").small())
                     .on_hover_text("Start a new conversation")

@@ -9,6 +9,7 @@ mod applog;
 mod black_box_tool;
 mod canvas;
 mod chrome;
+mod dock;
 mod edit;
 mod feedback;
 mod find_window;
@@ -426,6 +427,9 @@ struct App {
     strip_editor: Option<strip_editor::StripEditor>,
     /// The layer list window is open.
     show_layers: bool,
+    /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
+    /// side panels new ids, so they open at the widths kept in the preferences.
+    dock_gen: u32,
     /// The project check that runs after each edit (Check while drawing).
     live: live_check::LiveCheck,
     /// The open Project check list was opened from the live-check count in the status bar:
@@ -534,6 +538,15 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::ToggleChrome
             | Action::Layers
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::RestorePanelLayout
+            | Action::ResetPanelLayout
             | Action::RequestFunction
             | Action::ReportMissing
     )
@@ -559,6 +572,58 @@ fn import_view_control_on(a: Action, prefs: &Prefs, show_layers: bool) -> bool {
         Action::Layers => show_layers,
         _ => false,
     }
+}
+
+/// One docked column: its panels top to bottom, a line between two.
+fn dock_column(
+    ui: &mut egui::Ui,
+    column: &[dock::Pane],
+    open: &mut Open,
+    ed: &mut Editor,
+    ps: &mut panels::PanelState,
+    out: &mut Vec<Action>,
+) {
+    for (k, pane) in column.iter().enumerate() {
+        if k > 0 {
+            ui.add_space(6.0);
+            ui.separator();
+        }
+        let last = k + 1 == column.len();
+        match pane {
+            dock::Pane::Pages => panels::pages(ui, open, ed, out),
+            dock::Pane::Panels => panels::panel_list(ui, open, ed, out),
+            dock::Pane::Devices => panels::devices(ui, open, ed, out, last),
+            dock::Pane::Symbols => panels::library(ui, open, ed, ps),
+            dock::Pane::Properties => {
+                let height = if last {
+                    f32::INFINITY
+                } else {
+                    ui.available_height() * 0.6
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("properties")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        panels::properties(ui, open, ed, ps);
+                    });
+            }
+            dock::Pane::Comments => panels::page_comments(ui, open, ed),
+        }
+    }
+}
+
+/// The side panel a View > Dockable panels toggle shows or hides.
+fn dock_pane(a: Action) -> Option<dock::Pane> {
+    Some(match a {
+        Action::PanePages => dock::Pane::Pages,
+        Action::PanePanels => dock::Pane::Panels,
+        Action::PaneDevices => dock::Pane::Devices,
+        Action::PaneSymbols => dock::Pane::Symbols,
+        Action::PaneProperties => dock::Pane::Properties,
+        Action::PaneComments => dock::Pane::Comments,
+        _ => return None,
+    })
 }
 
 /// The page View > Go to page means by `typed`: the page with that number (ignoring case),
@@ -819,7 +884,7 @@ impl chrome::Status for StatusView<'_> {
             Action::ToggleChrome => self.prefs.chrome == Chrome::Ribbon,
             Action::ToggleTheme => self.prefs.theme == theme::Mode::Dark,
             Action::Assistant => self.prefs.show_assistant,
-            _ => false,
+            a => dock_pane(a).is_some_and(|p| self.prefs.dock.pane(p).shown),
         }
     }
 
@@ -860,10 +925,19 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleAutoWire
             | Action::LiveCheck
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::ResetPanelLayout
             | Action::ReportProblem
             | Action::RequestFunction
             | Action::ReportMissing
             | Action::JoinSession => true,
+            Action::RestorePanelLayout => self.prefs.saved_layout.is_some(),
             Action::ShareSession => has || self.sharing,
             // In a session, undo takes back this person's own changes through the host.
             Action::Undo if self.sharing => self.share_undo,
@@ -1153,6 +1227,7 @@ impl App {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
         };
         // A file given on the command line is opened as File > Open opens it when picked
         // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
@@ -2410,6 +2485,35 @@ impl App {
             Action::Assistant => {
                 self.prefs.show_assistant = !self.prefs.show_assistant;
                 self.prefs.save();
+            }
+            Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments => {
+                if let Some(p) = dock_pane(a) {
+                    let shown = !self.prefs.dock.pane(p).shown;
+                    self.set_pane_shown(p, shown);
+                }
+            }
+            Action::SavePanelLayout => {
+                self.prefs.saved_layout = Some(self.prefs.panel_layout());
+                self.prefs.save();
+                self.ed.message = "Panel layout saved: Restore panel layout brings it back.".into();
+            }
+            Action::RestorePanelLayout => match self.prefs.saved_layout {
+                Some(l) => {
+                    self.apply_panel_layout(l);
+                    self.ed.message = "The saved panel layout is back.".into();
+                }
+                None => {
+                    self.ed.message = "No panel layout is saved yet: Save panel layout keeps the one shown.".into();
+                }
+            },
+            Action::ResetPanelLayout => {
+                self.apply_panel_layout(dock::PanelLayout::default());
+                self.ed.message = "The panels are back in the built-in layout.".into();
             }
             Action::Select => {
                 self.ed.set_tool(Tool::Select);
@@ -7909,24 +8013,41 @@ impl eframe::App for App {
 
         let mut page_actions = Vec::new();
         if let Some(open) = self.open.as_mut() {
-            egui::SidePanel::left("navigator")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(230.0)
-                .show(ctx, |ui| panels::navigator(ui, open, &mut self.ed, &mut page_actions));
-            egui::SidePanel::right("inspector")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(280.0)
-                .max_width(420.0)
-                .show(ctx, |ui| {
-                    panels::library(ui, open, &mut self.ed, &mut self.panels);
-                    ui.separator();
-                    egui::ScrollArea::vertical().id_salt("properties").show(ui, |ui| {
-                        ui.set_max_width(ui.available_width());
-                        panels::properties(ui, open, &mut self.ed, &mut self.panels);
+            // The docked panels, one column on each side (#2034); a column with nothing to
+            // show is left out, so the canvas takes its place.
+            dock::publish(ctx, &self.prefs.dock);
+            for dock_side in [dock::Side::Left, dock::Side::Right] {
+                let column: Vec<dock::Pane> = self
+                    .prefs
+                    .dock
+                    .column(dock_side)
+                    .into_iter()
+                    .filter(|p| match p {
+                        dock::Pane::Panels => !open.project.panels.is_empty(),
+                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
+                        _ => true,
+                    })
+                    .collect();
+                let (Some(width), false) = (self.prefs.dock.column_width(dock_side), column.is_empty()) else {
+                    continue;
+                };
+                let id = egui::Id::new(("dock", dock_side, self.dock_gen));
+                let panel = match dock_side {
+                    dock::Side::Left => egui::SidePanel::left(id),
+                    dock::Side::Right => egui::SidePanel::right(id),
+                };
+                let shown = panel
+                    .frame(side(t.panel))
+                    .show_separator_line(false)
+                    .default_width(width)
+                    .width_range(dock::MIN_WIDTH..=dock::MAX_WIDTH)
+                    .show(ctx, |ui| {
+                        dock_column(ui, &column, open, &mut self.ed, &mut self.panels, &mut page_actions);
                     });
-                });
+                if self.prefs.dock.set_column_width(dock_side, shown.response.rect.width()) {
+                    self.prefs.save();
+                }
+            }
             // Keyboard edits wait while a dialog, an import or the symbol editor has the keyboard,
             // as the schematic's arrow keys do.
             let keyboard_edits = self.dialog.is_none() && self.importing.is_none() && self.symbol_editor.is_none();
@@ -7979,6 +8100,9 @@ impl eframe::App for App {
             }
         }
         self.apply_page_drop();
+        if let Some(cmd) = dock::take_cmd(ctx) {
+            self.apply_dock_cmd(cmd);
+        }
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
         // An Exit waiting for the typed value wins: opening the project would drop it.
@@ -8308,6 +8432,46 @@ impl App {
         if self.prefs.show_layers != open {
             self.prefs.show_layers = open;
             self.prefs.save();
+        }
+    }
+
+    /// Show or hide side panel `p` (View > Dockable panels), kept in the preferences. A hidden
+    /// panel keeps its side and width for when it shows again.
+    fn set_pane_shown(&mut self, p: dock::Pane, shown: bool) {
+        let s = self.prefs.dock.pane_mut(p);
+        if s.shown == shown {
+            return;
+        }
+        s.shown = shown;
+        self.prefs.save();
+        self.ed.message = format!("The {} panel is {}.", p.title(), if shown { "shown" } else { "hidden" });
+    }
+
+    /// Put panel layout `l` in place (Restore or Reset panel layout) and keep it.
+    fn apply_panel_layout(&mut self, l: dock::PanelLayout) {
+        self.prefs.dock = l.dock;
+        self.prefs.show_assistant = l.assistant;
+        // The columns open at the layout's widths, not the ones they had.
+        self.dock_gen = self.dock_gen.wrapping_add(1);
+        self.prefs.save();
+        self.set_layers_open(l.layers);
+    }
+
+    /// Apply the move or hide picked in a panel header's menu this frame.
+    fn apply_dock_cmd(&mut self, cmd: dock::DockCmd) {
+        match cmd {
+            dock::DockCmd::Hide(p) => self.set_pane_shown(p, false),
+            dock::DockCmd::MoveTo(p, side) => {
+                self.prefs.dock.move_to(p, side);
+                self.dock_gen = self.dock_gen.wrapping_add(1);
+                self.prefs.save();
+                self.ed.message = format!("The {} panel is on the {} side now.", p.title(), side.name());
+            }
+            dock::DockCmd::MoveAssistant(side) => {
+                self.prefs.dock.assistant_side = side;
+                self.prefs.save();
+                self.ed.message = format!("The assistant is on the {} side now.", side.name());
+            }
         }
     }
 
@@ -10166,6 +10330,7 @@ mod nudge_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
         };
         (tmp, app, egui::Context::default())
     }
@@ -13677,6 +13842,7 @@ mod menu_action_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
         };
         (tmp, app, id)
     }
@@ -13926,6 +14092,102 @@ mod menu_action_tests {
         assert_eq!(a.open.as_ref().unwrap().project.pages[0], before);
         assert!(a.ed.message.contains("Kim has this page open"), "{}", a.ed.message);
         assert!(a.ed.menu_action.is_none());
+    }
+
+    /// The status the menus and the ribbon show for `a`: (pressed, usable).
+    fn shows(app: &App, a: Action) -> (bool, bool) {
+        use chrome::Status;
+        let status = StatusView {
+            open: app.open.as_ref(),
+            ed: &app.ed,
+            prefs: &app.prefs,
+            clipboard: &app.clipboard,
+            sharing: false,
+            share_undo: false,
+            share_redo: false,
+            show_layers: app.show_layers,
+            symbol_editor: None,
+        };
+        (status.active(a), status.enabled(a))
+    }
+
+    /// View > Dockable panels shows and hides each side panel; a hidden one keeps its side and
+    /// width, and its toggle shows whether it is shown (#2034).
+    #[test]
+    fn each_side_panel_is_shown_and_hidden_from_the_view_menu() {
+        let (_tmp, mut a, _) = app();
+        for (act, pane) in [
+            (Action::PanePages, dock::Pane::Pages),
+            (Action::PanePanels, dock::Pane::Panels),
+            (Action::PaneDevices, dock::Pane::Devices),
+            (Action::PaneSymbols, dock::Pane::Symbols),
+            (Action::PaneProperties, dock::Pane::Properties),
+            (Action::PaneComments, dock::Pane::Comments),
+        ] {
+            let before = *a.prefs.dock.pane(pane);
+            assert!(before.shown);
+            assert_eq!(shows(&a, act), (true, true), "{act:?}");
+            a.run(act);
+            assert!(!a.prefs.dock.pane(pane).shown, "{act:?}");
+            assert!(!a.prefs.dock.column(before.side).contains(&pane), "{act:?}");
+            assert_eq!(shows(&a, act), (false, true), "{act:?}");
+            a.run(act);
+            assert_eq!(*a.prefs.dock.pane(pane), before, "{act:?} keeps its side and width");
+        }
+        // The layer list and the assistant are toggled there too.
+        a.run(Action::Layers);
+        a.run(Action::Assistant);
+        assert!(a.show_layers && a.prefs.show_layers && a.prefs.show_assistant);
+    }
+
+    /// A panel header's menu moves a panel to the other side or hides it; the assistant moves
+    /// from its own (#2034).
+    #[test]
+    fn a_panel_header_moves_a_panel_to_the_other_side() {
+        let (_tmp, mut a, _) = app();
+        let before = a.dock_gen;
+        a.apply_dock_cmd(dock::DockCmd::MoveTo(dock::Pane::Symbols, dock::Side::Left));
+        assert_eq!(a.prefs.dock.symbols.side, dock::Side::Left);
+        assert!(a.prefs.dock.column(dock::Side::Left).contains(&dock::Pane::Symbols));
+        assert_ne!(a.dock_gen, before, "the columns open at their kept widths");
+        a.apply_dock_cmd(dock::DockCmd::Hide(dock::Pane::Pages));
+        assert!(!a.prefs.dock.pages.shown);
+        a.apply_dock_cmd(dock::DockCmd::MoveAssistant(dock::Side::Left));
+        assert_eq!(a.prefs.dock.assistant_side, dock::Side::Left);
+    }
+
+    /// Save panel layout keeps the layout, Restore brings it back and Reset goes back to the
+    /// built-in one (#2034).
+    #[test]
+    fn the_panel_layout_is_saved_restored_and_reset() {
+        let (_tmp, mut a, _) = app();
+        // Nothing saved yet: Restore is greyed out and changes nothing.
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, false));
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.dock, dock::Dock::default());
+        // A layout of one's own, saved.
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneDevices);
+        a.run(Action::Layers);
+        a.run(Action::SavePanelLayout);
+        let saved = a.prefs.panel_layout();
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, true));
+        // Reset: the built-in layout, the saved one is still kept.
+        let before = a.dock_gen;
+        a.run(Action::ResetPanelLayout);
+        assert_eq!(a.prefs.panel_layout(), dock::PanelLayout::default());
+        assert!(!a.show_layers, "the layer list closes with the built-in layout");
+        assert_ne!(a.dock_gen, before);
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        // Restore: the saved one is back, widths and all.
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.panel_layout(), saved);
+        assert_eq!(a.prefs.dock.properties.side, dock::Side::Left);
+        assert_eq!(a.prefs.dock.column_width(dock::Side::Left), Some(333.0));
+        assert!(!a.prefs.dock.devices.shown);
+        assert!(a.show_layers);
     }
 }
 
