@@ -2421,7 +2421,7 @@ impl Open {
                     };
                     if let Err(e) = self.write_symbol_file(&old) {
                         unrestored.push(format!("{done} ({e})"));
-                        self.mark_symbol_file_stale(done);
+                        self.mark_symbol_file_stale_as_written(done);
                     }
                 }
                 let mut msg = format!("symbol {id} could not be put back: {e}");
@@ -2475,9 +2475,32 @@ impl Open {
 
     /// Remember that a symbol's vendored file may hold another version than the loaded one;
     /// the next save, Undo or Redo writes the loaded version again.
+    ///
+    /// When the hold starts, what the file holds is the save's to write over (#2089) if it is a
+    /// version the app had or the one the saved lock pins. A file already held is not looked
+    /// at again: another program may have written it since, and a later look does not make
+    /// that version the app's.
     pub(crate) fn mark_symbol_file_stale(&mut self, id: &str) {
+        if !self.stale_symbol_files.insert(id.to_owned()) {
+            return;
+        }
+        let Ok(on_disk) = store::read_vendored_symbol(&self.dir, id) else {
+            return;
+        };
+        let hash = on_disk.hash();
+        let pinned = || {
+            self.saved_lock()
+                .is_some_and(|lock| lock.symbols.get(id).is_some_and(|e| e.hash == hash))
+        };
+        if self.symbol_versions.contains_key(&hash) || pinned() {
+            self.held_file_versions.entry(id.to_owned()).or_default().insert(hash);
+        }
+    }
+
+    /// [`Open::mark_symbol_file_stale`] for a file the app itself has just written (or tried to
+    /// put back): what it holds now is the app's, held already or not.
+    pub(crate) fn mark_symbol_file_stale_as_written(&mut self, id: &str) {
         self.stale_symbol_files.insert(id.to_owned());
-        // What the file holds now is the app's to write over (#2089).
         if let Ok(on_disk) = store::read_vendored_symbol(&self.dir, id) {
             self.held_file_versions
                 .entry(id.to_owned())
@@ -2495,6 +2518,13 @@ impl Open {
     /// repair and the save is refused with [`Open::CHANGED_OUTSIDE`], so the app asks which
     /// version to keep ([`Open::keep_outside_version`], [`Open::write_over_outside_version`]).
     fn rewrite_stale_symbol_files(&mut self) -> Result<(), String> {
+        // Every held file is checked before any is written, so a refused save leaves them all
+        // as they were; each is checked again right before its write, for a change since.
+        for id in self.stale_symbol_files.clone() {
+            if let Some(sym) = self.symbols.get(&id).cloned() {
+                self.check_held_symbol_file(&id, &sym)?;
+            }
+        }
         for id in self.stale_symbol_files.clone() {
             let Some(sym) = self.symbols.get(&id).cloned() else {
                 self.stale_symbol_files.remove(&id);
@@ -2818,7 +2848,8 @@ impl Open {
             && let Some(old) = pin.as_ref().and_then(|h| self.symbol_versions.get(h)).cloned()
         {
             self.symbols.insert(f.id.clone(), old);
-            self.mark_symbol_file_stale(&f.id);
+            // The update wrote the file: what it holds is the app's.
+            self.mark_symbol_file_stale_as_written(&f.id);
         }
         self.register_unrestored(
             f.path.clone(),
@@ -2942,9 +2973,23 @@ impl Open {
     /// to it is dropped, and the next save leaves the file as it is.
     pub fn keep_outside_version(&mut self, path: &Path) {
         let rel = path.strip_prefix(&self.dir).unwrap_or(path).to_path_buf();
-        // A symbol file kept that way is not written with the loaded version either.
-        if let Some((id, _)) = self.symbol_repairs.get(&rel) {
-            self.stale_symbol_files.remove(id);
+        // A symbol file kept that way is not written with the loaded version either. The
+        // project takes that version in and the lock pins it, so the saved lock names what the
+        // file holds and the project opens with it again.
+        if let Some((id, _)) = self.symbol_repairs.get(&rel).cloned() {
+            self.stale_symbol_files.remove(&id);
+            self.held_file_versions.remove(&id);
+            if let Ok(outside) = store::read_vendored_symbol(&self.dir, &id)
+                && outside.id == id
+            {
+                if let Some(entry) = self.project.lock.symbols.get_mut(&id) {
+                    entry.hash = outside.hash();
+                }
+                self.symbol_versions.insert(outside.hash(), outside.clone());
+                if let Some(old) = self.symbols.insert(id, outside) {
+                    self.symbol_versions.insert(old.hash(), old);
+                }
+            }
         }
         self.drop_unwritten(&rel);
     }
@@ -4564,7 +4609,7 @@ impl Open {
             if let Some(wrote) = written
                 && pin(self, id) == Some(was.hash())
             {
-                self.mark_symbol_file_stale(id);
+                self.mark_symbol_file_stale_as_written(id);
                 // Queued with what the app wrote there, so the next save does not write over a
                 // change another program made to it since.
                 if let Err(e) = self.queue_symbol_repair(id, was, Some(&wrote)) {
@@ -6158,15 +6203,15 @@ impl Found {
     fn change(&self, now: Result<Option<Vec<u8>>, String>, should: &Option<Vec<u8>>, path: &Path) -> Option<String> {
         match (self, now) {
             (Found::Bytes(found), Ok(now)) => (now != *found && now != *should).then(String::new),
-            (Found::Versions(known), Ok(now)) => {
-                let had =
-                    |bytes: &[u8]| serde_json::from_slice::<Symbol>(bytes).is_ok_and(|s| known.contains(&s.hash()));
-                match now {
-                    None => None,
-                    Some(bytes) if Some(&bytes) == should.as_ref() || had(&bytes) => None,
-                    Some(_) => Some(String::new()),
-                }
-            }
+            (Found::Versions(known), Ok(now)) => match now {
+                None => None,
+                Some(bytes) if Some(&bytes) == should.as_ref() => None,
+                Some(bytes) => match serde_json::from_slice::<Symbol>(&bytes) {
+                    Ok(s) if known.contains(&s.hash()) => None,
+                    Ok(_) => Some(String::new()),
+                    Err(e) => Some(format!(" (it holds no symbol WiringCraft can read: {e})")),
+                },
+            },
             // Not known what WiringCraft left there: a file there now may be from outside.
             (Found::Unread(why), Ok(now)) => (now.is_some() && now != *should)
                 .then(|| format!(" (it could not be read when WiringCraft left it: {why})")),
@@ -7552,13 +7597,13 @@ pub(crate) mod tests {
         o.place(1, "wc.coil", Point::new(20.0, 20.0)).unwrap();
         o.place(1, "wc.lamp", Point::new(60.0, 20.0)).unwrap();
         o.save().unwrap();
-        // Both files on disk hold another version than the loaded one.
+        // Both files on disk hold another version than the loaded one, as the app left them.
         let (coil, lamp) = (o.symbols["wc.coil"].clone(), o.symbols["wc.lamp"].clone());
         for s in [&coil, &lamp] {
             let mut other = s.clone();
             other.name = "Other version".into();
             store::write_vendored_symbol(&o.dir, &other).unwrap();
-            o.mark_symbol_file_stale(&s.id);
+            o.mark_symbol_file_stale_as_written(&s.id);
         }
         // In the copy the coil is repaired, then the lamp cannot be written: Save as fails.
         o.fail_symbol_writes = [false, true].into();
@@ -7669,7 +7714,7 @@ pub(crate) mod tests {
         let mut other = coil.clone();
         other.name = "Other version".into();
         store::write_vendored_symbol(&o.dir, &other).unwrap();
-        o.mark_symbol_file_stale("wc.coil");
+        o.mark_symbol_file_stale_as_written("wc.coil");
         // The blocker is copied along: writing the part in the copy fails, so Save as fails and
         // the original keeps its record, still under its own folder.
         let from = o.dir.clone();
@@ -8764,6 +8809,46 @@ pub(crate) mod tests {
         );
         assert!(!o.stale_symbol_files.contains(&symbol_id));
         assert_eq!(o.changed_outside(), None);
+        // The project took that version in: the saved lock pins it and the project reopens.
+        assert_eq!(o.symbols[&symbol_id], outside);
+        box_file_matches_saved_lock(&o, &symbol_id);
+    }
+
+    #[test]
+    fn a_file_held_again_after_an_outside_change_is_still_asked_about() {
+        let (_tmp, mut o, symbol_id, outside, _) = box_held_then_changed_outside();
+        // Held a second time (a Library manager change, say) after the outside write: that
+        // version is not taken for the app's.
+        o.mark_symbol_file_stale(&symbol_id);
+        assert!(!o.held_file_versions[&symbol_id].contains(&outside.hash()));
+        let err = o.save().unwrap_err();
+        assert!(err.contains(Open::CHANGED_OUTSIDE), "{err}");
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), outside);
+    }
+
+    #[test]
+    fn a_refused_save_writes_none_of_the_held_files() {
+        let (_tmp, mut o, first, first_symbol) = saved_box();
+        let second = o
+            .add_black_box(1, Point::new(120.0, 40.0), Point::new(140.0, 50.0), &box_pin(), None)
+            .unwrap();
+        let second_symbol = format!("box.{}.{second}", o.project.pages[1].id);
+        o.save().unwrap();
+        widen_box(&mut o, &first);
+        widen_box(&mut o, &second);
+        // The one checked last is changed outside; the other must not be written either.
+        let (kept, changed) = if first_symbol < second_symbol {
+            (first_symbol, second_symbol)
+        } else {
+            (second_symbol, first_symbol)
+        };
+        let saved_kept = store::read_vendored_symbol(&o.dir, &kept).unwrap();
+        let outside = wc_core::black_box(&changed, "Black box", 50.0, 50.0, &box_pin()).unwrap();
+        store::write_vendored_symbol(&o.dir, &outside).unwrap();
+        let err = o.save().unwrap_err();
+        assert!(err.contains(Open::CHANGED_OUTSIDE), "{err}");
+        assert_eq!(store::read_vendored_symbol(&o.dir, &kept).unwrap(), saved_kept);
+        assert_eq!(store::read_vendored_symbol(&o.dir, &changed).unwrap(), outside);
     }
 
     #[test]
@@ -8773,6 +8858,7 @@ pub(crate) mod tests {
         std::fs::write(&path, "not json").unwrap();
         let err = o.save().unwrap_err();
         assert!(err.contains(Open::CHANGED_OUTSIDE), "{err}");
+        assert!(err.contains("it holds no symbol WiringCraft can read: "), "{err}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
         o.write_over_outside_version(&path);
         o.save().unwrap();
