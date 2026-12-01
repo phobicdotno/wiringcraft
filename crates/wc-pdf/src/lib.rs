@@ -551,6 +551,13 @@ fn list_extra_sheets<'a>(
             if let Some(cell) = title_col.and_then(|c| row.get_mut(c)) {
                 cell.clone_from(title);
             }
+            // A contents grouped by page folder lists these sheets under a heading of their
+            // own, not bare under the last folder's pages.
+            if t.blank_group_bare
+                && let Some(cell) = t.group.and_then(|g| row.get_mut(g))
+            {
+                *cell = wc_core::OTHER_SHEETS.to_owned();
+            }
             t.rows.push(row);
         }
         t.row_pages.extend(ids.iter().cloned());
