@@ -667,6 +667,29 @@ pub fn check_with_unreadable(
                 out.push(warn(format!("{what} sticks out of the plate")));
             }
         }
+        // A rail under a wire duct: the devices clipped there would sit in the duct. Rails and
+        // ducts numbered as `panel show` numbers them.
+        let numbered = |rails: bool| {
+            panel
+                .items
+                .iter()
+                .filter(move |it| match it {
+                    wc_core::panel::PanelItem::Rail { .. } => rails,
+                    wc_core::panel::PanelItem::Duct { .. } => !rails,
+                    wc_core::panel::PanelItem::Device { .. } => false,
+                })
+                .enumerate()
+                .map(|(n, it)| (n + 1, it.bounds()))
+        };
+        for (r, (min, max)) in numbered(true) {
+            for (d, (omin, omax)) in numbered(false) {
+                if overlap(min, max, omin, omax) {
+                    out.push(warn(format!(
+                        "rail {r} runs under duct {d}; move the rail or the duct so that they do not cover each other"
+                    )));
+                }
+            }
+        }
         for (n, (tag, min, max)) in devices.iter().enumerate() {
             if !index.contains_key(*tag) && !p.devices.contains_key(*tag) {
                 out.push(warn(format!("{tag} is on the plate but no longer in the project")));
