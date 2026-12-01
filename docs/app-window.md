@@ -104,8 +104,9 @@ line and shows no names.
 The ribbon shows the same commands as labelled buttons on tabs, with each group's name under
 it. The tabs and their groups are:
 
-- **Start**: Project (also Save as, the SVG/DXF, AutomationML and WAGO exports, and WAGO
-  articles back), Edit (also Find), Assistant, Draw, Graphics.
+- **Start**: Project (also Recent projects, a drop-down list of the projects opened lately,
+  Save as, Close project, Exit, the SVG/DXF, AutomationML and WAGO exports, and WAGO articles
+  back), Edit (also Find), Assistant, Draw, Graphics.
 - **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename folder,
   Previous and Next page), Terminals (Terminal
   strips), View (also Check while drawing).
