@@ -1406,7 +1406,12 @@ fn first_and_last_commit_of_a_project_folder() -> Result<()> {
     assert_eq!(git.first_and_last_commit()?, None, "no repository yet");
     git.init()?;
     // Fixed author dates in UTC, so the dates do not depend on the clock or the time zone.
+    // CI runners have no git identity: give one, as the commit helpers do.
     git.run(&[
+        "-c",
+        "user.name=WiringCraft",
+        "-c",
+        "user.email=wiringcraft@localhost",
         "commit",
         "--amend",
         "--no-edit",
@@ -1422,7 +1427,12 @@ fn first_and_last_commit_of_a_project_folder() -> Result<()> {
     std::fs::write(dir.join("notes.txt"), "n").map_err(|e| wc_core::Error::io("notes", e))?;
     git.run(&["add", "--", "notes.txt"])?;
     git.commit_as("Notes", "Guest <guest@example.com>")?;
+    // CI runners have no git identity: give one, as the commit helpers do.
     git.run(&[
+        "-c",
+        "user.name=WiringCraft",
+        "-c",
+        "user.email=wiringcraft@localhost",
         "commit",
         "--amend",
         "--no-edit",
