@@ -12804,6 +12804,11 @@ mod nudge_tests {
         let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
         let other = tmp.path().join("Panel B");
         wc_core::store::create(&other, "Panel B").map_err(std::io::Error::other)?;
+        // Saved first, so no unsaved-changes question comes between.
+        let Some(open) = app.open.as_mut() else {
+            unreachable!("the test project is open")
+        };
+        open.save().map_err(std::io::Error::other)?;
         open_typed(&mut app, &ctx, &other.join(wc_core::store::PROJECT_FILE));
         let Some(open) = &app.open else {
             unreachable!("a project is open")
