@@ -267,7 +267,8 @@ pub fn check_with_unreadable(
                 Some(SymbolRole::Standalone) if !page.overview => {
                     // A symbol without connection points (a pin-less black box or outline) is a
                     // picture of its device, not a use of it, so it may be drawn any number of
-                    // times (#2025). A symbol missing from the library still counts.
+                    // times (#2025). A role is only known for a symbol in the library, so one
+                    // missing from it never gets here (it has its own error).
                     if i.symbols.get(&s.symbol).is_some_and(|sym| sym.pins.is_empty()) {
                         continue;
                     }
