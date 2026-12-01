@@ -47,9 +47,9 @@ or when the two ducts are not joined, the wire runs straight across in right ang
 reserve is added: `wiringcraft-cli panel reserve 150` keeps 150 mm in `project.toml`
 (`wire_reserve`, also Project properties → Cut list reserve per wire in the app), `panel
 reserve` prints it and `panel reserve --clear` removes it (0 mm). The
-cut list, its report and the app's File → Cut list add the same reserve. The wire list
+cut list, its report and the app's File → Export → Cut list add the same reserve. The wire list
 (`--report wires`) shows the same length, without a reserve, in its `Length` column, and the
-app shows it as the wire's Length in Properties. `export cut-list` (File → Cut list in the app) writes the measured
+app shows it as the wire's Length in Properties. `export cut-list` (File → Export → Cut list in the app) writes the measured
 wires as a cut list for wire processing, grouped by cross-section, colour and type.
 
 In the app's panel view, picking a device draws the way each of its measured wires runs: into the

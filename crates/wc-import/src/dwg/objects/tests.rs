@@ -3874,3 +3874,120 @@ fn a_damaged_2000_file_header_is_an_error() {
         let _ = read_drawing(&file[..end]);
     }
 }
+
+/// An AutoCAD 2000 3D vertex owned by `owner` that names its previous and next entity in the
+/// handle stream ("no links" flag clear), as a vertex of an edited polyline does.
+fn linked_vertex(handle: u64, owner: u64, links: (u64, u64), at: (f64, f64)) -> Obj {
+    linked_vertex_shown(handle, owner, links, at, true)
+}
+
+/// [`linked_vertex`], invisible unless `shown`.
+fn linked_vertex_shown(handle: u64, owner: u64, (prev, next): (u64, u64), (x, y): (f64, f64), shown: bool) -> Obj {
+    let mut o = Obj::new(Version::R2000, 11, handle);
+    let d = &mut o.data;
+    d.bs(0)
+        .b(false)
+        .bb(0)
+        .bl(0)
+        .b(false)
+        .bs(256)
+        .bd(1.0)
+        .bb(0)
+        .bb(0)
+        .bs(u16::from(!shown))
+        .rc(0);
+    d.rc(0).bd3((x, y, 0.0));
+    o.handles.h(4, owner).h(3, 0).h(4, prev).h(4, next).h(5, LAYER_H);
+    o
+}
+
+/// An AutoCAD 2000 open 3D polyline at 0x100 whose vertices `chain` (handle, next handle,
+/// point) are drawn from 0x103 to 0x102.
+fn r2000_polyline(chain: &[(u64, u64, (f64, f64))]) -> Vec<Obj> {
+    let v = Version::R2000;
+    let mut objs = vec![
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        entry(v, LAYER, LAYER_H, "0"),
+    ];
+    let mut p = entity(v, 16, 0x100, head(None));
+    p.data.rc(0).rc(0);
+    p.handles.h(4, 0x103).h(4, 0x102).h(3, 0x104);
+    objs.push(p);
+    for &(handle, next, at) in chain {
+        objs.push(linked_vertex(handle, 0x100, (0, next), at));
+    }
+    objs.push(entity(v, 6, 0x104, head(Some(0x100))));
+    objs
+}
+
+fn polyline_points(d: &Drawing) -> Vec<(f64, f64)> {
+    let [Shape::Polyline { points, .. }] = d.model.as_slice() else {
+        unreachable!("{:?} {:?}", d.model, d.skipped);
+    };
+    // The page's y runs down.
+    points.iter().map(|p| (p.x, -p.y)).collect()
+}
+
+/// An AutoCAD 2000 polyline names only its first and last vertex: the ones between are drawn
+/// along the next-entity chain, not in handle order (#2046).
+#[test]
+fn a_2000_polyline_draws_its_vertices_along_their_chain_not_in_handle_order() -> TestResult {
+    let v = Version::R2000;
+    // Drawn (0, 0), (10, 0), (10, 10) as 0x103 -> 0x101 -> 0x102; by handle 0x101 comes first.
+    let objs = r2000_polyline(&[
+        (0x101, 0x102, (10.0, 0.0)),
+        (0x102, 0x104, (10.0, 10.0)),
+        (0x103, 0x101, (0.0, 0.0)),
+    ]);
+    let d = drawing(&sections(v, &objs, &[]))?;
+    assert_eq!(polyline_points(&d), [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]);
+    assert!(d.skipped.is_empty(), "{:?}", d.skipped);
+    Ok(())
+}
+
+/// A chain that leaves the polyline's vertices or loops falls back to handle order and says so.
+#[test]
+fn a_2000_polyline_with_a_broken_or_looping_chain_is_drawn_in_handle_order() -> TestResult {
+    let v = Version::R2000;
+    for wrong in [0x999, 0x103] {
+        let objs = r2000_polyline(&[
+            (0x101, wrong, (10.0, 0.0)),
+            (0x102, 0x104, (10.0, 10.0)),
+            (0x103, 0x101, (0.0, 0.0)),
+        ]);
+        let d = drawing(&sections(v, &objs, &[]))?;
+        assert_eq!(
+            polyline_points(&d),
+            [(10.0, 0.0), (10.0, 10.0), (0.0, 0.0)],
+            "{wrong:X}"
+        );
+        assert_eq!(d.skipped.get(UNCHAINED_POLYLINE), Some(&1), "{:?}", d.skipped);
+    }
+    Ok(())
+}
+
+/// A chain from the first to the last vertex that passes a visible vertex by, or runs through
+/// an invisible vertex of another polyline, is no chain of this polyline: handle order, said.
+#[test]
+fn a_2000_polyline_chain_that_skips_a_vertex_or_leaves_the_polyline_is_not_followed() -> TestResult {
+    let v = Version::R2000;
+    // 0x103 -> 0x102 directly: 0x101 is left off the chain.
+    let skipping = r2000_polyline(&[
+        (0x101, 0x102, (10.0, 0.0)),
+        (0x102, 0x104, (10.0, 10.0)),
+        (0x103, 0x102, (0.0, 0.0)),
+    ]);
+    // 0x103 -> 0x150 (invisible, another polyline's) -> 0x101 -> 0x102.
+    let mut leaving = r2000_polyline(&[
+        (0x101, 0x102, (10.0, 0.0)),
+        (0x102, 0x104, (10.0, 10.0)),
+        (0x103, 0x150, (0.0, 0.0)),
+    ]);
+    leaving.push(linked_vertex_shown(0x150, 0x200, (0, 0x101), (5.0, 5.0), false));
+    for (what, objs) in [("skipping", skipping), ("leaving", leaving)] {
+        let d = drawing(&sections(v, &objs, &[]))?;
+        assert_eq!(polyline_points(&d), [(10.0, 0.0), (10.0, 10.0), (0.0, 0.0)], "{what}");
+        assert_eq!(d.skipped.get(UNCHAINED_POLYLINE), Some(&1), "{what} {:?}", d.skipped);
+    }
+    Ok(())
+}

@@ -144,11 +144,20 @@ Other links in the file:
 
 ## Fonts and characters
 
-All text uses Helvetica, one of the standard PDF fonts, with WinAnsi encoding. The font is not
-embedded: every PDF reader has it. WinAnsi covers Western European letters (`æ ø å ä ö ü é`),
-the euro sign, curly quotes and dashes. An arrow prints as `>`. Any other character (such as
-`Ω`) prints as `?`, and the export warns with the page number and the characters. Bookmarks,
-layer names and the document title can hold any character.
+Text uses Helvetica, one of the standard PDF fonts, with WinAnsi encoding, wherever it can. That
+font is not embedded: every PDF reader has it. WinAnsi covers Western European letters
+(`æ ø å ä ö ü é`), the euro sign, curly quotes and dashes. An arrow prints as `>`.
+
+Characters WinAnsi has no code for, such as Cyrillic (`Ш1`), Greek (`Ω`, `μ`) and the rest of
+Latin Extended, print with Inter, the interface font (SIL Open Font License). Only the glyphs the
+document uses are embedded (a TrueType subset), with a `ToUnicode` map, so the text can be copied
+and searched. Texts are measured with the same widths, so a Cyrillic title fits its box like a
+Latin one. Characters Inter has no glyph for either (Chinese, Japanese, emoji, control
+characters) print as `?`, and the export warns with the page number and the characters.
+Bookmarks, layer names and the document title can hold any character.
+
+Revision letters stay Latin-1 only: Cyrillic and Greek print, but their `А`, `В`, `Е`, `Ο` read
+like Latin letters (see `check`).
 
 Pictures are embedded: a page's underlay with its page, and the logo once, however many
 sheets show it.
