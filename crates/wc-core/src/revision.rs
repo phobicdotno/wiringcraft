@@ -236,12 +236,13 @@ fn plain_letter(s: &str) -> String {
 }
 
 /// Whether the PDF prints a revision letter so that it reads apart from every other letter:
-/// only characters it prints as themselves, and no no-break space, which prints like a space,
-/// or soft hyphen, which it leaves out.
+/// only characters Helvetica prints as themselves (WinAnsi), and no no-break space, which prints
+/// like a space, or soft hyphen, which it leaves out. Cyrillic and Greek print too (with the
+/// embedded Inter), but their А, В, Е, Ο ... read like Latin letters, so they are refused here.
 pub fn letter_prints(letter: &str) -> bool {
     letter
         .chars()
-        .all(|c| crate::font::pdf_prints(c) && c != '\u{a0}' && c != '\u{ad}')
+        .all(|c| crate::font::winansi_code(c).is_some() && c != '\u{a0}' && c != '\u{ad}')
 }
 
 /// How a side of `len` millimetres is split into scallops: their count and radius. At most 500
@@ -373,7 +374,7 @@ impl Project {
         }
         if !letter_prints(&letter) {
             return Err(Error::Invalid(format!(
-                "revision letter {letter} has characters the PDF cannot print; use letters and digits from Latin-1"
+                "revision letter {letter} must use letters and digits from Latin-1, so it prints apart from every other letter"
             )));
         }
         if self.revision(&letter).is_some() {

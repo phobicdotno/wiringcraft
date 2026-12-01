@@ -4270,12 +4270,73 @@ fn a_project_with_nothing_to_print_says_so() {
 }
 
 #[test]
+fn cyrillic_and_greek_print_with_an_embedded_subset_of_inter() {
+    // A Cyrillic location and Greek units print as themselves, not as '?' (#2008).
+    let mut project = Project::new("Demo");
+    project.pages = vec![
+        Page::new("p1", "1", "Шкаф +Ш1 10 kΩ"),
+        Page::new("p2", "2", "Plain Latin"),
+    ];
+    let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+    assert!(
+        report.warnings.iter().all(|w| !w.contains("cannot print")),
+        "{:?}",
+        report.warnings
+    );
+    let text = String::from_utf8_lossy(&pdf);
+    // A character's code in the embedded font is its code point.
+    let glyph = |c: char| {
+        assert!(wc_core::font::unicode_glyph(c).is_some(), "no glyph for {c}");
+        format!("{:04X}", u32::from(c))
+    };
+    // The title switches font for each run, and goes on where the run before it ended.
+    let sh: String = "Шкаф".chars().map(glyph).collect();
+    assert!(text.contains(&format!("<{sh}> Tj /F1 ")), "{text}");
+    assert!(text.contains("/F2 "));
+    assert!(text.contains(&format!("{} Tj /F2", writer::pdf_text("1 10 k"))));
+    // One Type 0 font with an embedded TrueType subset and a ToUnicode map, on every page.
+    assert_eq!(text.matches("/Subtype /Type0").count(), 1);
+    assert!(text.contains("/Encoding /Identity-H"));
+    assert!(!text.contains("/CIDToGIDMap /Identity"));
+    assert_eq!(text.matches("/CIDToGIDMap ").count(), 1);
+    assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
+    assert_eq!(text.matches("/FontFile2 ").count(), 1);
+    assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
+    assert!(text.contains(&format!("<{}> <0428>", glyph('Ш'))), "Ш copies as itself");
+    assert!(text.contains(&format!("<{}> <03A9>", glyph('Ω'))), "Ω copies as itself");
+    // The embedded font is a subset, far smaller than Inter itself.
+    assert!(pdf.len() < wc_core::font::UNICODE_FONT.len() / 4, "{} bytes", pdf.len());
+}
+
+#[test]
+fn text_helvetica_prints_embeds_no_font() {
+    let mut project = Project::new("Demo");
+    project.pages = vec![Page::new("p1", "1", "Pumpe – Ålesund 200 € → B")];
+    let (pdf, _) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(!text.contains("/F2"));
+    assert!(!text.contains("/FontFile2"));
+    assert!(text.contains("/Font << /F1 3 0 R >>"));
+    assert!(text.contains("BT /F1 "));
+}
+
+#[test]
 fn page_text_writes_the_rest_of_winansi() {
     // Euro, curly quotes and ellipsis have WinAnsi codes in the built-in font: no '?'.
     assert_eq!(writer::pdf_text("€ “x” …"), "<80209378942085>");
     assert_eq!(writer::pdf_text("„Œœ Šš™’"), "<848C9C208A9A9992>");
-    // An arrow still becomes '>', and a glyph the font lacks '?'.
+    // An arrow still becomes '>', and a glyph Helvetica lacks '?' (the page prints it with the
+    // embedded font instead, see `writer::text_runs`).
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
+    assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
+    assert_eq!(
+        writer::text_runs("→Д中"),
+        vec![
+            ("F1", "3E".to_owned()),
+            ("F2", "0414".to_owned()),
+            ("F1", "3F".to_owned())
+        ]
+    );
 }
 
 #[test]
@@ -4295,8 +4356,9 @@ fn bookmarks_and_the_document_title_are_text_strings_not_font_codes() {
     assert!(text.contains(&format!("/Title {} /Producer", utf16("Pumpe – Ålesund"))));
     // Plain ASCII titles stay as they were, the same bytes in every encoding.
     assert!(text.contains(&format!("/Title {}", writer::pdf_text("2 Control"))));
-    // The page itself still draws the title with the font's own codes.
-    assert!(text.contains(&format!("{} Tj", writer::pdf_text("Motor – pump Ω"))));
+    // The page itself still draws the title with the fonts' own codes: WinAnsi, then Ω in the
+    // embedded font.
+    assert!(text.contains(&format!("{} Tj /F2", writer::pdf_text("Motor – pump "))));
 }
 
 /// Decode a hex PDF text string written by `pdf_text_string`: UTF-16BE after a byte order mark,
@@ -4409,17 +4471,18 @@ fn a_missing_symbol_is_warned_about_once_per_page_with_its_placements() {
 
 #[test]
 fn text_the_pdf_cannot_print_is_warned_about_once_per_sheet() {
-    // Helvetica's WinAnsi has no Ω or Cyrillic: they print as '?', so say so (Latin-1, the
-    // euro and dashes print, and an arrow prints as '>' on purpose).
+    // Neither Helvetica nor the embedded Inter has Chinese: it prints as '?', so say so (Latin-1,
+    // the euro and dashes print in Helvetica, Ω and Cyrillic in Inter, and an arrow prints as
+    // '>' on purpose).
     let mut project = Project::new("Demo");
     project.pages = vec![
-        Page::new("p1", "1", "Motor 10 kΩ Ω Жар"),
+        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 中文 中"),
         Page::new("p2", "2", "Pumpe – Ålesund 200 € → B"),
     ];
     let (_, report) = export(&project, &BTreeMap::new(), &Options::default());
     assert_eq!(
         report.warnings,
-        vec!["page 1: the PDF cannot print Ω Ж а р in its text; they show as ?".to_string()]
+        vec!["page 1: the PDF cannot print 中 文 in its text; they show as ?".to_string()]
     );
 }
 
@@ -5032,4 +5095,57 @@ fn a_panel_sheet_marks_how_full_each_rail_with_devices_is() {
     // A device over the rail's right end leaves no room for the mark.
     panel.items.push(device("-K3", 480.0, 20.0));
     assert!(marks(&panel).is_empty(), "{:?}", marks(&panel));
+}
+
+#[test]
+fn characters_sharing_a_glyph_copy_as_themselves() {
+    // Inter draws Ω (U+03A9) and the ohm sign (U+2126) with one glyph: each keeps its own code,
+    // so the ToUnicode map gives both back, and the CIDToGIDMap sends both to that glyph.
+    let (Some(omega), Some(ohm)) = (
+        wc_core::font::unicode_glyph('\u{3a9}'),
+        wc_core::font::unicode_glyph('\u{2126}'),
+    ) else {
+        unreachable!("Inter has both");
+    };
+    assert_eq!(omega.id, ohm.id);
+    let mut project = Project::new("Demo");
+    project.pages = vec![Page::new("p1", "1", "10 k\u{2126}, \u{3a9}\u{3bc}")];
+    let (pdf, _) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("<03A9> <03A9>"), "{text}");
+    assert!(text.contains("<2126> <2126>"), "{text}");
+    assert!(text.contains("<2126> Tj"), "{text}");
+    // The map, inflated: two bytes per code, the glyph id at each code used.
+    let Some(at) = text.find("/CIDToGIDMap ") else {
+        unreachable!("no CIDToGIDMap");
+    };
+    let obj: String = text
+        .get(at + 13..)
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    // Searched in the bytes: the lossy text's offsets drift past the binary font file.
+    let head = format!("\n{obj} 0 obj");
+    let Some(start) = pdf.windows(head.len()).position(|w| w == head.as_bytes()) else {
+        unreachable!("no object {obj}");
+    };
+    let Some(data_at) = pdf
+        .get(start..)
+        .and_then(|r| r.windows(7).position(|w| w == b"stream\n"))
+    else {
+        unreachable!("no stream");
+    };
+    let data = pdf.get(start + data_at + 7..).unwrap_or_default();
+    let Ok(map) = miniz_oxide::inflate::decompress_to_vec_zlib(data) else {
+        unreachable!("the map does not inflate");
+    };
+    let gid = |code: usize| {
+        map.get(2 * code..2 * code + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    assert_eq!(gid(0x3a9), Some(omega.id));
+    assert_eq!(gid(0x2126), Some(ohm.id));
+    assert_eq!(map.len(), 2 * (0x2126 + 1));
+    assert_eq!(gid(0x41), Some(0), "an unused code has no glyph");
 }

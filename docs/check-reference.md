@@ -57,7 +57,7 @@ numbers, cable cores or the check rules.
 | Severity | Message | Cause | Fix |
 |---|---|---|---|
 | warning | `a cloud carries revision <rev>, which the project does not list` | A revision cloud names a revision that is not in the project's revisions. | Add the revision (`wiringcraft-cli revision add`), or remove the cloud (`wiringcraft-cli revision uncloud`). |
-| warning | `revision <letter> has characters the PDF cannot print apart from others; give it plain Latin-1 letters` | A revision letter uses characters outside Latin-1. They print as `?` in the PDF and read alike. | Rename the revision with plain letters or digits. |
+| warning | `revision <letter> has characters the PDF cannot print apart from others; give it plain Latin-1 letters` | A revision letter uses characters outside Latin-1. They print as `?` in the PDF, or as Cyrillic or Greek letters that read like Latin ones. | Rename the revision with plain letters or digits. |
 
 ## Panel layouts
 
