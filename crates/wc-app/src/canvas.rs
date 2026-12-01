@@ -1244,7 +1244,10 @@ pub fn show(
         };
         let selected = ed.is_selected(&Selection::Wire(w.id.clone()));
         let c = if selected { t.selection } else { t.wire };
-        let stroke = Stroke::new(line_width(&xf, weights, 0.35, 1.2) * if selected { 2.0 } else { 1.0 }, c);
+        let stroke = Stroke::new(
+            line_width(&xf, weights, 0.35, 1.2) * if selected { 2.0 } else { 1.0 },
+            c,
+        );
         painter.add(EShape::line(pts.iter().map(|q| xf.s(*q)).collect(), stroke));
         let core = w.cable.as_ref().map(|c| {
             if c.core.is_empty() {
@@ -5232,14 +5235,21 @@ mod tests {
             click_at(&ctx, &mut o, &mut ed, egui::pos2(300.0, 200.0), 1.0);
             click_at(&ctx, &mut o, &mut ed, egui::pos2(380.0, 200.0), 2.0);
             ed.object_snap = os;
-            painted(&ctx, &mut o, &mut ed, 2.5, vec![egui::Event::PointerMoved(egui::pos2(303.0, 204.0))]);
+            painted(
+                &ctx,
+                &mut o,
+                &mut ed,
+                2.5,
+                vec![egui::Event::PointerMoved(egui::pos2(303.0, 204.0))],
+            );
             let marked = ed.snapped_to;
             click_at(&ctx, &mut o, &mut ed, egui::pos2(303.0, 204.0), 3.0);
             click_at(&ctx, &mut o, &mut ed, egui::pos2(342.0, 196.0), 4.0);
             let g = &o.project.pages[1].graphics;
             (g.first().cloned(), g.get(1).cloned(), marked)
         };
-        let (Some(Shape::Line { a, b }), Some(Shape::Line { a: p, b: q }), marked) = drawn(ObjectSnap::default()) else {
+        let (Some(Shape::Line { a, b }), Some(Shape::Line { a: p, b: q }), marked) = drawn(ObjectSnap::default())
+        else {
             unreachable!("two lines are drawn")
         };
         assert_eq!(p, a, "the start is caught on the first line's end");
@@ -5301,7 +5311,11 @@ mod tests {
             min: p(0.0, 0.0),
             max: p(4.0, 2.0),
         };
-        assert_eq!(points(&rect, only(false, true, false)).len(), 4, "a midpoint on each side");
+        assert_eq!(
+            points(&rect, only(false, true, false)).len(),
+            4,
+            "a midpoint on each side"
+        );
     }
 
     /// View > Line weights: shown, the frame and graphics are drawn at their widths, which grow
@@ -5353,10 +5367,7 @@ mod tests {
         ed.line_weights = false;
         let hidden = widths(&mut o, &mut ed);
         assert!(!hidden.is_empty(), "the page is still drawn");
-        assert!(
-            hidden.iter().all(|w| *w == THIN_LINE_PX),
-            "weights hidden: {hidden:?}"
-        );
+        assert!(hidden.iter().all(|w| *w == THIN_LINE_PX), "weights hidden: {hidden:?}");
     }
 
     /// Press the primary button at `from`, drag to `to` over a few frames and release there.

@@ -11874,7 +11874,10 @@ mod nudge_tests {
         let Some(Dialog::Parameters { osnap, .. }) = &app.dialog else {
             unreachable!("the Parameters dialog opens")
         };
-        assert!(!osnap.endpoints && osnap.midpoints && !osnap.centres, "it shows the kinds");
+        assert!(
+            !osnap.endpoints && osnap.midpoints && !osnap.centres,
+            "it shows the kinds"
+        );
         app_frame(&mut app, &ctx, Vec::new(), false);
         app.dialog = None;
         app_frame(&mut app, &ctx, Vec::new(), false);
