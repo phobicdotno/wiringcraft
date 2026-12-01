@@ -1,4 +1,4 @@
-//! The container of AutoCAD DWG files from AutoCAD 2004 to 2018 (`AC1018`, `AC1021`,
+//! The container of AutoCAD DWG files from AutoCAD 2000 to 2018 (`AC1015`, `AC1018`, `AC1021`,
 //! `AC1024`, `AC1027`, `AC1032`): the first step of reading DWG drawings, which SolidWorks
 //! Electrical stores its symbol and page graphics in (#59).
 //!
@@ -13,6 +13,8 @@
 //! another compression; [`read_sections`] reads them too and returns the same sections (#215).
 //! AutoCAD 2013 and 2018 files (`AC1027`, `AC1032`) are in the 2004 container again, with one
 //! more section (`AcDb:AcDsPrototype_1b`, the data store), and are read like 2010 ones (#292).
+//! AutoCAD 2000 files (`AC1015`) have no pages at all: [`r2000`] finds their sections through
+//! the file header and returns them under the same names (#2028).
 //! Older and newer versions are refused with a clear message. Sections stored encrypted
 //! (password-protected drawings) are listed in [`Sections::skipped`] and not returned.
 //!
@@ -36,6 +38,7 @@ mod bits;
 mod classes;
 pub(crate) mod codepage;
 pub mod objects;
+pub mod r2000;
 pub mod r2007;
 
 pub use objects::{Drawing, read_drawing};
@@ -164,6 +167,8 @@ const SECTION_DESCRIPTION: usize = 0x60;
 /// greater, so `v >= Version::R2010` means 2010 or later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Version {
+    /// AutoCAD 2000 to 2002 (`AC1015`), read by [`r2000`] (#2028).
+    R2000,
     /// AutoCAD 2004 to 2006 (`AC1018`).
     R2004,
     /// AutoCAD 2007 to 2009 (`AC1021`).
@@ -220,13 +225,14 @@ pub fn version(bytes: &[u8]) -> Result<Version> {
         .get(..6)
         .ok_or_else(|| bad("the file is too short to be a drawing"))?;
     match tag {
+        b"AC1015" => Ok(Version::R2000),
         b"AC1018" => Ok(Version::R2004),
         b"AC1021" => Ok(Version::R2007),
         b"AC1024" => Ok(Version::R2010),
         b"AC1027" => Ok(Version::R2013),
         b"AC1032" => Ok(Version::R2018),
         t if t.starts_with(b"AC") => Err(bad(format!(
-            "drawing version {} is not supported; save it as AutoCAD 2018, 2013, 2010, 2007 or 2004",
+            "drawing version {} is not supported; save it as AutoCAD 2018, 2013, 2010, 2007, 2004 or 2000",
             String::from_utf8_lossy(t)
         ))),
         _ => Err(bad("not a DWG drawing (it does not start with a version)")),
@@ -244,6 +250,9 @@ pub fn read_sections_with(bytes: &[u8], max_total: usize) -> Result<Sections> {
     let version = version(bytes)?;
     if version == Version::R2007 {
         return r2007::read_sections(bytes, max_total);
+    }
+    if version == Version::R2000 {
+        return r2000::read_sections(bytes, max_total);
     }
     let header = second_header(bytes)?;
     let page_map_at = header

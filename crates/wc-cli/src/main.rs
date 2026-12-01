@@ -1881,7 +1881,7 @@ enum ImportCmd {
         #[arg(long)]
         lib: Option<PathBuf>,
     },
-    /// A DWG drawing onto a page, read by WiringCraft's own DWG reader (AutoCAD 2004 to 2018).
+    /// A DWG drawing onto a page, read by WiringCraft's own DWG reader (AutoCAD 2000 to 2018).
     /// A file it refuses is converted to DXF by an installed converter (ODA File Converter,
     /// `dwg2dxf`, or the command in WIRINGCRAFT_DWG2DXF with {in} and {out}).
     PageDwg {
