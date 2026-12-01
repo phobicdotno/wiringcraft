@@ -88,6 +88,7 @@ impl TemplatePick {
         let root = prefs::templates_dir().ok_or(NO_TEMPLATES_DIR)?;
         let new = wc_core::base::rename_template(&root, from, to.trim()).map_err(|e| e.to_string())?;
         *self = Self::load();
+        self.rename = to.trim().to_owned();
         *base = new.to_string_lossy().into_owned();
         Ok(())
     }
@@ -4166,7 +4167,10 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(&mut templates.rename).desired_width(160.0));
                                     if ui
-                                        .add_enabled(templates.rename.trim() != n, egui::Button::new("Rename"))
+                                        .add_enabled(
+                            !templates.rename.trim().is_empty() && templates.rename.trim() != n,
+                            egui::Button::new("Rename"),
+                        )
                                         .on_hover_text("Rename the saved template")
                                         .clicked()
                                     {
@@ -4200,7 +4204,12 @@ impl App {
                             ui.end_row();
                         });
                     let t = theme::Theme::of(ui.ctx());
-                    if let Some(n) = templates.confirm_delete.clone() {
+                    // Asked only while that template is still the one picked.
+                    if let Some(n) = templates
+                        .confirm_delete
+                        .clone()
+                        .filter(|n| picked.as_deref() == Some(n.as_str()))
+                    {
                         let folder = templates
                             .list
                             .iter()
@@ -6184,9 +6193,6 @@ impl App {
         }
     }
 
-    /// New project, Create: as [`App::new_project`], except that a base project in a git
-    /// repository is fetched on a thread of its own ([`App::fetch`]), with a note and Cancel,
-    /// and the project opens once it is there.
     /// Save the open project as the template `name` (File > Save as template); an existing
     /// template of that name is only replaced with `replace`.
     fn save_as_template(&self, name: &str, replace: bool) -> Result<PathBuf, String> {
@@ -6195,6 +6201,9 @@ impl App {
         wc_core::base::save_template(&open.dir, &open.project, &root, name, replace).map_err(|e| e.to_string())
     }
 
+    /// New project, Create: as [`App::new_project`], except that a base project in a git
+    /// repository is fetched on a thread of its own ([`App::fetch`]), with a note and Cancel,
+    /// and the project opens once it is there.
     fn start_new_project(&mut self, dir: &std::path::Path, name: &str, base: Option<&str>) {
         // Checked before the project is made: it would open in place of this one.
         if self.held_by_symbol_edits("The project was not made") {
