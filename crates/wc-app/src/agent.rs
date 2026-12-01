@@ -4466,6 +4466,7 @@ mod tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,

@@ -2900,6 +2900,134 @@ impl Open {
         Ok(())
     }
 
+    /// The project's own copy of symbol `id` (the version its lock pins), with the pin; an
+    /// error when the project has no copy of it.
+    fn symbol_copy(&self, id: &str) -> Result<(Symbol, wc_core::LockEntry), String> {
+        let pin = self
+            .project
+            .lock
+            .symbols
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("The project has no copy of symbol {id}."))?;
+        let copy = match self.symbols.get(id) {
+            Some(s) => s.clone(),
+            None => store::read_vendored_symbol(&self.dir, id).map_err(|e| e.to_string())?,
+        };
+        Ok((copy, pin))
+    }
+
+    /// Put `new` in place of the project's copy `old` of symbol `id` (pinned by `pin`), as one
+    /// undo step: the new file is written first, so a failure changes nothing. Undo writes the
+    /// old version back from the versions kept ([`Open::sync_symbols`]).
+    fn replace_symbol_copy(
+        &mut self,
+        id: &str,
+        old: Symbol,
+        new: Symbol,
+        pin: wc_core::LockEntry,
+    ) -> Result<(), String> {
+        self.write_symbol_file(&new)?;
+        self.checkpoint();
+        self.symbol_versions.insert(old.hash(), old);
+        self.symbol_versions.insert(new.hash(), new.clone());
+        self.project.lock.symbols.remove(id);
+        self.project.lock.symbols.insert(
+            new.id.clone(),
+            wc_core::LockEntry {
+                source: pin.source,
+                hash: new.hash(),
+            },
+        );
+        if new.id != id {
+            for page in &mut self.project.pages {
+                for s in page.symbols.iter_mut().filter(|s| s.symbol == id) {
+                    s.symbol = new.id.clone();
+                }
+            }
+            self.symbols.remove(id);
+            // The old file is left for nothing: Undo writes it again from the kept version.
+            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        self.symbols.insert(new.id.clone(), new);
+        self.relist_symbols();
+        Ok(())
+    }
+
+    /// Give the project's own copy of symbol `from` the id `to` (Library manager), and every
+    /// placed symbol that uses it, as one undo step. Refused for a black box's symbol, for an
+    /// id that is not valid, and for one the project or a library source already has (ignoring
+    /// case, as file names on Windows and macOS do). A library source's file is not changed.
+    pub fn rename_symbol_copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to == from {
+            return Ok(());
+        }
+        let (old, pin) = self.symbol_copy(from)?;
+        if store::is_box_symbol(from) || store::is_box_symbol(to) {
+            return Err("A black box's own symbol is named after its page and box; it is not renamed here.".into());
+        }
+        store::check_id(to).map_err(|e| format!("{to:?} cannot be a symbol id: {e}"))?;
+        let taken = |k: &String| k.eq_ignore_ascii_case(to) && k != from;
+        if self.project.lock.symbols.keys().any(taken) || self.symbols.keys().any(taken) {
+            return Err(format!("The project already has a symbol {to}; pick another id."));
+        }
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && let Some((id, source)) = lib.index(ItemKind::Symbol).into_iter().find(|(k, _)| taken(k))
+        {
+            return Err(format!(
+                "Library {source} has a symbol {id}; pick another id, so placing it never takes the wrong one."
+            ));
+        }
+        let mut new = old.clone();
+        new.id = to.to_owned();
+        self.replace_symbol_copy(from, old, new, pin)
+    }
+
+    /// Put the project's own copy of symbol `id` in `category` (Library manager), as one undo
+    /// step. A library source's file is not changed.
+    pub fn set_symbol_copy_category(&mut self, id: &str, category: &str) -> Result<(), String> {
+        let (old, pin) = self.symbol_copy(id)?;
+        let category = category.trim();
+        if old.category == category {
+            return Ok(());
+        }
+        let mut new = old.clone();
+        new.category = category.to_owned();
+        self.replace_symbol_copy(id, old, new, pin)
+    }
+
+    /// Delete the project's own copy of symbol `id` (Library manager), as one undo step.
+    /// Refused while a page places it, naming those pages.
+    pub fn delete_symbol_copy(&mut self, id: &str) -> Result<(), String> {
+        let (old, _) = self.symbol_copy(id)?;
+        let pages: Vec<String> = self
+            .project
+            .pages
+            .iter()
+            .filter(|p| p.symbols.iter().any(|s| s.symbol == id))
+            .map(|p| p.number.clone())
+            .collect();
+        if !pages.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: it is used on page{} {}.",
+                if pages.len() == 1 { "" } else { "s" },
+                pages.join(", ")
+            ));
+        }
+        self.checkpoint();
+        self.symbol_versions.insert(old.hash(), old);
+        self.project.lock.symbols.remove(id);
+        self.symbols.remove(id);
+        if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, id) {
+            let _ = std::fs::remove_file(path);
+        }
+        self.relist_symbols();
+        Ok(())
+    }
+
     pub fn save(&mut self) -> Result<usize, String> {
         self.follow_terminals();
         self.put_back_unrestored_files()?;

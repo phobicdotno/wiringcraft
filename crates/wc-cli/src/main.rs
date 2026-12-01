@@ -1651,7 +1651,8 @@ enum PageCmd {
 #[derive(Subcommand)]
 enum LibCmd {
     /// Add a source after the existing ones. Earlier sources win over later ones, so the new
-    /// one loses to them; to change the order, move the `[[library]]` tables in `project.toml`.
+    /// one loses to them; to change the order, use the app's Library manager or move the `[[library]]` tables in
+    /// `project.toml`.
     Add {
         /// The source's name, used in item listings.
         name: String,
@@ -5957,19 +5958,15 @@ fn lib_cmd(dir: &Path, lc: LibCmd) -> Res<()> {
             location,
             reference,
         } => {
-            store::check_id(&name).map_err(e)?;
-            if p.meta.libraries.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
-                return Err(format!("source {name:?} exists; pick another name"));
-            }
-            if kind != "folder" && kind != "git" {
-                return Err(format!("unknown source kind {kind:?}: use folder or git"));
-            }
-            p.meta.libraries.push(LibrarySource {
-                name,
-                kind,
-                location,
-                reference,
-            });
+            wc_library::add_source(
+                &mut p.meta.libraries,
+                LibrarySource {
+                    name,
+                    kind,
+                    location,
+                    reference,
+                },
+            )?;
             save(dir, &p)?;
         }
         LibCmd::Sync => {

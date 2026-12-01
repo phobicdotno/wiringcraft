@@ -16,6 +16,7 @@ mod icons;
 mod import_symbols;
 mod imports;
 mod layers;
+mod library_manager;
 mod live_check;
 mod macro_form;
 mod panel_view;
@@ -400,6 +401,8 @@ struct App {
     pending_for: Option<PathBuf>,
     /// The terminal strip editor, while open.
     strip_editor: Option<strip_editor::StripEditor>,
+    /// The Library manager window, while open.
+    library_manager: Option<library_manager::LibraryManager>,
     /// The layer list window is open.
     show_layers: bool,
     /// The project check that runs after each edit (Check while drawing).
@@ -1058,6 +1061,7 @@ impl App {
             pending_for: None,
             show_layers: prefs.show_layers,
             strip_editor: None,
+            library_manager: None,
             live: Default::default(),
             check_follows_live: false,
             fetch: None,
@@ -2016,6 +2020,7 @@ impl App {
         self.panels.reset();
         self.find = None;
         self.strip_editor = None;
+        self.library_manager = None;
         self.ed.message = format!("Closed {}", closed.dir.display());
     }
 
@@ -2171,6 +2176,13 @@ impl App {
             }
             Action::JoinSession => {
                 self.share.show_join();
+                return;
+            }
+            Action::LibraryManager => {
+                if let Some(o) = self.open.as_ref() {
+                    self.library_manager
+                        .get_or_insert_with(|| library_manager::LibraryManager::for_project(o));
+                }
                 return;
             }
             _ => {}
@@ -5630,6 +5642,7 @@ impl App {
             || self.importing.is_some()
             || self.symbol_editor.is_some()
             || self.strip_editor.is_some()
+            || self.library_manager.is_some()
             || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
         {
             if matches!(self.dialog, Some(Dialog::Fetching(_))) {
@@ -7670,6 +7683,7 @@ impl eframe::App for App {
             self.symbol_editor_window(ctx);
             self.find_window(ctx);
             self.strip_editor_window(ctx);
+            self.library_manager_window(ctx);
             self.layers_window(ctx);
         }
         // The import window shows the layer list itself: it takes the clicks for any other.
@@ -7949,6 +7963,45 @@ impl App {
         if !ed.show(ctx, open) {
             self.strip_editor = None;
         }
+    }
+
+    /// The Library manager, while open and its project is; a symbol it opens goes to the symbol
+    /// editor.
+    fn library_manager_window(&mut self, ctx: &egui::Context) {
+        let (Some(m), Some(open)) = (self.library_manager.as_mut(), self.open.as_mut()) else {
+            self.library_manager = None;
+            return;
+        };
+        // The window belongs to the project it was opened in, as the strip editor does.
+        if m.owner.as_deref() != Some(open.dir.as_path()) {
+            self.library_manager = None;
+            return;
+        }
+        let (keep, out) = m.show(ctx, open);
+        if !keep {
+            self.library_manager = None;
+        }
+        if let library_manager::Outcome::Edit { id, symbol, source } = out {
+            self.edit_symbol_from_manager(&id, *symbol, &source);
+        }
+    }
+
+    /// Open `symbol` (from library `source`) in the symbol editor, as Edit symbol does.
+    fn edit_symbol_from_manager(&mut self, id: &str, symbol: wc_core::Symbol, source: &str) {
+        let Some(open) = self.open.as_ref() else { return };
+        if self.symbol_editor.is_some() {
+            if let Some(m) = self.library_manager.as_mut() {
+                m.message = "The symbol editor is open already: close it first.".into();
+            }
+            return;
+        }
+        let targets = wc_library::Library::open(&open.dir, &open.project)
+            .map(|l| folder_targets(&l, open))
+            .unwrap_or_default();
+        let mut ed = symbol_editor::SymbolEditor::edit(id, symbol, source, targets);
+        ed.owner = Some(open.dir.clone());
+        ed.choices = open.library.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
+        self.symbol_editor = Some(ed);
     }
 
     /// Show a find hit: open its page and select the item.
@@ -9724,6 +9777,7 @@ mod nudge_tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -12776,6 +12830,7 @@ mod menu_action_tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -12808,6 +12863,24 @@ mod menu_action_tests {
             },
             |ctx| a.dialogs(ctx),
         );
+    }
+
+    #[test]
+    fn the_library_manager_opens_for_the_open_project_and_closes_with_it() {
+        let (_tmp, mut a, _) = app();
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let dir = a.open.as_ref().map(|o| o.dir.clone());
+        assert!(dir.is_some());
+        assert_eq!(a.library_manager.as_ref().and_then(|m| m.owner.clone()), dir);
+        // Another project in its place closes the window.
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        if let Some(m) = a.library_manager.as_mut() {
+            m.owner = Some(std::path::PathBuf::from("elsewhere"));
+        }
+        let _ = ctx.run(egui::RawInput::default(), |ctx| a.library_manager_window(ctx));
+        assert!(a.library_manager.is_none());
     }
 
     #[test]

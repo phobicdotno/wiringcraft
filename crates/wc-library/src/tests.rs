@@ -1084,3 +1084,51 @@ fn every_starter_pin_sits_on_the_5_mm_grid() -> Result<()> {
     assert!(off.is_empty(), "pins off the 5 mm grid: {off:?}");
     Ok(())
 }
+
+#[test]
+fn a_source_is_added_last_and_a_taken_name_a_bad_kind_or_no_location_is_refused() {
+    let src = |name: &str, kind: &str, location: &str| LibrarySource {
+        name: name.into(),
+        kind: kind.into(),
+        location: location.into(),
+        reference: None,
+    };
+    let mut sources = vec![src("own", "folder", "library")];
+    assert_eq!(
+        add_source(&mut sources, src("shop", "git", "https://example.com/lib.git")),
+        Ok(())
+    );
+    assert_eq!(
+        sources.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+        ["own", "shop"]
+    );
+    let before = sources.clone();
+    let refused = [
+        add_source(&mut sources, src("SHOP", "folder", "x")),
+        add_source(&mut sources, src("web", "http", "x")),
+        add_source(&mut sources, src("bad name", "folder", "x")),
+        add_source(&mut sources, src("empty", "folder", "  ")),
+    ];
+    assert!(refused[0].as_ref().is_err_and(|e| e.contains("exists")), "{refused:?}");
+    assert!(
+        refused[1].as_ref().is_err_and(|e| e.contains("folder or git")),
+        "{refused:?}"
+    );
+    assert!(refused[2].is_err() && refused[3].is_err(), "{refused:?}");
+    assert_eq!(sources, before);
+}
+
+#[test]
+fn one_folder_source_is_synced_on_its_own() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| wc_core::Error::io("tmp", e))?;
+    std::fs::create_dir_all(tmp.path().join("lib")).map_err(|e| wc_core::Error::io("lib", e))?;
+    let source = LibrarySource {
+        name: "own".into(),
+        kind: "folder".into(),
+        location: "lib".into(),
+        reference: None,
+    };
+    let line = sync_source(tmp.path(), &source)?;
+    assert!(line.starts_with("own: folder"), "{line}");
+    Ok(())
+}
