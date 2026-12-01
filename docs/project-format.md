@@ -139,7 +139,9 @@ hash = "sha256:c349eeb58508cd21"
 
 A black box drawn with `box` is a symbol of the project itself, saved as
 `vendor/symbols/box.<page>.<id>.json`. A save removes such a file when no page places it and the
-lock does not pin it. Other vendored files are never removed by a save.
+lock does not pin it. Other vendored files are never removed by a save. In the app, editing a box
+that has been saved (and Undo or Redo of such an edit) changes its file only with the next save,
+so a project closed without saving keeps the box file the saved lock pins.
 
 ## pages/
 

@@ -2338,14 +2338,13 @@ impl Open {
     /// Whether Undo or Redo leaves the vendored file of `id` as it is and lets the next save
     /// write version `want` (#2080): the file holds the version the saved lock pins, and `want`
     /// is another one. Writing it now would leave the file out of step with the saved lock
-    /// when the project is then left without saving. A black box's symbol is written at once,
-    /// as its edits are.
+    /// when the project is then left without saving. A black box's symbol is handled the same
+    /// way, as its edits are (#2084).
     fn keeps_saved_file(&self, saved: Option<&wc_core::Lockfile>, kind: ItemKind, id: &str, want: &str) -> bool {
         let Some(saved) = saved else {
             return false;
         };
         let pins = match kind {
-            ItemKind::Symbol if store::is_box_symbol(id) => return false,
             ItemKind::Symbol => &saved.symbols,
             ItemKind::Part => &saved.parts,
         };
@@ -4092,10 +4091,19 @@ impl Open {
         let new = plan.symbol.clone();
         self.check_box_file_unchanged(&symbol_id, &old)?;
         self.check_symbol_repair_baseline(&symbol_id)?;
-        self.write_symbol_file(&new)?;
-        // The file holds the loaded version again: a later change on disk is checked for, and a
-        // repair a refused change queued for it would write an older version over this one.
-        self.stale_symbol_files.remove(&symbol_id);
+        // A file that holds the version the saved lock pins keeps it until the next save, as
+        // Library manager changes do (#2084): leaving without saving then keeps the file in
+        // step with the saved lock. Otherwise (a box not saved yet, or a file already ahead of
+        // the saved lock) the new version is written at once.
+        if self.keeps_saved_file(self.saved_lock().as_ref(), ItemKind::Symbol, &symbol_id, &new.hash()) {
+            self.stale_symbol_files.insert(symbol_id.clone());
+        } else {
+            self.write_symbol_file(&new)?;
+            // The file holds the loaded version again: a later change on disk is checked for.
+            self.stale_symbol_files.remove(&symbol_id);
+        }
+        // A repair a refused change queued for the file would write an older version over the
+        // one the box now has (at once or with the next save).
         self.symbol_file_written(&symbol_id);
         self.checkpoint();
         self.project.lock.symbols.insert(
@@ -8546,12 +8554,77 @@ pub(crate) mod tests {
             .unwrap();
     }
 
+    /// The box file in the project folder of `o` holds the version its saved lock pins.
+    fn box_file_matches_saved_lock(o: &Open, symbol_id: &str) {
+        let saved = o.saved_lock().unwrap();
+        let on_disk = store::read_vendored_symbol(&o.dir, symbol_id).unwrap();
+        assert_eq!(saved.symbols[symbol_id].hash, on_disk.hash());
+        let reopened = Open::load(&o.dir).unwrap();
+        assert_eq!(reopened.symbols[symbol_id], on_disk, "the saved version loads");
+    }
+
+    #[test]
+    fn a_box_edit_left_without_saving_keeps_the_file_the_saved_lock_pins() {
+        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let old = o.symbols[&symbol_id].clone();
+        widen_box(&mut o, &id);
+        assert_ne!(o.symbols[&symbol_id], old, "the box changed");
+        // Don't save: the file is still the saved version (#2084).
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), old);
+        box_file_matches_saved_lock(&o, &symbol_id);
+        // A second edit before the save is held back too, and the save writes the last one.
+        o.edit_black_box(1, &id, (40.0, 10.0), &box_pin(), &BTreeMap::new(), &Default::default())
+            .unwrap();
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), old);
+        o.save().unwrap();
+        assert_eq!(
+            store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(),
+            o.symbols[&symbol_id]
+        );
+        box_file_matches_saved_lock(&o, &symbol_id);
+    }
+
+    #[test]
+    fn a_saved_box_edit_undone_and_left_without_saving_keeps_the_file_the_saved_lock_pins() {
+        let (_tmp, mut o, id, symbol_id) = saved_box();
+        let old = o.symbols[&symbol_id].clone();
+        widen_box(&mut o, &id);
+        let new = o.symbols[&symbol_id].clone();
+        o.save().unwrap();
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.symbols[&symbol_id], old, "Undo brings the old box back");
+        // Don't save: the file stays the saved (edited) version.
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), new);
+        box_file_matches_saved_lock(&o, &symbol_id);
+        // Redo, Undo and a save: the file follows the lock.
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), new);
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        o.save().unwrap();
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), old);
+        box_file_matches_saved_lock(&o, &symbol_id);
+    }
+
     #[test]
     fn a_refused_box_edit_is_unsaved_work_until_its_file_is_written_back() {
         let (_tmp, mut o, id, symbol_id) = saved_box();
-        let old = o.symbols[&symbol_id].clone();
+        let saved = o.symbols[&symbol_id].clone();
+        // The file of a saved box keeps the saved version until the next save (#2084): a
+        // refused edit leaves nothing to write back.
         let m = o.mark();
         widen_box(&mut o, &id);
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), saved);
+        o.back_to(m).unwrap();
+        assert_eq!(o.symbols[&symbol_id], saved);
+        assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), saved);
+        // A file already ahead of the saved lock takes an edit at once, so a refused edit is
+        // unsaved work until the file is written back.
+        widen_box(&mut o, &id);
+        o.rewrite_stale_symbol_files().unwrap();
+        let old = o.symbols[&symbol_id].clone();
+        let m = o.mark();
+        o.edit_black_box(1, &id, (40.0, 10.0), &box_pin(), &BTreeMap::new(), &Default::default())
+            .unwrap();
         assert_ne!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), old);
         o.back_to(m).unwrap();
         assert_eq!(o.symbols[&symbol_id], old);
@@ -8687,6 +8760,8 @@ pub(crate) mod tests {
         // The outer change edits the box: the project pins that version.
         let outer = o.mark();
         widen_box(&mut o, &id);
+        // Written now (a saved box's edit otherwise waits for the save, #2084).
+        o.rewrite_stale_symbol_files().unwrap();
         let pinned = o.symbols[&symbol_id].clone();
         assert_ne!(pinned, first);
         // Another program changes the box file and it is read in; then the pinned copy is put
