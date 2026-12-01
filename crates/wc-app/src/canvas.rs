@@ -625,6 +625,32 @@ thread_local! {
     static TRIANGULATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Fill the outline `points` (`pts` on screen) with `colour`, without an outline. A shape with
+/// too many points to cut into triangles without stalling the editor shows its outline in
+/// `fallback` instead.
+fn fill_outline(p: &egui::Painter, points: &[Point], pts: Vec<Pos2>, colour: Color32, fallback: Stroke) {
+    if convex(&pts) {
+        p.add(EShape::convex_polygon(pts, colour, Stroke::NONE));
+        return;
+    }
+    // egui fills only convex paths itself, so cut the outline into triangles.
+    let tris = p
+        .ctx()
+        .memory_mut(|m| m.caches.cache::<TriCache>().get(FillKey(points)));
+    if let Some(tris) = tris {
+        let mut mesh = egui::Mesh::default();
+        for p in &pts {
+            mesh.colored_vertex(*p, colour);
+        }
+        for &[a, b, c] in tris.iter() {
+            mesh.add_triangle(a, b, c);
+        }
+        p.add(EShape::mesh(mesh));
+    } else {
+        p.add(EShape::closed_line(pts, fallback));
+    }
+}
+
 pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke) {
     match s {
         Shape::Dimension { .. } => {
@@ -635,30 +661,18 @@ pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke)
         Shape::Line { a, b } => {
             p.line_segment([xf.s(*a), xf.s(*b)], stroke);
         }
+        // A mask is filled with the paper's colour, hiding what was painted under it.
+        Shape::Mask { points } => {
+            let pts: Vec<Pos2> = points.iter().map(|q| xf.s(*q)).collect();
+            let paper = theme::Theme::of(p.ctx()).paper;
+            fill_outline(p, points, pts, paper, Stroke::new(stroke.width, paper));
+        }
         Shape::Polyline { points, closed, filled } => {
             let pts: Vec<Pos2> = points.iter().map(|q| xf.s(*q)).collect();
             // A filled shape is drawn without its outline: the cut that carries a hole would
             // show as a line.
-            if *filled && convex(&pts) {
-                p.add(EShape::convex_polygon(pts, stroke.color, Stroke::NONE));
-            } else if *filled {
-                // egui fills only convex paths itself, so cut the outline into triangles.
-                let tris = p
-                    .ctx()
-                    .memory_mut(|m| m.caches.cache::<TriCache>().get(FillKey(points)));
-                if let Some(tris) = tris {
-                    let mut mesh = egui::Mesh::default();
-                    for p in &pts {
-                        mesh.colored_vertex(*p, stroke.color);
-                    }
-                    for &[a, b, c] in tris.iter() {
-                        mesh.add_triangle(a, b, c);
-                    }
-                    p.add(EShape::mesh(mesh));
-                } else {
-                    // Too many points to cut up without stalling the editor: its outline at least.
-                    p.add(EShape::closed_line(pts, stroke));
-                }
+            if *filled {
+                fill_outline(p, points, pts, stroke.color, stroke);
             } else if *closed {
                 p.add(EShape::closed_line(pts, stroke));
             } else {
@@ -4568,6 +4582,58 @@ mod tests {
         );
         assert!(paint(), "and filled on the next frame too");
         assert_eq!(runs() - start, 1, "from the cached triangles");
+    }
+
+    /// A mask is filled with the paper's colour, not the line colour, in light and dark mode;
+    /// a hollow one (not convex) too (#2044).
+    #[test]
+    fn a_mask_is_filled_with_the_paper_colour() {
+        let ctx = egui::Context::default();
+        let xf = Xf {
+            origin: Pos2::new(200.0, 200.0),
+            zoom: 1.0,
+        };
+        let square = Shape::Mask {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+                Point::new(0.0, 10.0),
+            ],
+        };
+        let notched = Shape::Mask {
+            points: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(5.0, 5.0),
+                Point::new(10.0, 10.0),
+                Point::new(0.0, 10.0),
+            ],
+        };
+        crate::theme::install_fonts(&ctx);
+        for dark in [false, true] {
+            crate::theme::apply(
+                &ctx,
+                if dark {
+                    crate::theme::Mode::Dark
+                } else {
+                    crate::theme::Mode::Light
+                },
+            );
+            let paper = crate::theme::Theme::of(&ctx).paper;
+            for shape in [&square, &notched] {
+                let out = ctx.run(egui::RawInput::default(), |ctx| {
+                    let p = ctx.layer_painter(egui::LayerId::background());
+                    paint_shape(&p, &xf, shape, Stroke::new(1.0_f32, Color32::BLACK));
+                });
+                let filled = out.shapes.iter().any(|c| match &c.shape {
+                    EShape::Path(path) => path.fill == paper,
+                    EShape::Mesh(m) => !m.vertices.is_empty() && m.vertices.iter().all(|v| v.color == paper),
+                    _ => false,
+                });
+                assert!(filled, "dark {dark}: {:?}", out.shapes);
+            }
+        }
     }
 
     #[test]

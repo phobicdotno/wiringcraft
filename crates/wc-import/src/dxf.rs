@@ -2,7 +2,8 @@
 //!
 //! Supported entities: LINE, CIRCLE, ARC, ELLIPSE, SPLINE, HATCH, SOLID/TRACE, LWPOLYLINE,
 //! POLYLINE/VERTEX, TEXT, MTEXT, POINT, INSERT (block references, exploded or turned into
-//! library symbols) and DIMENSION (drawn by its block). Ellipses and splines become polylines through sampled points; a solid hatch
+//! library symbols), DIMENSION (drawn by its block) and WIPEOUT (a mask filled with the paper's
+//! colour). Ellipses and splines become polylines through sampled points; a solid hatch
 //! and a SOLID become filled outlines, a patterned hatch its outline. Other entities are counted
 //! in one warning per kind.
 //! DXF has y pointing up; WiringCraft pages have y pointing down, so y is flipped on the way in.
@@ -746,6 +747,11 @@ fn shapes(
                     angle: normal_angle(angle + xf.rot),
                 })
             }
+            // A mask: its clip boundary, filled with the paper's colour (#2044).
+            "WIPEOUT" => {
+                let pts: Vec<Point> = wipeout_outline(e).into_iter().map(|(x, y)| q(x, y)).collect();
+                (pts.len() >= 3).then_some(Shape::Mask { points: pts })
+            }
             "SOLID" | "TRACE" => {
                 // Corners in the order 1, 2, 4, 3: the third and fourth make a "Z".
                 let mut pts = vec![q(e.f(10), e.f(20)), q(e.f(11), e.f(21)), q(e.f(13), e.f(23))];
@@ -898,7 +904,7 @@ fn finite_points(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
         Shape::Line { a, b } | Shape::Rect { min: a, max: b } | Shape::Dimension { a, b, .. } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, .. } | Shape::Arc { center, .. } => pt(center),
         Shape::Text { at, .. } => pt(at),
     }
@@ -909,7 +915,7 @@ fn finite_shape(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
         Shape::Line { a, b } | Shape::Rect { min: a, max: b } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, radius, .. } => pt(center) && radius.is_finite(),
         Shape::Arc {
             center,
@@ -936,6 +942,40 @@ fn vertices(e: &Entity) -> Vec<((f64, f64), f64)> {
         }
     }
     vs
+}
+
+/// The outline of a WIPEOUT in the entity's own coordinates. Its clip boundary points (14/24,
+/// repeated) are pixel coordinates of an image of 13/23 pixels whose pixel 0,0 is the top left
+/// one, centred on its pixel: with the insertion point 10/20 and the U and V vectors 11/21 and
+/// 12/22 (one pixel's width and height), pixel (px, py) is at
+/// `insert + u (px + 0.5) + v (height - py - 0.5)`. A rectangle boundary (71 = 1, or two points)
+/// gives two opposite corners. The mapping follows how ezdxf places a WIPEOUT's boundary
+/// (inferred, not from the DXF reference, which leaves it out); it puts a WIPEOUT of size 1 x 1
+/// with corners (-0.5, -0.5) and (0.5, 0.5) over insert to insert + u + v.
+fn wipeout_outline(e: &Entity) -> Vec<(f64, f64)> {
+    let mut boundary: Vec<(f64, f64)> = Vec::new();
+    for (code, v) in &e.codes {
+        let n = v.trim().parse::<f64>().unwrap_or(f64::NAN);
+        match (*code, boundary.last_mut()) {
+            (14, _) => boundary.push((n, f64::NAN)),
+            (24, Some(last)) => last.1 = n,
+            _ => {}
+        }
+    }
+    if let [a, b] = boundary[..] {
+        boundary = vec![a, (b.0, a.1), b, (a.0, b.1)];
+    }
+    let (ix, iy) = (e.f(10), e.f(20));
+    let (ux, uy, vx, vy) = (e.f(11), e.f(21), e.f(12), e.f(22));
+    let height = e.f_or(23, 1.0);
+    boundary
+        .into_iter()
+        .map(|(px, py)| {
+            let (a, b) = (px + 0.5, height - py - 0.5);
+            (ix + ux * a + vx * b, iy + uy * a + vy * b)
+        })
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect()
 }
 
 /// A polyline of at least two points, or nothing.
@@ -4618,6 +4658,31 @@ mod tests {
         let (square, closed, filled) = poly(&g[1]);
         assert!(closed && filled);
         assert_eq!(square[2], Point::new(1.0, -1.0), "the fourth corner comes third");
+        Ok(())
+    }
+
+    /// A WIPEOUT becomes a mask over its clip boundary (#2044): one of a single pixel with a
+    /// rectangle boundary, one of 100 x 50 pixels with the same rectangle as four points. Both
+    /// cover (10, 20) to (40, 35).
+    #[test]
+    fn a_wipeout_is_a_mask() -> Result<()> {
+        let ents = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n\
+            0\nWIPEOUT\n10\n10\n20\n20\n11\n0.3\n21\n0\n12\n0\n22\n0.3\n13\n100\n23\n50\n\
+            71\n2\n91\n4\n14\n-0.5\n24\n-0.5\n14\n99.5\n24\n-0.5\n14\n99.5\n24\n49.5\n14\n-0.5\n24\n49.5\n";
+        let (g, skipped) = drawn(ents, "")?;
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(g.len(), 2, "{g:?}");
+        for shape in &g {
+            let Shape::Mask { points } = shape else {
+                unreachable!("not a mask: {shape:?}")
+            };
+            assert_eq!(points.len(), 4, "{points:?}");
+            let (min, max) = shape.bounds();
+            let close = |a: Point, b: Point| a.distance(b) < 1e-9;
+            assert!(close(min, Point::new(10.0, -35.0)), "{points:?}");
+            assert!(close(max, Point::new(40.0, -20.0)), "{points:?}");
+        }
         Ok(())
     }
 

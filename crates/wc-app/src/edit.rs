@@ -412,6 +412,14 @@ pub fn graphic_hit(g: &Shape, at: Point, tol: f64) -> bool {
             }
             near_path(&pts) || (*filled && inside_outline(at, points))
         }
+        // A mask is hit inside it, as a filled polyline is.
+        Shape::Mask { points } => {
+            let mut pts = points.clone();
+            if let Some(f) = points.first() {
+                pts.push(*f);
+            }
+            near_path(&pts) || inside_outline(at, points)
+        }
         Shape::Rect { min, max } => near_path(&[*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y), *min]),
         Shape::Circle { center, radius, filled } => {
             let d = at.distance(*center);

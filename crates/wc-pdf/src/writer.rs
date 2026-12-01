@@ -732,6 +732,15 @@ impl Pen {
         self.polyline(&[a, b], false);
     }
 
+    /// A closed outline filled with the paper's white and no outline, hiding what was drawn
+    /// under it (a DWG WIPEOUT). The pen colour stays as it was.
+    pub fn mask(&mut self, pts: &[(f64, f64)]) {
+        let (r, g, b) = self.ink.rgb;
+        self.colour(1.0, 1.0, 1.0);
+        self.polygon_filled(pts);
+        self.colour(r, g, b);
+    }
+
     fn path(&mut self, points: Vec<(f64, f64)>, closed: bool, filled: bool) {
         self.prims.push(Prim::Path {
             points,

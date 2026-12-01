@@ -1299,6 +1299,10 @@ fn shape_properties(ui: &mut egui::Ui, shape: &mut Shape) {
             ui.label(RichText::new("Line").strong());
             ui.label(format!("From {:.1}, {:.1} to {:.1}, {:.1}", a.x, a.y, b.x, b.y));
         }
+        Shape::Mask { points } => {
+            ui.label(RichText::new("Mask").strong());
+            ui.label(format!("{} points, filled with the paper colour", points.len()));
+        }
         Shape::Polyline { points, closed, filled } => {
             polyline_properties(ui, points.len(), closed, filled);
         }

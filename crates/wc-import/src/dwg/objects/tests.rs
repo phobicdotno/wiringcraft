@@ -2971,7 +2971,7 @@ fn cyrillic_2004(codepage: u16) -> Sections {
 fn a_2010_class_section_of_release_3_has_no_second_size() -> TestResult {
     // Releases 0 to 3: the bit size follows the first size, the flag sits `bitsize` after bit 159.
     let v = Version::R2010;
-    let ids = [(500, "WIPEOUT", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
+    let ids = [(500, "HELIX", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
     let mut wipeout = entity(v, 500, 0x300, head(None));
     wipeout.data.bd(0.0);
     let objs = vec![
@@ -2984,7 +2984,7 @@ fn a_2010_class_section_of_release_3_has_no_second_size() -> TestResult {
         let classes = classes_section_layout(v, false, 501, &ids);
         let d = drawing(&sections_with_classes_maint(v, &objs, classes, maint))?;
         assert_eq!(
-            d.skipped.get("WIPEOUT"),
+            d.skipped.get("HELIX"),
             Some(&1),
             "{maint}: {:?} {:?}",
             d.skipped,
@@ -3002,7 +3002,7 @@ fn a_2010_class_section_of_release_3_has_no_second_size() -> TestResult {
 
 #[test]
 fn a_2013_class_section_follows_the_release_and_2018_always_has_the_second_size() -> TestResult {
-    let ids = [(500, "WIPEOUT", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
+    let ids = [(500, "HELIX", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
     // (version, maintenance release, second size written)
     for (v, maint, second) in [
         (Version::R2013, 0, false),
@@ -3022,7 +3022,7 @@ fn a_2013_class_section_follows_the_release_and_2018_always_has_the_second_size(
         let classes = classes_section_raw(v, second, 501, &ids);
         let d = drawing(&sections_with_classes_maint(v, &objs, classes, maint))?;
         assert_eq!(
-            d.skipped.get("WIPEOUT"),
+            d.skipped.get("HELIX"),
             Some(&1),
             "{v:?} {maint}: {:?} {:?}",
             d.skipped,
@@ -3048,7 +3048,7 @@ fn a_2007_class_section_never_has_the_second_size() -> TestResult {
     // 2007 names its classes in a string stream as 2010 does, but whatever its maintenance
     // release, the bit size follows the first size: a second size is read as damage.
     let v = Version::R2007;
-    let ids = [(500, "WIPEOUT", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
+    let ids = [(500, "HELIX", 0x1F2), (501, "ACDBDICTIONARYWDFLT", 0x1F3)];
     let mut wipeout = entity(v, 500, 0x300, head(None));
     wipeout.data.bd(0.0);
     let objs = vec![
@@ -3061,7 +3061,7 @@ fn a_2007_class_section_never_has_the_second_size() -> TestResult {
         let classes = classes_section_raw(v, false, 501, &ids);
         let d = drawing(&sections_with_classes_maint(v, &objs, classes, maint))?;
         assert_eq!(
-            d.skipped.get("WIPEOUT"),
+            d.skipped.get("HELIX"),
             Some(&1),
             "{maint}: {:?} {:?}",
             d.skipped,
@@ -3085,7 +3085,7 @@ fn custom_entities_are_counted_by_their_class_name_and_custom_objects_not() -> T
         Version::R2013,
         Version::R2018,
     ] {
-        let classes = classes_section(v, &[(500, "WIPEOUT", true), (501, "ACDBDICTIONARYWDFLT", false)]);
+        let classes = classes_section(v, &[(500, "HELIX", true), (501, "ACDBDICTIONARYWDFLT", false)]);
         let mut wipeout = entity(v, 500, 0x300, head(None));
         wipeout.data.bd(0.0);
         let objs = vec![
@@ -3095,7 +3095,7 @@ fn custom_entities_are_counted_by_their_class_name_and_custom_objects_not() -> T
             Obj::new(v, 501, 0x301),
         ];
         let d = drawing(&sections_with_classes(v, &objs, classes))?;
-        assert_eq!(d.skipped.get("WIPEOUT"), Some(&1), "{v:?}: {:?}", d.skipped);
+        assert_eq!(d.skipped.get("HELIX"), Some(&1), "{v:?}: {:?}", d.skipped);
         assert_eq!(d.skipped.len(), 1, "nothing for the object: {:?}", d.skipped);
     }
     Ok(())
@@ -3115,7 +3115,7 @@ fn a_damaged_class_section_is_named_and_the_rest_read() -> TestResult {
             entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
             line(v, 0x300, head(None), (0.0, 0.0), (1.0, 0.0)),
         ];
-        let whole = classes_section(v, &[(500, "WIPEOUT", true), (501, "IMAGE", true)]);
+        let whole = classes_section(v, &[(500, "HELIX", true), (501, "IMAGE", true)]);
         // A wrong sentinel, a section cut in its header, and one cut inside its second class.
         for bad in [vec![0u8; 40], whole[..22].to_vec(), whole[..whole.len() - 6].to_vec()] {
             let d = drawing(&sections_with_classes(v, &objs, bad))?;
@@ -3153,7 +3153,7 @@ fn twice_listed_classes_and_odd_names_are_handled() -> TestResult {
         ]
     };
     // Class 500 listed twice: the section is damaged.
-    let twice = classes_section(v, &[(500, "WIPEOUT", true), (500, "IMAGE", false)]);
+    let twice = classes_section(v, &[(500, "HELIX", true), (500, "IMAGE", false)]);
     let d = drawing(&sections_with_classes(v, &objs(500), twice))?;
     assert!(d.damaged.iter().any(|r| r.contains("listed twice")), "{:?}", d.damaged);
     // A name that is no DXF name (it could pass for a counter) is counted by type number.
@@ -3186,14 +3186,14 @@ fn the_maintenance_release_comes_from_the_file_header() -> TestResult {
         &[
             section("AcDb:Handles", map),
             section("AcDb:AcDbObjects", objects),
-            section("AcDb:Classes", classes_section(v, &[(500, "WIPEOUT", true)])),
+            section("AcDb:Classes", classes_section(v, &[(500, "HELIX", true)])),
         ],
     );
     file[0x0B] = 6;
     let read = read_sections(&file)?;
     assert_eq!(read.maint, 6);
     let d = drawing(&read)?;
-    assert_eq!(d.skipped.get("WIPEOUT"), Some(&1), "{:?} {:?}", d.skipped, d.damaged);
+    assert_eq!(d.skipped.get("HELIX"), Some(&1), "{:?} {:?}", d.skipped, d.damaged);
     Ok(())
 }
 
@@ -3205,7 +3205,7 @@ fn a_2004_class_section_cut_inside_a_record_or_with_a_wrong_end_is_damaged() -> 
         entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
         line(v, 0x300, head(None), (0.0, 0.0), (1.0, 0.0)),
     ];
-    let whole = classes_section(v, &[(500, "WIPEOUT", true), (501, "IMAGE", true)]);
+    let whole = classes_section(v, &[(500, "HELIX", true), (501, "IMAGE", true)]);
     // The data area follows the 16-byte sentinel and the 4-byte size; then a CRC and the
     // closing sentinel.
     let size = u32::from_le_bytes(whole[16..20].try_into()?) as usize;
@@ -3220,7 +3220,7 @@ fn a_2004_class_section_cut_inside_a_record_or_with_a_wrong_end_is_damaged() -> 
     let last = wrong.len() - 1;
     wrong[last] ^= 0xFF;
     // A class numbered past the declared highest one.
-    let over = classes_section_max(v, 500, &[(501, "WIPEOUT", true)]);
+    let over = classes_section_max(v, 500, &[(501, "HELIX", true)]);
     for bad in [cut, wrong, over] {
         let d = drawing(&sections_with_classes(v, &objs, bad))?;
         assert_eq!(d.model.len(), 1, "the drawing is still read");
@@ -3245,9 +3245,9 @@ fn a_2010_class_record_that_cannot_be_read_and_a_cut_trailer_are_damage() -> Tes
     ];
     // Sizes, texts and trailer consistent, but the header declares a second class that is not
     // there: reading its record fails.
-    let short = classes_section_max(v, 501, &[(500, "WIPEOUT", true)]);
+    let short = classes_section_max(v, 501, &[(500, "HELIX", true)]);
     // The trailer cut off.
-    let whole = classes_section(v, &[(500, "WIPEOUT", true)]);
+    let whole = classes_section(v, &[(500, "HELIX", true)]);
     let cut = whole[..whole.len() - 10].to_vec();
     for bad in [short, cut] {
         let d = drawing(&sections_with_classes(v, &objs, bad))?;
@@ -3277,7 +3277,7 @@ fn a_class_with_an_unknown_item_class_id_is_damage() -> TestResult {
             entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
             line(v, 0x300, head(None), (0.0, 0.0), (1.0, 0.0)),
         ];
-        let zero = classes_section_ids(v, 500, &[(500, "WIPEOUT", 0)]);
+        let zero = classes_section_ids(v, 500, &[(500, "HELIX", 0)]);
         let d = drawing(&sections_with_classes(v, &objs, zero))?;
         assert_eq!(d.model.len(), 1, "{v:?}: the drawing is still read");
         assert!(
@@ -3303,7 +3303,7 @@ fn a_2010_class_section_with_its_closing_sentinel_4_bytes_early_is_refused() -> 
     // Release 6: the CRC (2 bytes) and the closing sentinel (16) end the section. Move them 4
     // bytes earlier, over the end of the class data area, once with the section 4 bytes shorter
     // and once padded back to its length.
-    let whole = classes_section(v, &[(500, "WIPEOUT", true)]);
+    let whole = classes_section(v, &[(500, "HELIX", true)]);
     let trailer_at = whole.len() - 18;
     let mut short = whole[..trailer_at - 4].to_vec();
     short.extend(&whole[trailer_at..]);
@@ -3349,7 +3349,7 @@ fn read_classes_gives_each_class_its_name_and_kind() -> TestResult {
         let data = classes_section(
             v,
             &[
-                (500, "WIPEOUT", true),
+                (500, "HELIX", true),
                 (501, "DICTIONARYVAR", false),
                 (502, "IMAGE", true),
             ],
@@ -3357,7 +3357,7 @@ fn read_classes_gives_each_class_its_name_and_kind() -> TestResult {
         let classes = read_classes(&data, v, 6)?;
         assert_eq!(classes.len(), 3, "{v:?}: {classes:?}");
         let want = [
-            (500, "WIPEOUT", true),
+            (500, "HELIX", true),
             (501, "DICTIONARYVAR", false),
             (502, "IMAGE", true),
         ];
@@ -3407,7 +3407,7 @@ fn more_classes_than_allowed_are_refused_before_any_is_read() {
 #[test]
 fn a_class_numbered_below_500_is_refused() {
     for v in CLASS_VERSIONS {
-        let e = class_error(&classes_section_max(v, 500, &[(499, "WIPEOUT", true)]), v);
+        let e = class_error(&classes_section_max(v, 500, &[(499, "HELIX", true)]), v);
         assert!(e.contains("class 499 is outside 500 to 500"), "{v:?}: {e}");
     }
 }
@@ -3415,7 +3415,7 @@ fn a_class_numbered_below_500_is_refused() {
 #[test]
 fn class_errors_name_the_section_and_say_dwg_once() {
     for v in CLASS_VERSIONS {
-        let twice = classes_section(v, &[(500, "WIPEOUT", true), (500, "IMAGE", true)]);
+        let twice = classes_section(v, &[(500, "HELIX", true), (500, "IMAGE", true)]);
         for data in [Vec::new(), vec![0u8; 40], twice] {
             let e = class_error(&data, v);
             assert!(
@@ -3430,7 +3430,7 @@ fn class_errors_name_the_section_and_say_dwg_once() {
 #[test]
 fn a_class_size_field_past_the_section_is_refused_without_overflow() {
     for v in CLASS_VERSIONS {
-        let whole = classes_section(v, &[(500, "WIPEOUT", true)]);
+        let whole = classes_section(v, &[(500, "HELIX", true)]);
         for size in [u32::MAX, u32::MAX - 3, whole.len() as u32] {
             let mut data = whole.clone();
             data[16..20].copy_from_slice(&size.to_le_bytes());
@@ -3440,7 +3440,7 @@ fn a_class_size_field_past_the_section_is_refused_without_overflow() {
     }
     // From 2007 the bit size can point past the section too.
     for v in [Version::R2007, Version::R2010, Version::R2018] {
-        let mut data = classes_section(v, &[(500, "WIPEOUT", true)]);
+        let mut data = classes_section(v, &[(500, "HELIX", true)]);
         let at = if v == Version::R2007 { 20 } else { 24 };
         data[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let e = class_error(&data, v);
@@ -3451,7 +3451,7 @@ fn a_class_size_field_past_the_section_is_refused_without_overflow() {
 #[test]
 fn every_cut_class_section_gives_an_error_not_a_panic() {
     for v in CLASS_VERSIONS {
-        let whole = classes_section(v, &[(500, "WIPEOUT", true), (501, "IMAGE", false)]);
+        let whole = classes_section(v, &[(500, "HELIX", true), (501, "IMAGE", false)]);
         for len in 0..whole.len() {
             assert!(read_classes(&whole[..len], v, 6).is_err(), "{v:?}: cut to {len} bytes");
         }
@@ -3461,7 +3461,7 @@ fn every_cut_class_section_gives_an_error_not_a_panic() {
 #[test]
 fn flipped_bytes_in_a_class_section_do_not_panic() {
     for v in CLASS_VERSIONS {
-        let whole = classes_section(v, &[(500, "WIPEOUT", true), (501, "IMAGE", false)]);
+        let whole = classes_section(v, &[(500, "HELIX", true), (501, "IMAGE", false)]);
         for at in 0..whole.len() {
             for mask in [0x01, 0x80, 0xFF] {
                 let mut data = whole.clone();
@@ -3832,18 +3832,18 @@ fn a_2000_class_section_names_custom_entities() -> TestResult {
     let mut objs = sample(v);
     objs.push(entity(v, 500, 0x70, head(None)));
     objs.push(Obj::new(v, 501, 0x71));
-    let classes = r2000_classes(&[(500, "WIPEOUT", 0x1F2), (501, "DICTIONARYVAR", 0x1F3)]);
+    let classes = r2000_classes(&[(500, "HELIX", 0x1F2), (501, "DICTIONARYVAR", 0x1F3)]);
     let read = read_classes(&classes, v, 6)?;
     assert_eq!(read.len(), 2);
-    assert!(read[&500].entity && read[&500].dxf_name == "WIPEOUT");
+    assert!(read[&500].entity && read[&500].dxf_name == "HELIX");
     assert!(!read[&501].entity);
     let d = read_drawing(&r2000_file(&objs, &classes))?;
-    assert_eq!(d.skipped.get("WIPEOUT"), Some(&1), "{:?}", d.skipped);
+    assert_eq!(d.skipped.get("HELIX"), Some(&1), "{:?}", d.skipped);
     // A class with another item class id, or numbered below 500, is a damaged section.
     for bad in [
-        r2000_classes(&[(500, "WIPEOUT", 0x1F4)]),
-        r2000_classes(&[(499, "WIPEOUT", 0x1F2)]),
-        r2000_classes(&[(500, "WIPEOUT", 0x1F2), (500, "IMAGE", 0x1F2)]),
+        r2000_classes(&[(500, "HELIX", 0x1F4)]),
+        r2000_classes(&[(499, "HELIX", 0x1F2)]),
+        r2000_classes(&[(500, "HELIX", 0x1F2), (500, "IMAGE", 0x1F2)]),
     ] {
         assert!(read_classes(&bad, v, 6).is_err());
     }
@@ -3989,5 +3989,125 @@ fn a_2000_polyline_chain_that_skips_a_vertex_or_leaves_the_polyline_is_not_follo
         assert_eq!(polyline_points(&d), [(10.0, 0.0), (10.0, 10.0), (0.0, 0.0)], "{what}");
         assert_eq!(d.skipped.get(UNCHAINED_POLYLINE), Some(&1), "{what} {:?}", d.skipped);
     }
+    Ok(())
+}
+
+// ---- WIPEOUT (#2044) ----
+
+/// A WIPEOUT (custom class) laid out as IMAGE is: inserted at (10, 20), U (30, 0) and V
+/// (0, 15) as the size of its one pixel, so it covers (10, 20) to (40, 35). `polygon`: a
+/// triangle boundary of three points (the corners at the insertion point, at insert + U and at
+/// insert + V); otherwise a rectangle boundary given by two corners.
+fn wipeout_entity(v: Version, kind: u16, handle: u64, polygon: bool) -> Obj {
+    let mut w = entity(v, kind, handle, head(None));
+    w.data
+        .bl(0)
+        .bd3((10.0, 20.0, 0.0))
+        .bd3((30.0, 0.0, 0.0))
+        .bd3((0.0, 15.0, 0.0))
+        .rd(1.0)
+        .rd(1.0)
+        .bs(7)
+        .b(true)
+        .rc(50)
+        .rc(50)
+        .rc(0);
+    if v >= Version::R2010 {
+        w.data.b(false);
+    }
+    if polygon {
+        w.data.bs(2).bl(3);
+        for (x, y) in [(-0.5, 0.5), (0.5, 0.5), (-0.5, -0.5)] {
+            w.data.rd(x).rd(y);
+        }
+    } else {
+        w.data.bs(1).rd(-0.5).rd(-0.5).rd(0.5).rd(0.5);
+    }
+    w
+}
+
+/// The masks among `shapes`, each as its points.
+fn masks(shapes: &[Shape]) -> Vec<&Vec<Point>> {
+    shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Mask { points } => Some(points),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_wipeout_is_drawn_as_a_mask() -> TestResult {
+    for v in [
+        Version::R2004,
+        Version::R2007,
+        Version::R2010,
+        Version::R2013,
+        Version::R2018,
+    ] {
+        let objs = vec![
+            entry(v, LAYER, LAYER_H, "0"),
+            entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+            wipeout_entity(v, 500, 0x300, false),
+            wipeout_entity(v, 500, 0x301, true),
+        ];
+        let classes = classes_section(v, &[(500, "WIPEOUT", true)]);
+        let d = drawing(&sections_with_classes(v, &objs, classes))?;
+        assert!(d.damaged.is_empty(), "{v:?}: {:?}", d.damaged);
+        assert!(d.skipped.is_empty(), "{v:?}: {:?}", d.skipped);
+        let found = masks(&d.model);
+        assert_eq!(found.len(), 2, "{v:?}: {:?}", d.model);
+        // y flipped, as every drawing is.
+        let rect = [(10.0, -35.0), (40.0, -35.0), (40.0, -20.0), (10.0, -20.0)];
+        let tri = [(10.0, -20.0), (40.0, -20.0), (10.0, -35.0)];
+        for (points, want) in found.iter().zip([&rect[..], &tri[..]]) {
+            assert_eq!(points.len(), want.len(), "{v:?}: {points:?}");
+            for (p, w) in points.iter().zip(want) {
+                assert!(near(*p, Point::new(w.0, w.1)), "{v:?}: {points:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_damaged_wipeout_draws_nothing() -> TestResult {
+    let v = Version::R2010;
+    // More boundary points than a WIPEOUT may list.
+    let mut many = entity(v, 500, 0x300, head(None));
+    many.data
+        .bl(0)
+        .bd3((0.0, 0.0, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bd3((0.0, 1.0, 0.0))
+        .rd(1.0)
+        .rd(1.0)
+        .bs(7)
+        .b(true)
+        .rc(50)
+        .rc(50)
+        .rc(0)
+        .b(false)
+        .bs(2)
+        .bl(100_001);
+    // An insertion point that is not a number.
+    let mut nan = entity(v, 500, 0x301, head(None));
+    nan.data.bl(0).bd3((f64::NAN, 0.0, 0.0));
+    let objs = vec![
+        entry(v, LAYER, LAYER_H, "0"),
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        many,
+        nan,
+    ];
+    let classes = classes_section(v, &[(500, "WIPEOUT", true)]);
+    let d = drawing(&sections_with_classes(v, &objs, classes))?;
+    assert_eq!(d.skipped.get(DAMAGED), Some(&2), "{:?}", d.skipped);
+    assert!(
+        d.damaged.iter().any(|r| r.contains("100001 boundary points")),
+        "{:?}",
+        d.damaged
+    );
+    assert!(d.model.is_empty(), "{:?}", d.model);
     Ok(())
 }

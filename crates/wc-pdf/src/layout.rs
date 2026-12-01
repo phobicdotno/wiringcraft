@@ -242,6 +242,10 @@ pub(crate) fn draw_shape(pen: &mut Pen, s: &Shape) {
                 pen.polyline(&pts, *closed);
             }
         }
+        Shape::Mask { points } => {
+            let pts: Vec<(f64, f64)> = points.iter().map(|p| tuple(*p)).collect();
+            pen.mask(&pts);
+        }
         Shape::Rect { min, max } => pen.rect(tuple(*min), tuple(*max)),
         Shape::Circle { center, radius, filled } => pen.circle(tuple(*center), *radius, *filled),
         Shape::Arc {

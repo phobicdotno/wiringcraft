@@ -5149,3 +5149,52 @@ fn characters_sharing_a_glyph_copy_as_themselves() {
     assert_eq!(map.len(), 2 * (0x2126 + 1));
     assert_eq!(gid(0x41), Some(0), "an unused code has no glyph");
 }
+
+/// A mask hides what is drawn under it: the PDF fills it with white after the line it covers
+/// and goes back to the line colour, the SVG fills it white, and the DXF writes it as a SOLID
+/// in colour 255 (white) after the line (#2044).
+#[test]
+fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
+    let mut project = Project::new("Masks");
+    let mut p1 = Page::new("p1", "1", "Masked");
+    p1.graphics.push(Shape::Line {
+        a: Point::new(100.0, 100.0),
+        b: Point::new(200.0, 100.0),
+    });
+    p1.graphics.push(Shape::Mask {
+        points: vec![
+            Point::new(140.0, 90.0),
+            Point::new(160.0, 90.0),
+            Point::new(160.0, 110.0),
+            Point::new(140.0, 110.0),
+        ],
+    });
+    project.pages = vec![p1];
+    let (pages, _) = page_drawings(&project, &BTreeMap::new(), &Options::default());
+    let prims = &pages[0].prims;
+    let line = prims.iter().position(
+        |p| matches!(p, crate::writer::Prim::Path { points, filled: false, .. } if points.first() == Some(&(100.0, 100.0))),
+    );
+    let mask = prims.iter().position(|p| {
+        matches!(p, crate::writer::Prim::Path { points, filled: true, ink, .. }
+            if points.first() == Some(&(140.0, 90.0)) && ink.rgb == (1.0, 1.0, 1.0))
+    });
+    let (Some(line), Some(mask)) = (line, mask) else {
+        unreachable!("the line and the white mask are drawn: {prims:?}")
+    };
+    assert!(line < mask, "the mask comes after the line it hides");
+    let svg = crate::vector::svg(&pages[0]);
+    assert!(svg.contains("fill=\"#ffffff\" stroke=\"none\""), "{svg}");
+    let d = dxf(&pages[0]);
+    let h = pages[0].size_mm.1;
+    let solid = format!("0\nSOLID\n8\nDRAWINGS\n62\n255\n10\n140\n20\n{a}\n", a = h - 90.0);
+    let Some(at) = d.find(&solid) else {
+        unreachable!("the mask is a white SOLID: {d}")
+    };
+    let line_at = d.find(&format!("10\n100\n20\n{}\n", h - 100.0));
+    assert!(line_at.is_some_and(|l| l < at), "the SOLID comes after the line: {d}");
+    // The PDF paints the mask white and then the line colour again.
+    let (bytes, _) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("1.000 1.000 1.000 rg"), "white fill set");
+}

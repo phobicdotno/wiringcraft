@@ -142,6 +142,11 @@ pub enum Shape {
         #[serde(default = "default_text_height")]
         height: f64,
     },
+    /// A mask: the closed polygon `points` filled with the page background and no outline, so
+    /// what is drawn before it in the same drawing order is hidden under it (a DWG/DXF WIPEOUT).
+    Mask {
+        points: Vec<Point>,
+    },
 }
 
 fn default_text_height() -> f64 {
@@ -237,6 +242,9 @@ impl Shape {
                 offset: if mirror { -offset } else { *offset },
                 height: *height,
             },
+            Shape::Mask { points } => Shape::Mask {
+                points: points.iter().map(|p| t(*p)).collect(),
+            },
         }
     }
 
@@ -244,7 +252,7 @@ impl Shape {
     pub fn bounds(&self) -> (Point, Point) {
         let pts: Vec<Point> = match self {
             Shape::Line { a, b } => vec![*a, *b],
-            Shape::Polyline { points, .. } => points.clone(),
+            Shape::Polyline { points, .. } | Shape::Mask { points } => points.clone(),
             Shape::Rect { min, max } => vec![*min, *max],
             Shape::Circle { center, radius, .. } | Shape::Arc { center, radius, .. } => vec![
                 Point::new(center.x - radius, center.y - radius),
@@ -392,6 +400,9 @@ impl Shape {
                 b: p(b),
                 offset: offset * k,
                 height: height * k,
+            },
+            Shape::Mask { points } => Shape::Mask {
+                points: points.iter().map(p).collect(),
             },
         }
     }
