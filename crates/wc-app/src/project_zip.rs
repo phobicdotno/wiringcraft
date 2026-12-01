@@ -170,6 +170,11 @@ fn zip_name(project: &str, rel: &Path) -> String {
 /// one project: its `project.toml` at the top or in its one top folder, as Archive project
 /// writes it. On any failure the folder made is removed again.
 pub fn unarchive(file: &Path) -> Result<PathBuf, String> {
+    unarchive_within(file, MAX_UNPACKED)
+}
+
+/// [`unarchive`], refusing an archive that unpacks to more than `limit` bytes.
+fn unarchive_within(file: &Path, limit: u64) -> Result<PathBuf, String> {
     let reader = fs::File::open(file).map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(reader))
         .map_err(|e| format!("{} is not a zip file that can be read: {e}", file.display()))?;
@@ -180,7 +185,7 @@ pub fn unarchive(file: &Path) -> Result<PathBuf, String> {
         )
     })?;
     let into = crate::imports::make_project_dir(file)?;
-    match unpack(&mut zip, &prefix, &into) {
+    match unpack(&mut zip, &prefix, &into, limit) {
         Ok(()) => Ok(into),
         Err(e) => Err(match fs::remove_dir_all(&into) {
             Ok(()) => e,
@@ -189,24 +194,45 @@ pub fn unarchive(file: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// `limit` bytes as the refusal names it: whole GB, else bytes.
+fn size_text(limit: u64) -> String {
+    if limit >= 1 << 30 && limit.is_multiple_of(1 << 30) {
+        format!("{} GB", limit >> 30)
+    } else {
+        format!("{limit} bytes")
+    }
+}
+
 /// Where the project lies in the zip: `""` with its `project.toml` at the top, `<folder>/`
 /// when every entry is in one top folder holding it, `None` otherwise.
 fn project_prefix<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Option<String> {
     let names: Vec<String> = zip.file_names().map(str::to_owned).collect();
     if names.iter().any(|n| n == PROJECT_FILE) {
-        return Some(String::new());
+        return is_plain_file(zip, PROJECT_FILE).then(String::new);
     }
     let first = names.first()?;
     let top = first.split('/').next().filter(|t| !t.is_empty())?;
     let prefix = format!("{top}/");
     let all_in = names.iter().all(|n| n.starts_with(&prefix) || *n == top);
-    (all_in && names.contains(&format!("{prefix}{PROJECT_FILE}"))).then_some(prefix)
+    let manifest = format!("{prefix}{PROJECT_FILE}");
+    (all_in && names.contains(&manifest) && is_plain_file(zip, &manifest)).then_some(prefix)
+}
+
+/// Whether entry `name` is a file [`unpack`] writes: not a folder and not a link, which is
+/// skipped, so a project whose `project.toml` is a link would unpack without one.
+fn is_plain_file<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> bool {
+    zip.by_name(name).is_ok_and(|e| e.is_file())
 }
 
 /// Write the zip's entries under `prefix` into the folder `into`. An entry whose name would
 /// leave the folder is refused; links are not made.
-fn unpack<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, prefix: &str, into: &Path) -> Result<(), String> {
-    let mut left = MAX_UNPACKED;
+fn unpack<R: Read + std::io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    prefix: &str,
+    into: &Path,
+    limit: u64,
+) -> Result<(), String> {
+    let mut left = limit;
     for i in 0..zip.len() {
         let mut entry = zip
             .by_index(i)
@@ -245,8 +271,8 @@ fn unpack<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, prefix: &str, i
             .map_err(|e| format!("{raw} cannot be unpacked: {e}"))?;
         if copied > left {
             return Err(format!(
-                "The archive is refused: it unpacks to more than {} GB.",
-                MAX_UNPACKED >> 30
+                "The archive is refused: it unpacks to more than {}.",
+                size_text(limit)
             ));
         }
         left -= copied;
@@ -400,5 +426,58 @@ mod tests {
         assert!(fs::write(&text, "not a zip").is_ok());
         assert!(unarchive(&text).is_err());
         assert!(!t.path().join("Text").exists());
+    }
+
+    fn write_zip_with_link(file: &Path, files: &[(&str, &str)], link: &str) {
+        let Ok(f) = fs::File::create(file) else { unreachable!() };
+        let mut z = zip::ZipWriter::new(f);
+        for (name, text) in files {
+            assert!(z.start_file(*name, zip::write::SimpleFileOptions::default()).is_ok());
+            assert!(z.write_all(text.as_bytes()).is_ok());
+        }
+        assert!(
+            z.add_symlink(link, "elsewhere.toml", zip::write::SimpleFileOptions::default())
+                .is_ok()
+        );
+        assert!(z.finish().is_ok());
+    }
+
+    /// A `project.toml` that is a link is not unpacked, so the zip holds no project (#2076
+    /// review): refused, at the top and in one top folder, and nothing is left behind.
+    #[test]
+    fn a_zip_whose_project_file_is_a_link_is_refused() {
+        let Ok(t) = tempfile::tempdir() else { unreachable!() };
+        let flat = t.path().join("Flat.zip");
+        write_zip_with_link(&flat, &[("pages/1.toml", "p")], PROJECT_FILE);
+        assert!(unarchive(&flat).is_err_and(|e| e.contains("no project.toml")));
+        assert!(!t.path().join("Flat").exists());
+
+        let wrapped = t.path().join("Wrapped.zip");
+        write_zip_with_link(&wrapped, &[("Plant/pages/1.toml", "p")], "Plant/project.toml");
+        assert!(unarchive(&wrapped).is_err_and(|e| e.contains("no project.toml")));
+        assert!(!t.path().join("Wrapped").exists());
+    }
+
+    /// The unpacked size is capped: an archive of exactly the limit unpacks, one byte more is
+    /// refused after an earlier entry was written, and the folder made is removed again.
+    #[test]
+    fn an_archive_over_the_unpacked_limit_is_refused_and_leaves_nothing() {
+        let Ok(t) = tempfile::tempdir() else { unreachable!() };
+        let zip = t.path().join("Big.zip");
+        // 1 + 3 + 4 = 8 bytes in all.
+        write_zip_with(
+            &zip,
+            &[(PROJECT_FILE, "x"), ("pages/1.toml", "abc"), ("pages/2.toml", "defg")],
+        );
+        let Ok(dir) = unarchive_within(&zip, 8) else {
+            unreachable!("exactly the limit unpacks")
+        };
+        assert!(dir.join("pages/2.toml").is_file());
+        assert!(fs::remove_dir_all(&dir).is_ok());
+
+        let err = unarchive_within(&zip, 7);
+        assert!(err.is_err_and(|e| e.contains("more than 7 bytes")));
+        assert!(!t.path().join("Big").exists(), "the folder made is removed");
+        assert_eq!(size_text(8 << 30), "8 GB");
     }
 }

@@ -4413,6 +4413,28 @@ mod tests {
         assert_eq!(row.description, new.description);
     }
 
+    /// Archive project while an assistant command runs waits, as Save does: the command writes
+    /// the project folder, so an archive could hold half of its change (#2076 review). The
+    /// picker is not opened, and one already answered archives nothing.
+    #[test]
+    fn archive_project_waits_while_a_command_runs() {
+        let (tmp, mut a) = app(vec![]);
+        let open = a.open.as_mut().unwrap();
+        a.assistant.command_base = Some((open.dir.clone(), open.project.clone()));
+        a.run(Action::ArchiveProject);
+        assert!(a.pending.is_none(), "no file is asked for");
+        assert_eq!(a.ed.message, App::ARCHIVE_WAITS);
+        let zip = tmp.path().join("Plant.zip");
+        let to = zip.clone();
+        let pick = move |_: &str, _: &Path, _: &str, _: Option<(&str, &[&str])>| crate::Picked::Path(to.clone());
+        a.archive_project(&pick);
+        let Some(crate::Dialog::Message(m)) = a.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert!(m.contains(App::ARCHIVE_WAITS), "{m}");
+        assert!(!zip.exists(), "nothing archived");
+    }
+
     /// Save in the unsaved-changes question while an assistant command runs waits, as Save
     /// does: nothing was saved, so the window does not close (#1019).
     #[test]

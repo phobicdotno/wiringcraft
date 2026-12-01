@@ -1022,6 +1022,7 @@ impl chrome::Status for StatusView<'_> {
 impl App {
     /// Why the window does not save while a command of the assistant runs.
     pub(crate) const SAVE_WAITS: &str = "Saving waits until the assistant's command has finished.";
+    pub(crate) const ARCHIVE_WAITS: &str = "Archiving waits until the assistant's command has finished.";
 
     /// Why the Translations dialog does not save into a folder that is not the open project's.
     pub(crate) const TRANSLATIONS_ELSEWHERE: &str = "Not saved: this dialog was opened for another project folder than the one that is open now. Close it and open Translations again.";
@@ -1745,6 +1746,14 @@ impl App {
         if self.importing.is_some() {
             self.dialog = Some(Dialog::Message(format!(
                 "The project was not archived: {IMPORT_RUNNING}"
+            )));
+            return;
+        }
+        // A command started while the file was being picked: its files are not read now.
+        if self.assistant.command_running() {
+            self.dialog = Some(Dialog::Message(format!(
+                "The project was not archived: {}",
+                App::ARCHIVE_WAITS
             )));
             return;
         }
@@ -2530,6 +2539,11 @@ impl App {
             Action::OpenArchive => self.pending = Some(Pending::OpenArchive),
             Action::Unarchive => self.pending = Some(Pending::Unarchive(false)),
             Action::UnarchiveOpen => self.pending = Some(Pending::Unarchive(true)),
+            // An assistant command writes the project folder: an archive taken meanwhile could
+            // hold half of its change, so it waits as Save does.
+            Action::ArchiveProject if self.assistant.command_running() => {
+                self.ed.message = App::ARCHIVE_WAITS.into();
+            }
             Action::ArchiveProject if self.open.is_some() => self.pending = Some(Pending::ArchiveProject),
             Action::CloseProject => self.ask_close_project(),
             // As the window's close button: asks about unsaved changes first.
@@ -6342,7 +6356,10 @@ impl App {
         self.after_typed.is_empty()
             && !self.assistant.enter_typed
             && self.closing == Closing::No
-            && !matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
+            && !matches!(
+                self.pending,
+                Some(Pending::Open | Pending::OpenArchive | Pending::Unarchive(true))
+            )
     }
 
     /// Insert a macro on the current page, selected so it can be dragged into place.
