@@ -1568,6 +1568,71 @@ mod tests {
     }
 
     #[test]
+    fn an_undone_saved_category_left_without_saving_keeps_the_saved_symbol_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        o.save()?;
+        let after = read(&o.dir)?;
+        assert_eq!(after.category, "My relays");
+        // Set category, Save, Undo: the old version is back in the project, not yet on disk.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.symbols.get("wc.coil"), Some(&before));
+        // Don't save: the file is the version the saved lock pins.
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)?;
+        // Saved after the Undo instead: the old version reaches the file with the lock.
+        let mut o = Open::load(&dir)?;
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        o.save()?;
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        o.save()?;
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
+    fn a_redone_category_left_without_saving_keeps_the_saved_symbol_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        // Set category, Undo, Redo: the new version is in the project, not yet on disk.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.symbols.get("wc.coil").map(|s| s.category.as_str()), Some("My relays"));
+        assert_eq!(read(&o.dir)?, before);
+        // Saved, the new version reaches the file with the lock.
+        o.save()?;
+        assert_eq!(read(&o.dir)?.category, "My relays");
+        whole_on_disk(&o.dir)?;
+        // Another category, Undo, Redo, Don't save: the file is the version the saved lock pins.
+        let saved = read(&o.dir)?;
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, saved);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
     fn a_copy_a_library_sources_part_names_is_not_renamed_while_no_source_has_the_symbol() -> Result<(), String> {
         let (tmp, mut o) = crate::state::tests::project();
         o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
@@ -1928,6 +1993,51 @@ mod tests {
         let mut again = crate::state::Open::load(&dir)?;
         let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
         again.set_device_part(&k1, Some("acme.r-3"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_undone_or_redone_part_edit_left_without_saving_keeps_the_saved_copy() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-5".into();
+        m.part_form.description = "Relay".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        let edit = |m: &mut LibraryManager, o: &mut Open, description: &str| {
+            m.pick_part((Origin::Project, "acme.r-5".into()));
+            m.part_form.description = description.into();
+            m.apply_part(o, PartChange::Save);
+        };
+        // Edit, Save, Undo, Don't save: the file is the version the saved lock pins.
+        edit(&mut m, &mut o, "Relay 24 V");
+        o.save()?;
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.vendored_part("acme.r-5")?.description, "Relay");
+        let dir = o.dir.clone();
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-5")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(pin, Some(file.hash()));
+
+        // Edit, Undo, Redo, Don't save: the same.
+        let mut o = Open::load(&dir)?;
+        edit(&mut m, &mut o, "Relay 230 V");
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.vendored_part("acme.r-5")?.description, "Relay 230 V");
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-5")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(pin, Some(file.hash()));
         Ok(())
     }
 

@@ -699,9 +699,11 @@ pub struct Open {
     /// Every version of a vendored part this window has loaded, by content hash, so Undo and
     /// Redo can put back the version the restored lock names (#498).
     part_versions: BTreeMap<String, Part>,
-    /// Symbols whose vendored file may hold another version than the one loaded, after a
-    /// failed Undo or Redo (or a command's result) could not be put back. The next Undo, Redo
-    /// or save writes them again.
+    /// Symbols whose vendored file may hold another version than the one loaded: changed in the
+    /// Library manager, brought back by an Undo or Redo while the file holds the version the
+    /// saved lock pins (#2080), or after a failed Undo or Redo (or a command's result) could not
+    /// be put back. The next save writes them, and so does an Undo or Redo when the file does
+    /// not hold the saved version.
     stale_symbol_files: std::collections::BTreeSet<String>,
     /// Symbols the Library manager renamed or deleted: their vendored files stay until the
     /// next successful save, since the saved lock and pages still name them until then (a
@@ -710,10 +712,11 @@ pub struct Open {
     /// Part copies the Library manager deleted: their vendored files stay until the next
     /// successful save, as [`Open::symbol_files_to_remove`] do.
     part_files_to_remove: std::collections::BTreeSet<String>,
-    /// Part copies the Library manager made or changed: their vendored files are written by
-    /// the next save (the version the lock then pins, see [`Open::vendored_part`]), so until
-    /// then each file stays the version the saved lock pins and leaving without saving keeps
-    /// the project whole.
+    /// Part copies the Library manager made or changed, or an Undo or Redo brought another
+    /// version of while the file holds the one the saved lock pins (#2080): their vendored
+    /// files are written by the next save (the version the lock then pins, see
+    /// [`Open::vendored_part`]), so until then each file stays the version the saved lock pins
+    /// and leaving without saving keeps the project whole.
     pending_part_files: std::collections::BTreeSet<String>,
     /// Vendored files a failed library update could not put back, by path: they may still
     /// hold the library's new version while the lock pins the old one. The next save writes
@@ -2185,6 +2188,7 @@ impl Open {
             };
             wanted.push((version, path));
         }
+        let saved = if wanted.is_empty() { None } else { self.saved_lock() };
         let mut writes: Vec<PartWrite> = Vec::new();
         for (want, path) in wanted {
             let was = match snapshot_file(&path) {
@@ -2198,8 +2202,14 @@ impl Open {
                 }
             };
             // A copy the Library manager made or changed since the last save is written by the
-            // next save: its file stays the saved version, only the loaded one follows.
-            let pending = self.pending_part_files.contains(&want.id);
+            // next save: its file stays the saved version, only the loaded one follows. So is
+            // a file that holds the version the saved lock pins, when another one is wanted
+            // (#2080): leaving without saving then keeps the project whole.
+            let mut pending = self.pending_part_files.contains(&want.id);
+            if !pending && self.keeps_saved_file(saved.as_ref(), ItemKind::Part, &want.id, &want.hash()) {
+                self.pending_part_files.insert(want.id.clone());
+                pending = true;
+            }
             if !pending && let Err(e) = self.write_part_file(&want) {
                 let unrestored = self.undo_part_writes(writes, left);
                 return Err(with_unrestored(
@@ -2308,9 +2318,52 @@ impl Open {
             .map_err(|e| e.to_string())
     }
 
-    /// After Undo or Redo: put back the vendored symbol versions the restored lock names, both
-    /// in memory and in the project folder, so the pages draw what the lock says. When a file
-    /// cannot be written, the files already written are put back and nothing changes.
+    /// The lock as last saved in the project folder: an empty one when there is no lock file,
+    /// `None` when it cannot be read.
+    fn saved_lock(&self) -> Option<wc_core::Lockfile> {
+        match std::fs::read_to_string(self.dir.join(store::LOCK_FILE)) {
+            Ok(text) => toml::from_str(&text).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(wc_core::Lockfile::default()),
+            Err(_) => None,
+        }
+    }
+
+    /// Whether Undo or Redo leaves the vendored file of `id` as it is and lets the next save
+    /// write version `want` (#2080): the file holds the version the saved lock pins, and `want`
+    /// is another one. Writing it now would leave the file out of step with the saved lock
+    /// when the project is then left without saving. A black box's symbol is written at once,
+    /// as its edits are.
+    fn keeps_saved_file(&self, saved: Option<&wc_core::Lockfile>, kind: ItemKind, id: &str, want: &str) -> bool {
+        let Some(saved) = saved else {
+            return false;
+        };
+        let pins = match kind {
+            ItemKind::Symbol if store::is_box_symbol(id) => return false,
+            ItemKind::Symbol => &saved.symbols,
+            ItemKind::Part => &saved.parts,
+        };
+        let Some(pin) = pins.get(id) else {
+            return false;
+        };
+        if pin.hash == want {
+            return false;
+        }
+        match kind {
+            ItemKind::Symbol => {
+                store::read_vendored_symbol(&self.dir, id).is_ok_and(|s| s.id == id && s.hash() == pin.hash)
+            }
+            ItemKind::Part => {
+                store::read_vendored_part(&self.dir, id).is_ok_and(|p| p.id == id && p.hash() == pin.hash)
+            }
+        }
+    }
+
+    /// After Undo or Redo: put back the vendored symbol versions the restored lock names, in
+    /// memory and in the project folder, so the pages draw what the lock says. A file that holds
+    /// the version the saved lock pins is not written over with another one: it is left for
+    /// the next save (see `stale_symbol_files`), so leaving without saving keeps the project
+    /// whole. When a file cannot be written, the files already written are put back and
+    /// nothing changes.
     fn sync_symbols(&mut self) -> Result<(), String> {
         let mut wanted: Vec<(String, Symbol)> = Vec::new();
         for (id, entry) in &self.project.lock.symbols {
@@ -2340,12 +2393,17 @@ impl Open {
                 }
             }
         }
-        for (n, (id, want)) in wanted.iter().enumerate() {
+        // A file still holding the saved version keeps it until the next save (#2080).
+        let saved = self.saved_lock();
+        let (later, now): (Vec<_>, Vec<_>) = wanted
+            .into_iter()
+            .partition(|(id, want)| self.keeps_saved_file(saved.as_ref(), ItemKind::Symbol, id, &want.hash()));
+        for (n, (id, want)) in now.iter().enumerate() {
             if let Err(e) = self.write_symbol_file(want) {
                 // Put back the files already written; say which could not be, and remember
                 // them so the next Undo or Redo writes them again.
                 let mut unrestored = Vec::new();
-                for (done, _) in wanted.iter().take(n) {
+                for (done, _) in now.iter().take(n) {
                     let Some(old) = self.symbols.get(done).cloned() else {
                         continue;
                     };
@@ -2364,11 +2422,14 @@ impl Open {
                 return Err(msg);
             }
         }
-        for (id, _) in &wanted {
+        for (id, _) in &now {
             self.stale_symbol_files.remove(id);
             self.symbol_file_written(id);
         }
-        for (id, want) in wanted {
+        for (id, _) in &later {
+            self.stale_symbol_files.insert(id.clone());
+        }
+        for (id, want) in now.into_iter().chain(later) {
             if let Some(old) = self.symbols.insert(id, want) {
                 self.symbol_versions.insert(old.hash(), old);
             }
@@ -9619,13 +9680,20 @@ pub(crate) mod tests {
         store::save(&o.dir, &p).unwrap();
         assert!(o.adopt_saved().unwrap());
         assert!(o.undo(), "{:?}", o.take_undo_error());
-        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), old);
+        assert_eq!(o.vendored_part(pid).unwrap(), old);
+        // The import's lock is on disk: its file stays until the next save (#2080).
+        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), new);
         // Redo puts the imported version back, also when no device uses the part, so it was
         // never loaded.
         assert!(!o.project.used_parts().contains(pid));
         assert!(o.redo(), "{:?}", o.take_undo_error());
         assert_eq!(o.project.lock.parts[pid].hash, new.hash());
+        assert_eq!(o.vendored_part(pid).unwrap(), new);
         assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), new);
+        // Undone and saved: the file follows the lock.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        o.save().unwrap();
+        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), old);
     }
 
     #[test]
@@ -9670,8 +9738,9 @@ pub(crate) mod tests {
         let coil = o.symbols["wc.coil"].clone();
         let lib = library_first(&mut o, tmp.path(), &coil);
         o.update_library(&lib, None).unwrap();
-        o.save().unwrap();
-        assert!(!o.dirty);
+        // Not saved: the saved lock does not pin the parts, so Undo writes their files at
+        // once (a saved pin would leave them for the next save, #2080).
+        o.dirty = false;
         let lock = o.project.lock.clone();
         // Undo writes the first part, fails on the second, and cannot put the first back.
         o.fail_part_writes = [false, true, true].into();
