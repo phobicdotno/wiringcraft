@@ -10,7 +10,8 @@
 //! bit, and for each class its number (BS), proxy flags (BS), application, C++ and DXF names,
 //! whether it was a zombie (B), its item class id (BS: 0x1F2 entity, 0x1F3 object), the number
 //! of instances, two version numbers and two unknown numbers (BL each). Names are TV in the data
-//! (2004) or TU in a string stream at the end of the data (2007 and later).
+//! (2004) or TU in a string stream at the end of the data (2007 and later). AutoCAD 2000
+//! classes (#2028) have no highest class number before them and end after the item class id.
 
 use std::collections::HashMap;
 
@@ -20,7 +21,7 @@ use super::{Version, bad};
 use crate::Result;
 
 /// The sentinel the class data starts with.
-const SENTINEL: [u8; 16] = [
+pub(crate) const SENTINEL: [u8; 16] = [
     0x8D, 0xA1, 0xC4, 0xB8, 0xC4, 0xA9, 0xF8, 0xC5, 0xC0, 0xDC, 0xF4, 0x5F, 0xE7, 0xCF, 0xB6, 0x8A,
 ];
 
@@ -110,6 +111,9 @@ pub(crate) fn read_classes(data: &[u8], version: Version, maint: u8) -> Result<H
         data_end = end * 8;
     }
     let mut d = Bits::new(data, head.pos(), data_end);
+    if version == Version::R2000 {
+        return read_r2000(&mut d, data_end).map_err(|e| damaged(&e.to_string()));
+    }
     let mut read = || -> Result<HashMap<u16, Class>> {
         let max = d.bs()?;
         d.rc()?;
@@ -162,4 +166,39 @@ pub(crate) fn read_classes(data: &[u8], version: Version, maint: u8) -> Result<H
         Ok(classes)
     };
     read().map_err(|e| damaged(&e.to_string()))
+}
+
+/// The classes of an AutoCAD 2000 drawing (specification, 10.1): no highest class number before
+/// them, and each class only its number, a version (BS), its three names (TV), the zombie flag
+/// and its item class id, read until the data ends at bit `end`. What is left at the end is
+/// less than a byte of padding.
+fn read_r2000(d: &mut Bits<'_>, end: usize) -> Result<HashMap<u16, Class>> {
+    let mut classes = HashMap::new();
+    while d.pos() + 8 <= end {
+        let number = d.bs()?;
+        d.bs()?;
+        crate::csv::decode(&d.t8_bytes()?);
+        crate::csv::decode(&d.t8_bytes()?);
+        let dxf_name = crate::csv::decode(&d.t8_bytes()?);
+        d.b()?;
+        let entity = match d.bs()? {
+            ENTITY => true,
+            OBJECT => false,
+            id => {
+                return Err(bad(format!(
+                    "class {number} has item class ID {id:#X}, not 0x1F2 or 0x1F3"
+                )));
+            }
+        };
+        if number < 500 {
+            return Err(bad(format!("class {number} is below 500")));
+        }
+        if classes.insert(number, Class { dxf_name, entity }).is_some() {
+            return Err(bad(format!("class {number} is listed twice")));
+        }
+        if classes.len() > MAX_CLASSES {
+            return Err(bad("it lists too many classes"));
+        }
+    }
+    Ok(classes)
 }
