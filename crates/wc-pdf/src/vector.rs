@@ -517,12 +517,16 @@ pub fn svg(page: &PageDrawing) -> String {
     out
 }
 
-/// AutoCAD colour index nearest to an ink: black prints as 7 (white on a dark screen).
+/// AutoCAD colour index nearest to an ink: black prints as 7 (white on a dark screen), the
+/// paper's white (a mask, a panel device's box) as 255, a true white that stays white on any
+/// screen.
 fn aci(ink: &Stroke) -> u8 {
     let (r, g, b) = ink.rgb;
     let grey = (r - g).abs() < 0.1 && (g - b).abs() < 0.1;
     if grey {
-        return if r < 0.2 {
+        return if r.min(g).min(b) >= 0.99 {
+            255
+        } else if r < 0.2 {
             7
         } else if r < 0.6 {
             8
@@ -1008,6 +1012,7 @@ mod tests {
         assert_eq!(aci(&ink(0.0, 0.0, 0.0)), 7);
         assert_eq!(aci(&ink(0.4, 0.42, 0.38)), 8);
         assert_eq!(aci(&ink(0.8, 0.8, 0.8)), 9);
+        assert_eq!(aci(&ink(1.0, 1.0, 1.0)), 255);
         // Colours go to red, green or blue by their largest channel.
         assert_eq!(aci(&ink(0.9, 0.1, 0.1)), 1);
         assert_eq!(aci(&ink(0.1, 0.8, 0.2)), 3);

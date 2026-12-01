@@ -87,6 +87,7 @@ Each shape in `graphics` has a `kind`:
 | `arc` | `center`, `radius`, `start`, `end` in degrees, clockwise as seen on paper |
 | `text` | `at`, `text`; optional `height` (default 2.5), `align` (`left` default, `center`, `right`), `angle` (degrees, counter-clockwise on paper) |
 | `dimension` | `a`, `b`; optional `offset` and `height` |
+| `mask` | `points`: a closed outline filled with the paper's colour and no line, hiding what is drawn before it (an imported DWG/DXF WIPEOUT) |
 
 Points are `{"x": ..., "y": ...}`. The starter symbols are drawn on a 5 mm grid with the origin
 at the top pin. Here is `library/symbols/wc.contact.no.json`, with two of its five shapes left

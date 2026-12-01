@@ -15,9 +15,9 @@
 //! The entities read are LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE (2D and 3D) with their
 //! VERTEXes, TEXT, MTEXT, ATTDEF, ATTRIB, INSERT, DIMENSION (drawn by its anonymous block), HATCH,
 //! ELLIPSE, SPLINE, SOLID,
-//! TRACE and POINT, and the custom ACAD_TABLE (drawn by its anonymous block) and MULTILEADER
-//! (its leader lines, arrow heads and text). WIPEOUT masks are counted, not drawn: a page has no
-//! shape filled with the background to draw them with. Each entity belongs to
+//! TRACE and POINT, and the custom ACAD_TABLE (drawn by its anonymous block), MULTILEADER
+//! (its leader lines, arrow heads and text) and WIPEOUT (a mask filled with the paper's colour,
+//! #2044). IMAGE is counted, not drawn. Each entity belongs to
 //! the block whose BLOCK_HEADER owns it, or to model space; vertices belong to their polyline
 //! and attributes to their INSERT. The entities become the same entities the DXF reader works
 //! with, so a DWG drawing is drawn exactly like a DXF one: y flipped, block references expanded.
@@ -1044,6 +1044,8 @@ enum Custom {
     Table,
     /// MULTILEADER: its leader lines, arrow heads and text.
     MultiLeader,
+    /// WIPEOUT: a mask, its clip boundary filled with the paper's colour.
+    Wipeout,
 }
 
 /// The custom entity types read, by the DXF name of their class.
@@ -1051,6 +1053,7 @@ fn custom_entity(dxf_name: &str) -> Option<Custom> {
     match dxf_name {
         "ACAD_TABLE" => Some(Custom::Table),
         "MULTILEADER" => Some(Custom::MultiLeader),
+        "WIPEOUT" => Some(Custom::Wipeout),
         _ => None,
     }
 }
@@ -1069,12 +1072,14 @@ fn read_custom(o: &mut Object, handle: u64, read: Custom, out: &mut Decoded) -> 
             vec![("ACAD_TABLE", e, Some(block))]
         }
         Custom::MultiLeader => multileader(o)?.into_iter().map(|(k, e)| (k, e, None)).collect(),
+        Custom::Wipeout => vec![("WIPEOUT", wipeout(o)?, None)],
     };
     // Every part is checked before any is kept: a damaged entity draws nothing.
     if parts.iter().any(|(_, e, _)| e.1) {
         let name = match read {
             Custom::Table => "ACAD_TABLE",
             Custom::MultiLeader => "MULTILEADER",
+            Custom::Wipeout => "WIPEOUT",
         };
         return Err(bad(format!("a {name} has a value that is not a number")));
     }
@@ -1105,6 +1110,51 @@ fn read_custom(o: &mut Object, handle: u64, read: Custom, out: &mut Decoded) -> 
 /// table content after them are not needed: the block holds what they draw.
 fn table(o: &mut Object, e: &mut Codes) -> Result<u64> {
     insert(o, e)
+}
+
+/// The most clip boundary points a WIPEOUT may list; more is a damaged object.
+const MAX_CLIP_POINTS: u32 = 100_000;
+
+/// WIPEOUT, laid out as IMAGE is (Open Design Specification, IMAGE; WIPEOUT is listed with the
+/// same fields): class version, insertion point, U and V vectors (3BD each), image size (2RD),
+/// display properties, clipping flag, brightness, contrast and fade, from 2010 on the clip mode,
+/// then the clip boundary type (1: a rectangle given by two corners, otherwise a count and the
+/// points), the points as 2RD in pixel coordinates. The handles (image definition and reactor)
+/// are not needed. Returned as the DXF group codes of a WIPEOUT (10, 11, 12, 13, 71, 14), which
+/// [`crate::dxf`] draws.
+fn wipeout(o: &mut Object) -> Result<Codes> {
+    let mut e = Codes::default();
+    o.data.bl()?;
+    for code in [10, 11, 12] {
+        let (x, y, _) = o.data.bd3()?;
+        e.f(code, x).f(code + 10, y);
+    }
+    let (w, h) = o.data.rd2()?;
+    e.f(13, w).f(23, h);
+    o.data.bs()?;
+    o.data.b()?;
+    o.data.rc()?;
+    o.data.rc()?;
+    o.data.rc()?;
+    if o.version >= Version::R2010 {
+        o.data.b()?;
+    }
+    let kind = o.data.bs()?;
+    e.i(71, i64::from(kind));
+    let n = if kind == 1 {
+        2
+    } else {
+        let n = o.data.bl()?;
+        if n > MAX_CLIP_POINTS {
+            return Err(bad(format!("a WIPEOUT lists {n} boundary points")));
+        }
+        n
+    };
+    for _ in 0..n {
+        let (x, y) = o.data.rd2()?;
+        e.f(14, x).f(24, y);
+    }
+    Ok(e)
 }
 
 /// The most leader roots, leader lines, points or breaks a MULTILEADER may list; more is a

@@ -1635,6 +1635,7 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
             let kind = match &g {
                 Shape::Line { .. } => "Line",
                 Shape::Polyline { .. } => "Polyline",
+                Shape::Mask { .. } => "Mask",
                 Shape::Rect { .. } => "Rectangle",
                 Shape::Circle { .. } => "Circle",
                 Shape::Arc { .. } => "Arc",
