@@ -32,7 +32,7 @@ the next time it is placed or updated, not what the pages already draw.
 - **Add a source**: a name, the kind, and the folder (relative to the project or absolute) or
   the git URL, plus an optional reference for git. The checks are those of
   `wiringcraft-cli lib add`: the name must be a valid id that no other source has (ignoring
-  case), the kind `folder` or `git`. The new source goes last, so it loses to the others; move
+  case), the kind `folder` or `git`; the window also asks for a location. The new source goes last, so it loses to the others; move
   it up when it should win. A new git source has to be synced once before its items show.
 
 ## Symbols
@@ -58,3 +58,8 @@ Pick a symbol to work on it:
   - **Set category** moves the copy to another category.
   - **Delete** removes the copy. It is refused while a page places the symbol, and the message
     names those pages.
+  - Rename and Delete are also refused while one of the project's macros (its `macros` folder)
+    or its own part copies names the symbol by its id; the message names them.
+
+In a shared session the window shows everything but changes nothing (sources and symbols
+alike): stop sharing, or leave the session, first. Sync still works.

@@ -2917,6 +2917,28 @@ impl Open {
         Ok((copy, pin))
     }
 
+    /// What names symbol `id` besides the pages: the project's macros (its `macros` folder) and
+    /// its own part copies. The Library manager does not rename or delete a symbol while one
+    /// does, since that file would go on naming the old id.
+    fn symbol_users_besides_pages(&self, id: &str) -> Vec<String> {
+        let mut users = Vec::new();
+        for (name, path) in wc_core::macros::list_macros(&self.dir) {
+            if wc_core::macros::read_macro(&path).is_ok_and(|m| m.symbols.iter().any(|s| s.symbol == id)) {
+                users.push(format!("macro {name}"));
+            }
+        }
+        for pid in self.project.lock.parts.keys() {
+            let part = match self.parts.get(pid) {
+                Some(p) => Some(p.clone()),
+                None => store::read_vendored_part(&self.dir, pid).ok(),
+            };
+            if part.is_some_and(|p| p.symbol.as_deref() == Some(id)) {
+                users.push(format!("part {pid}"));
+            }
+        }
+        users
+    }
+
     /// Put `new` in place of the project's copy `old` of symbol `id` (pinned by `pin`), as one
     /// undo step: the new file is written first, so a failure changes nothing. Undo writes the
     /// old version back from the versions kept ([`Open::sync_symbols`]).
@@ -2970,6 +2992,14 @@ impl Open {
             return Err("A black box's own symbol is named after its page and box; it is not renamed here.".into());
         }
         store::check_id(to).map_err(|e| format!("{to:?} cannot be a symbol id: {e}"))?;
+        let users = self.symbol_users_besides_pages(from);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {from} is not renamed: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
+            ));
+        }
         let taken = |k: &String| k.eq_ignore_ascii_case(to) && k != from;
         if self.project.lock.symbols.keys().any(taken) || self.symbols.keys().any(taken) {
             return Err(format!("The project already has a symbol {to}; pick another id."));
@@ -3015,6 +3045,14 @@ impl Open {
                 "Symbol {id} is not deleted: it is used on page{} {}.",
                 if pages.len() == 1 { "" } else { "s" },
                 pages.join(", ")
+            ));
+        }
+        let users = self.symbol_users_besides_pages(id);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
             ));
         }
         self.checkpoint();

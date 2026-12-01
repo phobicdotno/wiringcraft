@@ -1086,7 +1086,7 @@ fn every_starter_pin_sits_on_the_5_mm_grid() -> Result<()> {
 }
 
 #[test]
-fn a_source_is_added_last_and_a_taken_name_a_bad_kind_or_no_location_is_refused() {
+fn a_source_is_added_last_and_a_taken_name_or_a_bad_kind_is_refused() {
     let src = |name: &str, kind: &str, location: &str| LibrarySource {
         name: name.into(),
         kind: kind.into(),
@@ -1107,14 +1107,13 @@ fn a_source_is_added_last_and_a_taken_name_a_bad_kind_or_no_location_is_refused(
         add_source(&mut sources, src("SHOP", "folder", "x")),
         add_source(&mut sources, src("web", "http", "x")),
         add_source(&mut sources, src("bad name", "folder", "x")),
-        add_source(&mut sources, src("empty", "folder", "  ")),
     ];
     assert!(refused[0].as_ref().is_err_and(|e| e.contains("exists")), "{refused:?}");
     assert!(
         refused[1].as_ref().is_err_and(|e| e.contains("folder or git")),
         "{refused:?}"
     );
-    assert!(refused[2].is_err() && refused[3].is_err(), "{refused:?}");
+    assert!(refused[2].is_err(), "{refused:?}");
     assert_eq!(sources, before);
 }
 

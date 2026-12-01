@@ -7977,6 +7977,7 @@ impl App {
             self.library_manager = None;
             return;
         }
+        m.shared = self.share.active();
         let (keep, out) = m.show(ctx, open);
         if !keep {
             self.library_manager = None;

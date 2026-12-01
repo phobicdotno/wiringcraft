@@ -36,6 +36,11 @@ pub const ORDER_NOTE: &str = "Sources higher in the list win: when two sources h
 /// Why a library source's symbol cannot be changed here, shown on the symbols tab.
 pub const READ_ONLY_NOTE: &str = "Rename, Category and Delete change the project's own copies only. A library source's files are not written from here: open the symbol in the symbol editor to change it in its library.";
 
+/// Why the window changes nothing in a shared session: the session's Undo goes through its own
+/// history, which does not put back the symbol files a rename or delete removes.
+pub const SHARED_NOTE: &str =
+    "Not done: the Library manager changes nothing in a shared session. Stop sharing (or leave) first.";
+
 /// The name shown for symbols without a category.
 pub const NO_CATEGORY: &str = "(no category)";
 
@@ -152,8 +157,15 @@ pub fn grouped<'a>(rows: &'a [SymbolRow], query: &str) -> Vec<(String, Vec<&'a S
         .collect()
 }
 
-/// Add a library source after the others, as one undo step: checked as `lib add` checks it.
+/// Add a library source after the others, as one undo step: checked as `lib add` checks it,
+/// and the form's location must not be empty.
 pub fn add_source(open: &mut Open, source: LibrarySource) -> Result<(), String> {
+    if source.location.trim().is_empty() {
+        return Err(format!(
+            "source {:?} has no location: give a folder or a git URL",
+            source.name
+        ));
+    }
     let mut sources = open.project.meta.libraries.clone();
     wc_library::add_source(&mut sources, source)?;
     set_sources(open, sources);
@@ -206,6 +218,8 @@ pub enum Outcome {
 pub struct LibraryManager {
     /// The project folder the window was opened for: another project opened since closes it.
     pub owner: Option<PathBuf>,
+    /// A shared session is running (set by the app each frame): changes are refused.
+    pub shared: bool,
     pub tab: Tab,
     /// The Add source form.
     pub new_name: String,
@@ -326,6 +340,10 @@ impl LibraryManager {
 
     /// Add the source the form describes; the form is emptied when it is added.
     pub fn add(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
         let source = self.new_source();
         let name = source.name.clone();
         match add_source(open, source) {
@@ -407,6 +425,7 @@ impl LibraryManager {
                 }
             });
         match change {
+            Some((_, "up" | "down" | "remove")) if self.shared => self.message = SHARED_NOTE.into(),
             Some((k, "up")) => move_source(open, k, true),
             Some((k, "down")) => move_source(open, k, false),
             Some((k, "sync")) => self.start_sync(open, k),
@@ -632,6 +651,10 @@ impl LibraryManager {
 
     /// Change the picked project copy `id` as the fields say; the outcome shows as the message.
     pub fn apply(&mut self, open: &mut Open, id: &str, change: Change) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
         let result = match change {
             Change::Rename => open.rename_symbol_copy(id, &self.rename).map(|()| {
                 let to = self.rename.trim().to_owned();
@@ -858,6 +881,45 @@ mod tests {
         o.undo();
         assert!(o.project.lock.symbols.contains_key("my.coil"));
         assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_a_project_macro_names_is_not_renamed_or_deleted() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save_page_macro(1, "Coil", "")?;
+        o.delete_page(1)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert!(m.message.contains("macro coil names it"), "{}", m.message);
+        m.apply(&mut o, "wc.coil", Change::Delete);
+        assert!(m.message.contains("not deleted: macro coil"), "{}", m.message);
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "wc.coil").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_changed_in_a_shared_session_and_a_source_needs_a_location() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        let steps = o.undo_steps();
+        m.new_name = "shop".into();
+        m.add(&mut o);
+        assert!(m.message.contains("no location"), "{}", m.message);
+        m.shared = true;
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert_eq!(names(&o), ["starter"]);
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        assert_eq!(o.undo_steps(), steps);
         Ok(())
     }
 

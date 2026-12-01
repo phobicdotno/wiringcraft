@@ -311,12 +311,6 @@ pub fn add_source(
     if source.kind != "folder" && source.kind != "git" {
         return Err(format!("unknown source kind {:?}: use folder or git", source.kind));
     }
-    if source.location.trim().is_empty() {
-        return Err(format!(
-            "source {:?} has no location: give a folder or a git URL",
-            source.name
-        ));
-    }
     sources.push(source);
     Ok(())
 }
