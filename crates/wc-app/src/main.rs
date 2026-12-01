@@ -1467,7 +1467,13 @@ impl App {
         match p {
             Pending::Open | Pending::OpenArchive | Pending::Import(..) => {}
             Pending::Attach(kind, part) => match attach_target(kind, &part, &open.dir, &pick_open) {
-                Some(Ok(file)) => self.ed.message = kind.apply(open, &part, &file),
+                Some(Ok(file)) => {
+                    self.ed.message = kind.apply(open, &part, &file);
+                    // Asked for from the Library manager's parts tab: it says so there too.
+                    if let Some(m) = self.library_manager.as_mut() {
+                        m.message = self.ed.message.clone();
+                    }
+                }
                 Some(Err(form)) => self.dialog = Some(form),
                 None => {}
             },
@@ -8734,8 +8740,16 @@ impl App {
         if !keep {
             self.library_manager = None;
         }
-        if let library_manager::Outcome::Edit { id, symbol, source } = out {
-            self.edit_symbol_from_manager(&id, *symbol, &source);
+        match out {
+            library_manager::Outcome::Edit { id, symbol, source } => {
+                self.edit_symbol_from_manager(&id, *symbol, &source);
+            }
+            // The same file picker and import as the panel layout's Attach buttons.
+            library_manager::Outcome::Attach(kind, part) => {
+                self.queue(Pending::Attach(kind, part));
+                ctx.request_repaint();
+            }
+            library_manager::Outcome::None => {}
         }
     }
 
