@@ -8409,7 +8409,8 @@ impl App {
                 let open = self.open.as_ref().map(|o| o.dir.clone());
                 match project_manager::delete(&d, open.as_deref(), |p| trash::delete(p).map_err(|e| e.to_string())) {
                     Ok(()) => {
-                        self.prefs.forget(&d);
+                        // A project folder may hold other projects: they went to the bin too.
+                        self.prefs.forget_within(&d);
                         self.prefs.save();
                         pm.deleted(&d);
                     }

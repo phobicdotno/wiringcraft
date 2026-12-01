@@ -353,7 +353,9 @@ pub enum Outcome {
 /// The project manager's Duplicate: copy the project in `dir`, its git history included, into a
 /// new folder `name` next to it and give the copy that project name. The copy is made as Save as
 /// makes one (links left out, libraries outside the project pointed at from the new place).
-/// Returns the copy's folder.
+/// The copy is of the project as last saved. The new name is saved with the copy in one step,
+/// so a copy that fails is taken away again and never left with the old name. Returns the
+/// copy's folder.
 pub fn duplicate(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -370,30 +372,36 @@ pub fn duplicate(dir: &Path, name: &str) -> Result<PathBuf, String> {
         return Err(format!("{} already exists; pick another name.", target.display()));
     }
     let mut open = crate::state::Open::load(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
-    let (copy, _links) = open.save_as(&target)?;
     open.project.meta.name = name.to_owned();
-    open.save().map_err(|e| {
-        format!(
-            "The copy in {} was made, but its new name could not be saved: {e}",
-            copy.display()
-        )
-    })?;
+    let (copy, _links) = open.save_as(&target)?;
     Ok(copy)
 }
 
 /// The project manager's Delete: move the project folder `dir` to the recycle bin with `bin`
 /// (the system's in the app, a stand-in in tests); never removed for good. Refused for the
-/// project that is open (`open`) and for a folder that is not a project.
+/// project that is open (`open`), for a folder that holds it (a project with projects inside
+/// it), and for a folder that is not a project.
 pub fn delete(dir: &Path, open: Option<&Path>, bin: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+    // Both walked as the file system walks them, so another letter case, a link or `..`
+    // cannot hide the open project.
+    let inside = |o: &Path| match (o.canonicalize(), dir.canonicalize()) {
+        (Ok(o), Ok(d)) => o.starts_with(d),
+        _ => o.starts_with(dir),
     };
-    if open.is_some_and(|o| same(o, dir)) {
-        return Err(format!(
-            "{} is the project that is open; close it first.",
-            dir.display()
-        ));
+    if let Some(o) = open.filter(|o| inside(o)) {
+        let same = match (o.canonicalize(), dir.canonicalize()) {
+            (Ok(o), Ok(d)) => o == d,
+            _ => o == dir,
+        };
+        return Err(if same {
+            format!("{} is the project that is open; close it first.", dir.display())
+        } else {
+            format!(
+                "{} holds the project that is open ({}); close it first.",
+                dir.display(),
+                o.display()
+            )
+        });
     }
     if !dir.join(PROJECT_FILE).is_file() {
         return Err(format!(
@@ -1191,6 +1199,32 @@ mod tests {
         assert_eq!(names, ["alpha", "beta"], "nothing new was made");
     }
 
+    /// A save that fails partway never leaves a copy under the old name: either the copy is
+    /// made with the new name, or nothing is left.
+    #[test]
+    fn a_failed_duplicate_leaves_no_copy_with_the_old_name() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (_m, _recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        for (n, passes) in [0, 1, 2].into_iter().enumerate() {
+            let name = format!("Alpha {n}");
+            let target = tmp.path().join(&name);
+            crate::state::SAVES_BEFORE_FAILURE.with(|c| c.set(Some(passes)));
+            let made = duplicate(&alpha, &name);
+            crate::state::SAVES_BEFORE_FAILURE.with(|c| c.set(None));
+            match made {
+                Ok(copy) => assert_eq!(Row::read(&copy).title, name, "{passes} saves let through"),
+                Err(e) => assert!(
+                    !target.exists(),
+                    "{passes} saves let through: {e}, yet {} is left with {:?}",
+                    target.display(),
+                    Row::read(&target).title
+                ),
+            }
+        }
+        assert_eq!(Row::read(&alpha).title, "Alpha line", "the original keeps its name");
+    }
+
     #[test]
     fn delete_hands_the_folder_to_the_bin_and_the_list_drops_it() {
         let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
@@ -1237,5 +1271,33 @@ mod tests {
         };
         assert!(why.contains("no bin here"), "{why}");
         assert!(alpha.join(PROJECT_FILE).is_file());
+    }
+
+    /// A project folder that holds the open project (a projects folder that is a project
+    /// itself, with projects inside it) is refused too: binning it would take the open one.
+    #[test]
+    fn delete_refuses_a_folder_that_holds_the_open_project() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let work = tmp.path().join("work");
+        project(&work, "Work", &[], 1);
+        project(&work.join("plant-a"), "Plant A", &[], 1);
+        let binned = std::cell::Cell::new(false);
+        let bin = |_: &Path| -> Result<(), String> {
+            binned.set(true);
+            Ok(())
+        };
+        let open = work.join("plant-a");
+        let Err(why) = delete(&work, Some(&open), bin) else {
+            unreachable!("the open project's folder would go to the bin")
+        };
+        assert!(why.contains("holds the project that is open"), "{why}");
+        assert!(!binned.get(), "nothing went to the bin");
+        // Written another way round (`..`), it is the same folder.
+        let roundabout = work.join("plant-a").join("..");
+        assert!(delete(&roundabout, Some(&open), |_| Ok(())).is_err());
+        // With another project open, the folder goes as before.
+        let other = tmp.path().join("other");
+        project(&other, "Other", &[], 1);
+        assert_eq!(delete(&work, Some(&other), |_| Ok(())), Ok(()));
     }
 }
