@@ -1,6 +1,6 @@
 //! A TrueType subset of the bundled Inter for the PDF: the glyphs the document prints, and the
 //! ones they are built from, keep their outlines; every other glyph is left empty. Glyph ids do
-//! not change, so the PDF can address glyphs by id (`/CIDToGIDMap /Identity`).
+//! not change, so the PDF's `CIDToGIDMap` can name them as the bundled font numbers them.
 
 use std::collections::BTreeSet;
 

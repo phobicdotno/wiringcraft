@@ -374,7 +374,7 @@ impl Project {
         }
         if !letter_prints(&letter) {
             return Err(Error::Invalid(format!(
-                "revision letter {letter} has characters the PDF cannot print; use letters and digits from Latin-1"
+                "revision letter {letter} must use letters and digits from Latin-1, so it prints apart from every other letter"
             )));
         }
         if self.revision(&letter).is_some() {

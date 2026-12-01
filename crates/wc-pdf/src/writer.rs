@@ -497,19 +497,22 @@ impl Doc {
 
 /// The objects of the embedded Inter (`/F2`), numbered from `first`: the Type 0 font, its
 /// `CIDFontType2`, the font descriptor, the font file (a subset holding the glyphs the pages
-/// print) and the `ToUnicode` map that lets readers copy and search the text. `None` when no
-/// page has text that needs it.
+/// print), the `ToUnicode` map that lets readers copy and search the text, and the
+/// `CIDToGIDMap`. `None` when no
+/// page has text that needs it. A character's code (its CID) is its code point, mapped to its
+/// glyph by the `CIDToGIDMap`: characters that share a glyph (Ω and the ohm sign) keep their
+/// own codes, so each copies as itself.
 fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, Vec<u8>)>> {
-    // Glyph id to the character it prints and its width (per 1000 em).
-    let mut glyphs: BTreeMap<u16, (char, f64)> = BTreeMap::new();
+    // Code to the character, its glyph id and its width (per 1000 em).
+    let mut glyphs: BTreeMap<u16, (char, u16, f64)> = BTreeMap::new();
     for page in pages {
         for prim in &page.drawn.prims {
             let Prim::Text { text, .. } = prim else {
                 continue;
             };
             for c in text.chars() {
-                if let Some(g) = wc_core::font::unicode_glyph(c) {
-                    glyphs.entry(g.id).or_insert((c, g.width));
+                if let (Some(g), Ok(code)) = (wc_core::font::unicode_glyph(c), u16::try_from(u32::from(c))) {
+                    glyphs.entry(code).or_insert((c, g.id, g.width));
                 }
             }
         }
@@ -518,7 +521,7 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
         return None;
     }
     let font = wc_core::font::UNICODE_FONT;
-    let ids: BTreeSet<u16> = glyphs.keys().copied().collect();
+    let ids: BTreeSet<u16> = glyphs.values().map(|&(_, id, _)| id).collect();
     // The subset of the bundled font always reads; were it ever not to, the whole font goes in.
     let file = crate::subset::subset(font, &ids).unwrap_or_else(|| font.to_vec());
     // A subset's name starts with a tag of six capitals that tells it apart from other subsets
@@ -539,20 +542,26 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
         descent: -240.0,
         cap_height: 727.0,
     });
-    let widths: String = glyphs.iter().map(|(id, (_, w))| format!(" {id} [{w:.0}]")).collect();
-    let stream = |dict: String, data: &[u8]| {
-        let mut body = format!("{dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-        body.extend_from_slice(data);
-        body.extend_from_slice(b"\nendstream");
-        body
-    };
+    let widths: String = glyphs
+        .iter()
+        .map(|(code, (_, _, w))| format!(" {code} [{w:.0}]"))
+        .collect();
+    // Two bytes per code up to the highest one: the glyph id, 0 (no glyph) for unused codes.
+    let top = glyphs.keys().next_back().map_or(0, |&c| usize::from(c));
+    let mut cid_to_gid = vec![0u8; 2 * (top + 1)];
+    for (&code, &(_, id, _)) in &glyphs {
+        let at = 2 * usize::from(code);
+        if let Some(slot) = cid_to_gid.get_mut(at..at + 2) {
+            slot.copy_from_slice(&id.to_be_bytes());
+        }
+    }
     let mut cmap = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
     );
-    let entries: Vec<(&u16, &(char, f64))> = glyphs.iter().collect();
+    let entries: Vec<(&u16, &(char, u16, f64))> = glyphs.iter().collect();
     for chunk in entries.chunks(100) {
         let _ = writeln!(cmap, "{} beginbfchar", chunk.len());
-        for (id, (c, _)) in chunk {
+        for (id, (c, _, _)) in chunk {
             let units: String = c.encode_utf16(&mut [0; 2]).iter().map(|u| format!("{u:04X}")).collect();
             let _ = writeln!(cmap, "<{id:04X}> <{units}>");
         }
@@ -573,9 +582,10 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
         (
             first + 1,
             format!(
-                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /W [{} ] /CIDToGIDMap /Identity >>",
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {} 0 R /W [{} ] /CIDToGIDMap {} 0 R >>",
                 first + 2,
-                widths
+                widths,
+                first + 5
             )
             .into_bytes(),
         ),
@@ -598,18 +608,28 @@ fn unicode_font_objects(pages: &[PageData], first: usize) -> Option<Vec<(usize, 
             ),
         ),
         (first + 4, stream("<<".to_owned(), cmap.as_bytes())),
+        (
+            first + 5,
+            stream(
+                "<< /Filter /FlateDecode".to_owned(),
+                &miniz_oxide::deflate::compress_to_vec_zlib(&cid_to_gid, 6),
+            ),
+        ),
     ])
+}
+
+/// A stream object: `dict` (an open dictionary, without its `>>`) with the length of `data`
+/// added, then `data` between `stream` and `endstream`.
+fn stream(dict: String, data: &[u8]) -> Vec<u8> {
+    let mut body = format!("{dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    body.extend_from_slice(data);
+    body.extend_from_slice(b"\nendstream");
+    body
 }
 
 /// The image XObject holding `img`'s samples as object `obj`, and its soft mask (numbered from
 /// `next_free`, which moves past it) when the picture is transparent.
 fn image_objects(img: &PageImage, obj: usize, next_free: &mut usize) -> Vec<(usize, Vec<u8>)> {
-    let stream = |dict: String, data: &[u8]| {
-        let mut body = format!("{dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-        body.extend_from_slice(data);
-        body.extend_from_slice(b"\nendstream");
-        body
-    };
     let mut out = Vec::new();
     let mut smask = String::new();
     if let Some(alpha) = &img.alpha {
@@ -895,8 +915,10 @@ pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
             continue;
         };
         match glyph {
-            Some(g) => {
-                let _ = write!(hex, "{:04X}", g.id);
+            // The character's code point is its code in the embedded font (see
+            // `unicode_font_objects`), so two characters sharing a glyph still copy apart.
+            Some(_) => {
+                let _ = write!(hex, "{:04X}", u32::from(c));
             }
             None => {
                 let _ = write!(hex, "{:02X}", winansi_byte(c));

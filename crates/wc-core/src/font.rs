@@ -23,9 +23,10 @@ fn unicode_face() -> Option<&'static ttf_parser::Face<'static>> {
 
 /// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
 /// Helvetica whenever it can). `None` for a character WinAnsi encodes, a control character, and
-/// one the bundled font has no glyph for: those print as before (`?`).
+/// one the bundled font has no glyph for: those print as before (`?`). Only characters of the
+/// Basic Multilingual Plane: the PDF addresses them by their two-byte code point.
 pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
-    if c.is_control() || c == '\u{2192}' || winansi_code(c).is_some() {
+    if c.is_control() || c == '\u{2192}' || u32::from(c) > 0xFFFF || winansi_code(c).is_some() {
         return None;
     }
     let face = unicode_face()?;

@@ -4284,11 +4284,10 @@ fn cyrillic_and_greek_print_with_an_embedded_subset_of_inter() {
         report.warnings
     );
     let text = String::from_utf8_lossy(&pdf);
+    // A character's code in the embedded font is its code point.
     let glyph = |c: char| {
-        let Some(g) = wc_core::font::unicode_glyph(c) else {
-            unreachable!("no glyph for {c}");
-        };
-        format!("{:04X}", g.id)
+        assert!(wc_core::font::unicode_glyph(c).is_some(), "no glyph for {c}");
+        format!("{:04X}", u32::from(c))
     };
     // The title switches font for each run, and goes on where the run before it ended.
     let sh: String = "Шкаф".chars().map(glyph).collect();
@@ -4298,7 +4297,8 @@ fn cyrillic_and_greek_print_with_an_embedded_subset_of_inter() {
     // One Type 0 font with an embedded TrueType subset and a ToUnicode map, on every page.
     assert_eq!(text.matches("/Subtype /Type0").count(), 1);
     assert!(text.contains("/Encoding /Identity-H"));
-    assert!(text.contains("/CIDToGIDMap /Identity"));
+    assert!(!text.contains("/CIDToGIDMap /Identity"));
+    assert_eq!(text.matches("/CIDToGIDMap ").count(), 1);
     assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
     assert_eq!(text.matches("/FontFile2 ").count(), 1);
     assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
@@ -4328,14 +4328,12 @@ fn page_text_writes_the_rest_of_winansi() {
     // An arrow still becomes '>', and a glyph Helvetica lacks '?' (the page prints it with the
     // embedded font instead, see `writer::text_runs`).
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
-    let Some(d) = wc_core::font::unicode_glyph('Д') else {
-        unreachable!("Inter has Д");
-    };
+    assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
         writer::text_runs("→Д中"),
         vec![
             ("F1", "3E".to_owned()),
-            ("F2", format!("{:04X}", d.id)),
+            ("F2", "0414".to_owned()),
             ("F1", "3F".to_owned())
         ]
     );
@@ -5097,4 +5095,57 @@ fn a_panel_sheet_marks_how_full_each_rail_with_devices_is() {
     // A device over the rail's right end leaves no room for the mark.
     panel.items.push(device("-K3", 480.0, 20.0));
     assert!(marks(&panel).is_empty(), "{:?}", marks(&panel));
+}
+
+#[test]
+fn characters_sharing_a_glyph_copy_as_themselves() {
+    // Inter draws Ω (U+03A9) and the ohm sign (U+2126) with one glyph: each keeps its own code,
+    // so the ToUnicode map gives both back, and the CIDToGIDMap sends both to that glyph.
+    let (Some(omega), Some(ohm)) = (
+        wc_core::font::unicode_glyph('\u{3a9}'),
+        wc_core::font::unicode_glyph('\u{2126}'),
+    ) else {
+        unreachable!("Inter has both");
+    };
+    assert_eq!(omega.id, ohm.id);
+    let mut project = Project::new("Demo");
+    project.pages = vec![Page::new("p1", "1", "10 k\u{2126}, \u{3a9}\u{3bc}")];
+    let (pdf, _) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("<03A9> <03A9>"), "{text}");
+    assert!(text.contains("<2126> <2126>"), "{text}");
+    assert!(text.contains("<2126> Tj"), "{text}");
+    // The map, inflated: two bytes per code, the glyph id at each code used.
+    let Some(at) = text.find("/CIDToGIDMap ") else {
+        unreachable!("no CIDToGIDMap");
+    };
+    let obj: String = text
+        .get(at + 13..)
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    // Searched in the bytes: the lossy text's offsets drift past the binary font file.
+    let head = format!("\n{obj} 0 obj");
+    let Some(start) = pdf.windows(head.len()).position(|w| w == head.as_bytes()) else {
+        unreachable!("no object {obj}");
+    };
+    let Some(data_at) = pdf
+        .get(start..)
+        .and_then(|r| r.windows(7).position(|w| w == b"stream\n"))
+    else {
+        unreachable!("no stream");
+    };
+    let data = pdf.get(start + data_at + 7..).unwrap_or_default();
+    let Ok(map) = miniz_oxide::inflate::decompress_to_vec_zlib(data) else {
+        unreachable!("the map does not inflate");
+    };
+    let gid = |code: usize| {
+        map.get(2 * code..2 * code + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    assert_eq!(gid(0x3a9), Some(omega.id));
+    assert_eq!(gid(0x2126), Some(ohm.id));
+    assert_eq!(map.len(), 2 * (0x2126 + 1));
+    assert_eq!(gid(0x41), Some(0), "an unused code has no glyph");
 }
