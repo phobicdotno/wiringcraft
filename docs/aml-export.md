@@ -123,5 +123,5 @@ line. The app reports `Exported <n> devices and <n> connections to <file>`.
 
 ## Reading it back
 
-`wiringcraft-cli import aml <file>` (the AutomationML import in the app's File menu) reads an AutomationML file
+`wiringcraft-cli import aml <file>` (File → Import → AutomationML in the app) reads an AutomationML file
 as overview pages. See [docs/plc.md](plc.md) for the PLC side of the export.

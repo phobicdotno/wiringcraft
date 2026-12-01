@@ -154,7 +154,7 @@ description, what it is wired to and the page.
 
 ## AutomationML
 
-`wiringcraft-cli aml <file>` (the AutomationML export in the app's File menu) writes the devices,
+`wiringcraft-cli aml <file>` (File → Export → AutomationML in the app) writes the devices,
 their part data, properties and connection points, and the connections between them, as
 AutomationML (CAEX 3.0).
 A PLC point's `Address` goes along as a device attribute. The racks and cards are not part of
