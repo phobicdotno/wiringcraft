@@ -15,7 +15,9 @@
 //! The entities read are LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE (2D and 3D) with their
 //! VERTEXes, TEXT, MTEXT, ATTDEF, ATTRIB, INSERT, DIMENSION (drawn by its anonymous block), HATCH,
 //! ELLIPSE, SPLINE, SOLID,
-//! TRACE and POINT. Each entity belongs to
+//! TRACE and POINT, and the custom ACAD_TABLE (drawn by its anonymous block) and MULTILEADER
+//! (its leader lines, arrow heads and text). WIPEOUT masks are counted, not drawn: a page has no
+//! shape filled with the background to draw them with. Each entity belongs to
 //! the block whose BLOCK_HEADER owns it, or to model space; vertices belong to their polyline
 //! and attributes to their INSERT. The entities become the same entities the DXF reader works
 //! with, so a DWG drawing is drawn exactly like a DXF one: y flipped, block references expanded.
@@ -57,6 +59,8 @@ pub const CLASSES_DAMAGED: &str = "class section damaged (custom entities not co
 pub const BASE_UNREAD: &str = "block base points not read (placed from 0, 0)";
 /// The skipped-count key for INSERTs whose block is not in the drawing (or could not be read).
 pub const UNRESOLVED_INSERT: &str = "block references to a block that is not in the drawing (not drawn)";
+/// The skipped-count key for tables whose anonymous block is not in the drawing.
+pub const TABLE_UNRESOLVED: &str = "ACAD_TABLE (its block is not in the drawing)";
 /// The key under which entities whose owner is not in the drawing are counted.
 pub const ORPHANS: &str = "entities without an owner";
 
@@ -880,6 +884,9 @@ fn decode(
             } else {
                 format!("custom entity type {}", o.kind)
             };
+            if let Some(read) = custom_entity(&name) {
+                return read_custom(&mut o, handle, read, out);
+            }
             *skipped.entry(name).or_default() += 1;
         }
         return Ok(());
@@ -1028,6 +1035,238 @@ fn decode(
         ends,
     });
     Ok(())
+}
+
+/// A custom entity type (numbered 500 and up) this reader draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Custom {
+    /// ACAD_TABLE: drawn by the anonymous block (`*T...`) holding its lines and texts.
+    Table,
+    /// MULTILEADER: its leader lines, arrow heads and text.
+    MultiLeader,
+}
+
+/// The custom entity types read, by the DXF name of their class.
+fn custom_entity(dxf_name: &str) -> Option<Custom> {
+    match dxf_name {
+        "ACAD_TABLE" => Some(Custom::Table),
+        "MULTILEADER" => Some(Custom::MultiLeader),
+        _ => None,
+    }
+}
+
+/// Read a custom entity of a type [`custom_entity`] names into `out`.
+fn read_custom(o: &mut Object, handle: u64, read: Custom, out: &mut Decoded) -> Result<()> {
+    let common = entity_common(o)?;
+    if common.invisible {
+        out.hidden.insert(handle);
+        return Ok(());
+    }
+    let parts = match read {
+        Custom::Table => {
+            let mut e = Codes::default();
+            let block = table(o, &mut e)?;
+            vec![("ACAD_TABLE", e, Some(block))]
+        }
+        Custom::MultiLeader => multileader(o)?.into_iter().map(|(k, e)| (k, e, None)).collect(),
+    };
+    // Every part is checked before any is kept: a damaged entity draws nothing.
+    if parts.iter().any(|(_, e, _)| e.1) {
+        let name = match read {
+            Custom::Table => "ACAD_TABLE",
+            Custom::MultiLeader => "MULTILEADER",
+        };
+        return Err(bad(format!("a {name} has a value that is not a number")));
+    }
+    for (kind, e, block) in parts {
+        out.items.push(Item {
+            handle,
+            owner: common.owner,
+            layer: common.layer,
+            entity: Entity {
+                kind: kind.to_owned(),
+                codes: e.0,
+            },
+            block,
+            vertices: Vec::new(),
+            ends: None,
+        });
+    }
+    Ok(())
+}
+
+/// ACAD_TABLE; returns the handle of its anonymous block. A table is an INSERT underneath
+/// (specification 20.4.96: "the table entity inherits from the INSERT entity", its texts and
+/// lines are in an anonymous block like a dimension's): up to AutoCAD 2007 its data starts with
+/// the INSERT's insertion point, scale, rotation and extrusion, and its handles (after the
+/// common ones) with the block, as an INSERT's do (specification 20.4.96.1). For 2010 and later
+/// the specification lists only the fields after the INSERT's; that they are still preceded by
+/// the INSERT's fields and block handle is inferred from the inheritance. The cells, styles and
+/// table content after them are not needed: the block holds what they draw.
+fn table(o: &mut Object, e: &mut Codes) -> Result<u64> {
+    insert(o, e)
+}
+
+/// The most leader roots, leader lines, points or breaks a MULTILEADER may list; more is a
+/// damaged object.
+const MAX_LEADER_ITEMS: u32 = 10_000;
+
+fn leader_count(o: &mut Object, what: &str) -> Result<u32> {
+    let n = o.data.bl()?;
+    if n > MAX_LEADER_ITEMS {
+        return Err(bad(format!("a multileader lists {n} {what}")));
+    }
+    Ok(n)
+}
+
+/// A point of a MULTILEADER (3BD, z dropped): both coordinates numbers.
+fn leader_point(o: &mut Object) -> Result<(f64, f64)> {
+    let (x, y, _) = o.data.bd3()?;
+    if !(x.is_finite() && y.is_finite()) {
+        return Err(bad("a multileader point is not a number"));
+    }
+    Ok((x, y))
+}
+
+/// A pair of break points of a leader (two 3BD), read past.
+fn skip_breaks(o: &mut Object) -> Result<()> {
+    for _ in 0..leader_count(o, "breaks")? {
+        o.data.bd3()?;
+        o.data.bd3()?;
+    }
+    Ok(())
+}
+
+/// MULTILEADER (specification 20.4.48 and 20.4.86): after the version (2010 on) comes its
+/// annotation context, which holds the leaders and the content. Each leader line becomes an
+/// open polyline through its points to its root's connection point, with a filled triangle as
+/// the arrow head at its first point; a text content becomes an MTEXT at its location. The
+/// fields after the text's alignment (the rest of the text and block content, the style and
+/// overrides) are not read; a block content is not drawn.
+///
+/// From the specification: the field order and types. Inferred: that the context is embedded
+/// without the common object-context fields of 20.4.71 (the MLEADER table lists only the
+/// context's own fields); that the fields marked "R2010" are there in every later version too;
+/// that the segment index and start/end pairs of a leader line repeat once per "break info";
+/// that a leader line runs from its arrow head (first point) to the connection point; that the
+/// text location is the top-left corner of the text; the arrow head's shape (a closed
+/// triangle a third as wide as it is long).
+fn multileader(o: &mut Object) -> Result<Vec<(&'static str, Codes)>> {
+    let r2010 = o.version >= Version::R2010;
+    if r2010 {
+        o.data.bs()?;
+    }
+    let mut lines = Vec::new();
+    for _ in 0..leader_count(o, "leader roots")? {
+        // Content valid, unknown, the connection point and direction, breaks, the leader
+        // index and landing distance, then the lines.
+        o.data.b()?;
+        o.data.b()?;
+        let connection = leader_point(o)?;
+        o.data.bd3()?;
+        skip_breaks(o)?;
+        o.data.bl()?;
+        o.data.bd()?;
+        for _ in 0..leader_count(o, "leader lines")? {
+            let mut points = Vec::new();
+            for _ in 0..leader_count(o, "points")? {
+                points.push(leader_point(o)?);
+            }
+            for _ in 0..leader_count(o, "break infos")? {
+                o.data.bl()?;
+                skip_breaks(o)?;
+            }
+            // The leader line index; from 2010 on its own type, colour, weight, arrow size and
+            // override flags (its linetype and arrow handles are in the handle stream).
+            o.data.bl()?;
+            if r2010 {
+                o.data.bs()?;
+                skip_color(o)?;
+                o.data.bl()?;
+                o.data.bd()?;
+                o.data.bl()?;
+            }
+            points.push(connection);
+            lines.push(points);
+        }
+        // The attachment direction, from 2010 on.
+        if r2010 {
+            o.data.bs()?;
+        }
+    }
+    // Overall scale, content base point, text height, arrow head size, landing gap, the left
+    // and right attachments, the text alignment and attachment type.
+    o.data.bd()?;
+    o.data.bd3()?;
+    let height = o.data.bd()?;
+    let arrow = o.data.bd()?;
+    o.data.bd()?;
+    for _ in 0..4 {
+        o.data.bs()?;
+    }
+    let mut out = Vec::new();
+    for points in &lines {
+        let mut e = Codes::default();
+        e.i(70, 0);
+        for &(x, y) in points {
+            e.f(10, x).f(20, y);
+        }
+        out.push(("LWPOLYLINE", e));
+        if let Some(head) = arrow_head(points, arrow) {
+            out.push(("SOLID", head));
+        }
+    }
+    if o.data.b()? {
+        let label = o.text()?;
+        o.data.bd3()?;
+        let (x, y) = leader_point(o)?;
+        let (dx, dy, _) = o.data.bd3()?;
+        let rotation = o.data.bd()?;
+        // Boundary width and height, line spacing factor and style, colour, then the alignment.
+        o.data.bd()?;
+        o.data.bd()?;
+        o.data.bd()?;
+        o.data.bs()?;
+        skip_color(o)?;
+        let align = o.data.bs()?;
+        // The direction gives the angle when it is set, else the rotation.
+        let angle = if dx == 0.0 && dy == 0.0 {
+            rotation.to_degrees()
+        } else {
+            dy.atan2(dx).to_degrees()
+        };
+        // Top left, top centre, top right (MTEXT attachments 1 to 3).
+        let attachment = if (1..=3).contains(&align) { align } else { 1 };
+        let mut e = Codes::default();
+        e.f(10, x)
+            .f(20, y)
+            .f(40, height)
+            .f(50, angle)
+            .i(71, i64::from(attachment))
+            .s(1, label);
+        out.push(("MTEXT", e));
+    }
+    Ok(out)
+}
+
+/// The arrow head of a leader line whose first point is its tip: a filled triangle `size` long
+/// along the first segment, a third as wide. None for no size or a first segment of no length.
+fn arrow_head(points: &[(f64, f64)], size: f64) -> Option<Codes> {
+    let (&(tx, ty), &(nx, ny)) = (points.first()?, points.get(1)?);
+    let length = (tx - nx).hypot(ty - ny);
+    if !(size > 0.0 && size.is_finite() && length > 1e-9) {
+        return None;
+    }
+    let (ux, uy) = ((tx - nx) / length, (ty - ny) / length);
+    let (bx, by) = (tx - ux * size, ty - uy * size);
+    let half = size / 6.0;
+    let mut e = Codes::default();
+    // SOLID corners 1, 2, 3 and 4 the same as 3: a triangle.
+    e.f(10, tx).f(20, ty);
+    e.f(11, bx - uy * half).f(21, by + ux * half);
+    e.f(12, bx + uy * half).f(22, by - ux * half);
+    e.f(13, bx + uy * half).f(23, by - ux * half);
+    Some(e)
 }
 
 /// The first and last vertex an AutoCAD 2000 POLYLINE names.
@@ -1519,6 +1758,16 @@ impl Decoded {
                         list.push(entity);
                     }
                     None => *skipped.entry("DIMENSION".to_owned()).or_default() += 1,
+                },
+                // Drawn as an INSERT of its anonymous block, whose name starts with "*T"
+                // (specification 20.4.96); a handle to any other block is counted as unresolved.
+                "ACAD_TABLE" => match item.block.and_then(|b| blocks.get(&b)).filter(|n| n.starts_with("*T")) {
+                    Some(name) => {
+                        entity.kind = "INSERT".into();
+                        entity.codes.push((2, name.clone()));
+                        list.push(entity);
+                    }
+                    None => *skipped.entry(TABLE_UNRESOLVED.to_owned()).or_default() += 1,
                 },
                 "INSERT" => {
                     // A reference to a block that is not there draws nothing: counted, while

@@ -1,6 +1,8 @@
 //! Menus, the classic icon toolbar and the optional ribbon. All three show actions from the
 //! same registry, so switching layouts never hides a command.
 
+use std::path::{Path, PathBuf};
+
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2};
 
 use crate::actions::{Action, RIBBON, TOOLBAR};
@@ -13,6 +15,10 @@ use crate::theme::Theme;
 pub trait Status {
     fn active(&self, a: Action) -> bool;
     fn enabled(&self, a: Action) -> bool;
+    /// The recently opened project folders, newest first, for File > Recent projects.
+    fn recent(&self) -> &[PathBuf] {
+        &[]
+    }
 }
 
 /// A shortcut hint (an action's `shortcut`) as the keys are on `os`: the Ctrl shortcuts are
@@ -37,6 +43,9 @@ pub fn tip_hint(os: egui::os::OperatingSystem, tip: &str) -> String {
 #[derive(Default)]
 pub struct ChromeState {
     pub ribbon_tab: usize,
+    /// The recent project picked from File > Recent projects or the ribbon's list this frame,
+    /// for the app to open.
+    pub open_recent: Option<PathBuf>,
 }
 
 impl ChromeState {
@@ -45,6 +54,7 @@ impl ChromeState {
     pub fn with_ribbon_tab(ribbon_tab: usize) -> Self {
         Self {
             ribbon_tab: if ribbon_tab < RIBBON.len() { ribbon_tab } else { 0 },
+            open_recent: None,
         }
     }
 }
@@ -55,9 +65,11 @@ const MENUS: &[(&str, &[Option<Action>])] = &[
         &[
             Some(Action::NewProject),
             Some(Action::Open),
+            Some(Action::OpenRecent),
             Some(Action::OpenArchive),
             Some(Action::Save),
             Some(Action::SaveAs),
+            Some(Action::CloseProject),
             None,
             Some(Action::ProjectProps),
             Some(Action::Translations),
@@ -86,6 +98,8 @@ const MENUS: &[(&str, &[Option<Action>])] = &[
             Some(Action::ImportPartsEdz),
             Some(Action::ImportPartsBmecat),
             Some(Action::ImportPartsCsv),
+            None,
+            Some(Action::Exit),
         ],
     ),
     (
@@ -213,7 +227,45 @@ pub fn logo(p: &egui::Painter, rect: Rect, t: &Theme) {
     p.circle_filled(at(16.0, 6.0), 2.0 * s, white);
 }
 
-pub fn menu_bar(ui: &mut egui::Ui, status: &dyn Status, out: &mut Vec<Action>) {
+/// A recent project folder as the start screen shows it: its name, why it cannot be opened
+/// (`None` when it can), and the hover text, its whole path and that reason.
+pub fn recent_entry(d: &Path) -> (String, Option<String>, String) {
+    let name = d
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| d.display().to_string());
+    let problem = crate::recent_problem(d);
+    let hover = match &problem {
+        None => d.display().to_string(),
+        Some(why) => format!("{} ({why})", d.display()),
+    };
+    (name, problem, hover)
+}
+
+/// The recent projects as a list of buttons (File > Recent projects, the ribbon's drop-down),
+/// as the start screen lists them: a folder that is gone shows muted and says why on hover,
+/// and opening it says so as the start screen's does. Returns the folder clicked.
+fn recent_list(ui: &mut egui::Ui, recent: &[PathBuf]) -> Option<PathBuf> {
+    let t = Theme::of(ui.ctx());
+    if recent.is_empty() {
+        ui.label(egui::RichText::new("No recent projects").color(t.muted));
+        return None;
+    }
+    let mut picked = None;
+    for d in recent {
+        let (name, problem, hover) = recent_entry(d);
+        let text = match problem {
+            None => egui::RichText::new(name),
+            Some(_) => egui::RichText::new(name).color(t.muted),
+        };
+        if ui.add(egui::Button::new(text)).on_hover_text(hover).clicked() {
+            picked = Some(d.clone());
+        }
+    }
+    picked
+}
+
+pub fn menu_bar(ui: &mut egui::Ui, state: &mut ChromeState, status: &dyn Status, out: &mut Vec<Action>) {
     let t = Theme::of(ui.ctx());
     egui::menu::bar(ui, |ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
@@ -227,6 +279,18 @@ pub fn menu_bar(ui: &mut egui::Ui, status: &dyn Status, out: &mut Vec<Action>) {
                     match item {
                         None => {
                             ui.separator();
+                        }
+                        Some(Action::OpenRecent) => {
+                            let info = Action::OpenRecent.info();
+                            ui.menu_button(info.label, |ui| {
+                                ui.set_min_width(200.0);
+                                if let Some(d) = recent_list(ui, status.recent()) {
+                                    state.open_recent = Some(d);
+                                    ui.close_menu();
+                                }
+                            })
+                            .response
+                            .on_hover_text(tip_hint(ui.ctx().os(), info.tip));
                         }
                         Some(a) => {
                             let info = a.info();
@@ -254,8 +318,9 @@ fn icon_button(ui: &mut egui::Ui, a: Action, size: f32, status: &dyn Status, t: 
     icon_button_rect(ui, a, None, size, status, t).0
 }
 
-/// [`icon_button`], also returning where the button is. With `id`, the button keeps that id
-/// wherever it is laid out, so a press or keyboard focus stays with it when it moves.
+/// [`icon_button`], also returning the button's response (where it is). With `id`, the button
+/// keeps that id wherever it is laid out, so a press or keyboard focus stays with it when it
+/// moves.
 fn icon_button_rect(
     ui: &mut egui::Ui,
     a: Action,
@@ -263,7 +328,7 @@ fn icon_button_rect(
     size: f32,
     status: &dyn Status,
     t: &Theme,
-) -> (bool, Rect) {
+) -> (bool, egui::Response) {
     let info = a.info();
     let enabled = status.enabled(a);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
@@ -326,7 +391,8 @@ fn icon_button_rect(
     // gives the button focused as the keys are handed out): focus that a Tab in the same frame
     // took elsewhere does not make a pointer release off the button count.
     let keyed = resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary);
-    (resp.on_hover_text(tip).clicked() && (keyed || !released_off), rect)
+    let resp = resp.on_hover_text(tip);
+    (resp.clicked() && (keyed || !released_off), resp)
 }
 
 fn divider(ui: &mut egui::Ui, t: &Theme, height: f32) {
@@ -437,7 +503,7 @@ fn ribbon_rects(ui: &mut egui::Ui, state: &mut ChromeState, status: &dyn Status,
     let Some((_, groups)) = RIBBON.get(state.ribbon_tab) else {
         return Vec::new();
     };
-    ribbon_groups(ui, groups, status, out)
+    ribbon_groups(ui, groups, status, out, &mut state.open_recent)
 }
 
 /// The interaction id of the ribbon button for `action` in group `group`: the same on every
@@ -476,6 +542,7 @@ fn ribbon_groups(
     groups: &[crate::actions::RibbonGroup],
     status: &dyn Status,
     out: &mut Vec<Action>,
+    open_recent: &mut Option<PathBuf>,
 ) -> Vec<Rect> {
     let t = Theme::of(ui.ctx());
     let avail = ui.available_width().max(RIBBON_BUTTON);
@@ -532,7 +599,27 @@ fn ribbon_groups(
                                                     status,
                                                     &t,
                                                 );
-                                                if clicked {
+                                                if *a == Action::OpenRecent {
+                                                    // A drop-down of the recent projects.
+                                                    let popup = ribbon_id(gname, *a).with("list");
+                                                    if clicked {
+                                                        ui.memory_mut(|m| m.toggle_popup(popup));
+                                                    }
+                                                    let picked = egui::popup::popup_below_widget(
+                                                        ui,
+                                                        popup,
+                                                        &icon,
+                                                        egui::PopupCloseBehavior::CloseOnClickOutside,
+                                                        |ui| {
+                                                            ui.set_min_width(220.0);
+                                                            recent_list(ui, status.recent())
+                                                        },
+                                                    );
+                                                    if let Some(Some(d)) = picked {
+                                                        *open_recent = Some(d);
+                                                        ui.memory_mut(|m| m.close_popup());
+                                                    }
+                                                } else if clicked {
                                                     out.push(*a);
                                                 }
                                                 let c = if status.enabled(*a) {
@@ -541,7 +628,7 @@ fn ribbon_groups(
                                                     t.muted.gamma_multiply(0.6)
                                                 };
                                                 ui.add(egui::Label::new(ribbon_label(a.info().label, c)).wrap());
-                                                icon
+                                                icon.rect
                                             },
                                         )
                                         .inner
@@ -570,7 +657,7 @@ pub fn show(ctx: &egui::Context, chrome: Chrome, state: &mut ChromeState, status
                 .inner_margin(egui::Margin::symmetric(8, 4)),
         )
         .show_separator_line(false)
-        .show(ctx, |ui| menu_bar(ui, status, &mut out));
+        .show(ctx, |ui| menu_bar(ui, state, status, &mut out));
     egui::TopBottomPanel::top("commands")
         .frame(
             egui::Frame::new()
@@ -646,7 +733,7 @@ mod tests {
     fn ribbon_frames(tab: usize, frames: &[(f32, Vec<egui::Event>)]) -> (Vec<Rect>, Vec<Action>) {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState { ribbon_tab: tab };
+        let mut state = ChromeState::with_ribbon_tab(tab);
         let (mut rects, mut out) = (Vec::new(), Vec::new());
         // The first frame loads the fonts.
         let _ = ctx.run(egui::RawInput::default(), |_| {});
@@ -718,10 +805,91 @@ mod tests {
     /// Two window widths 10 points apart, the window's usual size or wider, where Undo sits
     /// elsewhere in the wider one.
     fn undo_moving_widths() -> (f32, f32) {
-        let w = undo_moving_width(1000..2500);
+        let w = undo_moving_width(1000..3200);
         assert!(w.is_some(), "no window width moves the Undo button");
         let w = w.unwrap_or(1210.0);
         (w, w + 10.0)
+    }
+
+    /// Every command enabled, with recent projects to list.
+    struct WithRecent(Vec<PathBuf>);
+    impl Status for WithRecent {
+        fn active(&self, _: Action) -> bool {
+            false
+        }
+        fn enabled(&self, _: Action) -> bool {
+            true
+        }
+        fn recent(&self) -> &[PathBuf] {
+            &self.0
+        }
+    }
+
+    /// The ribbon's Recent projects button opens a list of the recent projects, and the one
+    /// picked there is handed to the app to open (#2029).
+    #[test]
+    fn the_ribbon_lists_the_recent_projects_to_open() {
+        let tmp = std::env::temp_dir();
+        let dir = tmp.join("wc-recent-ribbon-test-project");
+        let status = WithRecent(vec![dir.clone()]);
+        let (name, _, _) = recent_entry(&dir);
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut state = ChromeState::with_ribbon_tab(0);
+        let frame = |state: &mut ChromeState, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1600.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut rects = Vec::new();
+            let out = ctx.run(input, |ctx| {
+                egui::TopBottomPanel::top("menus").show(ctx, |ui| {
+                    rects = ribbon_rects(ui, state, &status, &mut Vec::new());
+                });
+            });
+            (rects, out)
+        };
+        let click = |at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            [
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(true)],
+                vec![button(false)],
+                Vec::new(),
+            ]
+        };
+        let _ = frame(&mut state, Vec::new());
+        let (rects, out) = frame(&mut state, Vec::new());
+        let painted_name = |out: &egui::FullOutput| {
+            out.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        };
+        assert!(painted_name(&out).is_none(), "the list is closed at first");
+        let at = start_order().iter().position(|a| *a == Action::OpenRecent);
+        let Some(button) = at.and_then(|i| rects.get(i)) else {
+            unreachable!("the Start tab has no Recent projects button")
+        };
+        let mut shown = None;
+        for events in click(button.center()) {
+            let (_, out) = frame(&mut state, events);
+            shown = painted_name(&out);
+        }
+        let Some(entry) = shown else {
+            unreachable!("the list shows the recent project")
+        };
+        assert_eq!(state.open_recent, None, "nothing picked yet");
+        for events in click(entry) {
+            let _ = frame(&mut state, events);
+        }
+        assert_eq!(state.open_recent, Some(dir), "the project picked is handed to the app");
     }
 
     #[test]
@@ -751,7 +919,7 @@ mod tests {
         let undo = undo_index();
         let (narrow, wide) = undo_moving_widths();
         // Below the window's minimum of 900 points the groups wrap onto more rows (#351).
-        let small = (600..890)
+        let small = (400..890)
             .step_by(10)
             .map(|w| w as f32)
             .find(|w| other_where_undo_was(*w, w + 10.0).is_some() && other_where_undo_was(w + 10.0, *w).is_some());
@@ -825,7 +993,7 @@ mod tests {
     fn enter_on_a_focused_ribbon_button_counts_beside_a_cancelled_press() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState { ribbon_tab: 0 };
+        let mut state = ChromeState::with_ribbon_tab(0);
         let mut out = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let rects = ribbon_frame(&ctx, &mut state, 1210.0, Vec::new(), &mut out);
@@ -882,7 +1050,7 @@ mod tests {
     fn a_tab_and_enter_beside_a_release_off_the_button_do_not_count_as_its_click() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState { ribbon_tab: 0 };
+        let mut state = ChromeState::with_ribbon_tab(0);
         let mut out = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let (narrow, wide) = undo_moving_widths();
@@ -959,7 +1127,7 @@ mod tests {
     fn a_focused_ribbon_button_keeps_its_focus_when_the_groups_move() {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let mut state = ChromeState { ribbon_tab: 0 };
+        let mut state = ChromeState::with_ribbon_tab(0);
         let mut out = Vec::new();
         let mut frame = |width: f32, events: Vec<egui::Event>, out: &mut Vec<Action>| {
             ribbon_frame(&ctx, &mut state, width, events, out);
@@ -986,7 +1154,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let _ = ctx.run(egui::RawInput::default(), |_| {});
-        let mut state = ChromeState { ribbon_tab: 1 };
+        let mut state = ChromeState::with_ribbon_tab(1);
         let mut out = Vec::new();
         // Just inside the first tab's word: 8 points of panel margin and 4 of space before it.
         let at = egui::pos2(16.0, 12.0);
@@ -1080,7 +1248,7 @@ mod tests {
         // The Start tab takes more than one row at that width, and one row in a wide window.
         let start = ribbon_icons(0, 900.0);
         assert!(start.iter().any(|r| r.top() > start[0].bottom()), "wraps at 900");
-        let wide = ribbon_icons(0, 2400.0);
+        let wide = ribbon_icons(0, 3200.0);
         assert!(
             wide.iter().all(|r| (r.center().y - wide[0].center().y).abs() < 1.0),
             "one row"
