@@ -1874,6 +1874,11 @@ pub struct Page {
     /// Where this page shows the project's revision table (its top-left corner), if it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_table: Option<Point>,
+    /// The folder (book) the Pages panel and the PDF's contents show this page in, such as
+    /// `Power` or `Controls`; `None` for a page outside every folder. The pages of a folder
+    /// keep the page order: a folder only groups them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// A raster picture under a page: a JPEG or PNG file in the project folder, stretched over a
@@ -1916,6 +1921,7 @@ impl Page {
             title_block: BTreeMap::new(),
             clouds: Vec::new(),
             revision_table: None,
+            folder: None,
         }
     }
 
@@ -2318,6 +2324,48 @@ impl Project {
         Some(moved)
     }
 
+    /// The page folders in the order their first page comes in the page order, each once.
+    /// Empty when no page is in a folder.
+    pub fn page_folders(&self) -> Vec<String> {
+        let mut folders: Vec<String> = Vec::new();
+        for f in self.pages.iter().filter_map(|p| p.folder.as_ref()) {
+            if !folders.contains(f) {
+                folders.push(f.clone());
+            }
+        }
+        folders
+    }
+
+    /// Put the page at `index` in folder `folder` (trimmed), or outside every folder with
+    /// `None` or a blank name. Returns whether the page's folder changed; `None` when there is
+    /// no page at `index`.
+    pub fn set_page_folder(&mut self, index: usize, folder: Option<&str>) -> Option<bool> {
+        let folder = folder.map(str::trim).filter(|f| !f.is_empty()).map(str::to_owned);
+        let page = self.pages.get_mut(index)?;
+        if page.folder == folder {
+            return Some(false);
+        }
+        page.folder = folder;
+        Some(true)
+    }
+
+    /// Rename page folder `from` to `to` (trimmed) on every page in it. Returns how many pages
+    /// changed. A blank `to` is refused; a `to` another folder has merges the two.
+    pub fn rename_page_folder(&mut self, from: &str, to: &str) -> crate::Result<usize> {
+        let to = to.trim();
+        if to.is_empty() {
+            return Err(crate::Error::Invalid("a folder needs a name".into()));
+        }
+        let mut changed = 0;
+        for p in self.pages.iter_mut().filter(|p| p.folder.as_deref() == Some(from)) {
+            if from != to {
+                p.folder = Some(to.to_owned());
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
     /// `number` as a page may carry it: trimmed, not empty, and not the number of another page
     /// (blanks around a saved number do not make it another number).
     /// `own` is the id of the page that gets the number, which may keep the number it has;
@@ -2665,6 +2713,25 @@ pub fn natural_key(s: &str) -> Vec<(String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_folders_come_in_page_order_and_rename_on_every_page() -> crate::Result<()> {
+        let mut p = Project::new("t");
+        for (n, folder) in [("1", None), ("2", Some("Power")), ("3", Some("Controls")), ("4", Some("Power"))] {
+            let mut page = Page::new(format!("p{n}"), n, "");
+            page.folder = folder.map(str::to_owned);
+            p.pages.push(page);
+        }
+        assert_eq!(p.page_folders(), ["Power", "Controls"]);
+        assert_eq!(p.rename_page_folder("Power", " Mains ")?, 2);
+        assert_eq!(p.page_folders(), ["Mains", "Controls"]);
+        assert!(p.rename_page_folder("Mains", "  ").is_err());
+        assert_eq!(p.set_page_folder(0, Some("Controls")), Some(true));
+        assert_eq!(p.set_page_folder(0, Some("Controls")), Some(false));
+        assert_eq!(p.page_folders(), ["Controls", "Mains"]);
+        assert_eq!(p.set_page_folder(9, None), None);
+        Ok(())
+    }
 
     #[test]
     fn a_copied_page_gets_new_tags_and_no_wire_numbers() -> std::result::Result<(), Box<dyn std::error::Error>> {

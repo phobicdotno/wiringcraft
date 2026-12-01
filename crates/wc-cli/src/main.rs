@@ -1600,6 +1600,18 @@ enum PageCmd {
         #[arg(long, conflicts_with = "report")]
         off: bool,
     },
+    /// Put a page in a folder (book), as the app's Pages panel groups them, or with `--off`
+    /// outside every folder again. The folder keeps the page order; it only groups pages.
+    Folder {
+        /// The page's id or number.
+        id: String,
+        /// The folder's name, such as `Power`.
+        #[arg(required_unless_present = "off")]
+        folder: Option<String>,
+        /// Take the page out of its folder.
+        #[arg(long, conflicts_with = "folder")]
+        off: bool,
+    },
     /// Mark a page as an overview (line diagram), or with `--off` as a normal page again.
     Overview {
         /// The page's id or number.
@@ -3969,6 +3981,11 @@ fn run(mut cli: Cli) -> Res<()> {
                                     .as_deref()
                                     .map(|r| format!(", report {}", escape_field(r)))
                                     .unwrap_or_default()
+                                + &pg
+                                    .folder
+                                    .as_deref()
+                                    .map(|f| format!(", folder {}", escape_field(f)))
+                                    .unwrap_or_default()
                         );
                     }
                     return Ok(());
@@ -4105,6 +4122,14 @@ fn run(mut cli: Cli) -> Res<()> {
                         }
                         page.report = report;
                     }
+                }
+                PageCmd::Folder { id, folder, off } => {
+                    let i = page_index(&p, &id)?;
+                    let folder = if off { None } else { folder.as_deref() };
+                    if folder.is_some_and(|f| f.trim().is_empty()) {
+                        return Err("a folder needs a name; use --off to take the page out of its folder".into());
+                    }
+                    p.set_page_folder(i, folder);
                 }
                 PageCmd::Overview { id, off } => {
                     let i = page_index(&p, &id)?;
@@ -9925,6 +9950,22 @@ mod tests {
         // Its own number again is fine.
         cli(&dir, &["page", "edit", "a", "--number", "2", "--title", "Power"]).unwrap();
         assert_eq!(pages(&dir)[2], ("a".into(), "2".into(), "Power".into()));
+    }
+
+    #[test]
+    fn page_folder_puts_a_page_in_a_folder_and_takes_it_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        run(Cli::try_parse_from(["wiringcraft", "new", dir.to_str().unwrap(), "--no-git"]).unwrap()).unwrap();
+        cli(&dir, &["page", "add", "a", "--number", "7", "--title", "Power"]).unwrap();
+        let folder = |dir: &Path| load(dir).unwrap().page("a").and_then(|p| p.folder.clone());
+        cli(&dir, &["page", "folder", "7", " Mains "]).unwrap();
+        assert_eq!(folder(&dir).as_deref(), Some("Mains"));
+        assert!(cli(&dir, &["page", "folder", "a", " "]).unwrap_err().contains("--off"));
+        assert!(cli(&dir, &["page", "folder", "a"]).is_err());
+        assert_eq!(folder(&dir).as_deref(), Some("Mains"));
+        cli(&dir, &["page", "folder", "a", "--off"]).unwrap();
+        assert_eq!(folder(&dir), None);
     }
 
     #[test]
