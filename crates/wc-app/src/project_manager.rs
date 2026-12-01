@@ -355,8 +355,8 @@ pub enum Outcome {
 /// makes one (links left out, libraries outside the project pointed at from the new place).
 /// The copy is of the project as last saved. The new name is saved with the copy in one step,
 /// so a copy that fails is taken away again and never left with the old name. Returns the
-/// copy's folder.
-pub fn duplicate(dir: &Path, name: &str) -> Result<PathBuf, String> {
+/// copy's folder and the links in the project folder that were left out.
+pub fn duplicate(dir: &Path, name: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Type a name for the copy.".into());
@@ -373,8 +373,28 @@ pub fn duplicate(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
     let mut open = crate::state::Open::load(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
     open.project.meta.name = name.to_owned();
-    let (copy, _links) = open.save_as(&target)?;
-    Ok(copy)
+    open.save_as(&target)
+}
+
+/// What a copy left out, for the message after it: " N link(s) in the project folder were
+/// not copied: a, b." naming up to five, so a file the project reaches through a link can be
+/// put in the copy by hand. Empty when nothing was left out.
+pub fn links_left_out(links: &[PathBuf]) -> String {
+    if links.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<String> = links.iter().take(5).map(|l| l.display().to_string()).collect();
+    let more = links.len().saturating_sub(shown.len());
+    format!(
+        " {} link(s) in the project folder were not copied: {}{}.",
+        links.len(),
+        shown.join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    )
 }
 
 /// The project manager's Delete: move the project folder `dir` to the recycle bin with `bin`
@@ -767,9 +787,15 @@ impl ProjectManager {
         }
     }
 
-    /// After a Duplicate: list the copy (read the rows again) and select it.
-    pub fn duplicated(&mut self, copy: PathBuf) {
-        self.note = Some(format!("Copied to {}.", copy.display()));
+    /// After a Duplicate: list the copy and select it, naming the links the copy left out.
+    /// The copy is shown on the Recent tab (where the app remembered it; the All tab may not
+    /// search the folder it was put in), with a filter it does not match cleared.
+    pub fn duplicated(&mut self, copy: PathBuf, links: &[PathBuf]) {
+        self.note = Some(format!("Copied to {}.{}", copy.display(), links_left_out(links)));
+        self.tab = Tab::Recent;
+        if !Row::read(&copy).matches(&self.filter) {
+            self.filter.clear();
+        }
         self.selected = Some(copy);
         self.reload();
     }
@@ -1158,11 +1184,18 @@ mod tests {
         assert_eq!(m.asking, Some(Asking::Duplicate(alpha.clone(), "alpha copy".into())));
 
         let copy = duplicate(&alpha, " Alpha two ");
-        let Ok(copy) = copy else { unreachable!("{copy:?}") };
+        let Ok((copy, links)) = copy else {
+            unreachable!("{copy:?}")
+        };
+        assert!(links.is_empty(), "{links:?}");
         assert_eq!(copy.file_name().and_then(|n| n.to_str()), Some("Alpha two"));
         // The app puts the copy on the recent list; the window reads the rows again.
         recent.insert(0, copy.clone());
-        m.duplicated(copy.clone());
+        m.duplicated(copy.clone(), &links);
+        assert_eq!(
+            m.note.as_deref(),
+            Some(format!("Copied to {}.", copy.display()).as_str())
+        );
         m.refresh(&recent, &[]);
         assert_eq!(
             m.chosen().map(|r| r.title),
@@ -1178,6 +1211,49 @@ mod tests {
         };
         assert_eq!(opened.project.meta.name, "Alpha two");
         assert_eq!(Row::read(&alpha).title, "Alpha line");
+    }
+
+    /// A copy made from the All tab, with a filter it does not match, is shown on the Recent
+    /// tab (where the app remembered it) with the filter cleared, and stays selected (#2072
+    /// review).
+    #[test]
+    fn a_copy_made_from_the_all_tab_is_shown_and_selected_on_recent() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, mut recent) = manager(tmp.path());
+        let alpha = tmp.path().join("alpha");
+        m.tab = Tab::All;
+        m.filter = "alpha line".into();
+        let Ok((copy, links)) = duplicate(&alpha, "Gamma") else {
+            unreachable!("the copy is made")
+        };
+        recent.insert(0, copy.clone());
+        m.duplicated(copy.clone(), &links);
+        // The All tab searches only alpha itself, which does not hold its sibling copy.
+        m.refresh(&recent, std::slice::from_ref(&alpha));
+        assert_eq!(m.tab, Tab::Recent);
+        assert!(m.filter.is_empty(), "{:?}", m.filter);
+        assert_eq!(m.chosen().map(|r| r.dir), Some(copy));
+    }
+
+    /// The links a copy leaves out are named in the note after Duplicate (#2072 review).
+    #[test]
+    fn the_note_after_duplicate_names_the_links_left_out() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _recent) = manager(tmp.path());
+        let copy = tmp.path().join("copy");
+        let links: Vec<PathBuf> = (0..7).map(|k| PathBuf::from(format!("pictures/p{k}.png"))).collect();
+        m.duplicated(copy.clone(), &links);
+        let Some(note) = m.note.clone() else { unreachable!() };
+        assert!(note.starts_with(&format!("Copied to {}.", copy.display())), "{note}");
+        assert!(
+            note.contains("7 link(s) in the project folder were not copied"),
+            "{note}"
+        );
+        assert!(
+            note.contains("p0.png") && note.contains("p4.png") && !note.contains("p5.png"),
+            "{note}"
+        );
+        assert!(note.ends_with(" and 2 more."), "{note}");
     }
 
     #[test]
@@ -1213,7 +1289,7 @@ mod tests {
             let made = duplicate(&alpha, &name);
             crate::state::SAVES_BEFORE_FAILURE.with(|c| c.set(None));
             match made {
-                Ok(copy) => assert_eq!(Row::read(&copy).title, name, "{passes} saves let through"),
+                Ok((copy, _)) => assert_eq!(Row::read(&copy).title, name, "{passes} saves let through"),
                 Err(e) => assert!(
                     !target.exists(),
                     "{passes} saves let through: {e}, yet {} is left with {:?}",

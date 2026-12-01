@@ -1352,21 +1352,7 @@ impl App {
     fn save_as_to(&mut self, d: &Path) -> Result<(), String> {
         let (d, links) = self.save_copy(d)?;
         let mut m = format!("Saved as {}; you are working in the copy now.", d.display());
-        if !links.is_empty() {
-            // Named, so a file the project reaches through a link can be put in the copy by hand.
-            let shown: Vec<String> = links.iter().take(5).map(|l| l.display().to_string()).collect();
-            let more = links.len().saturating_sub(shown.len());
-            m.push_str(&format!(
-                " {} link(s) in the project folder were not copied: {}{}.",
-                links.len(),
-                shown.join(", "),
-                if more > 0 {
-                    format!(" and {more} more")
-                } else {
-                    String::new()
-                }
-            ));
-        }
+        m.push_str(&project_manager::links_left_out(&links));
         self.ed.message = m;
         self.prefs.remember(d);
         self.prefs.save();
@@ -8396,27 +8382,46 @@ impl App {
                 self.project_manager = None;
                 self.run(a);
             }
-            project_manager::Outcome::Duplicate(d, name) => match project_manager::duplicate(&d, &name) {
-                Ok(copy) => {
-                    // Listed on the Recent tab too, so the copy is found where it was asked for.
-                    self.prefs.remember(copy.clone());
-                    self.prefs.save();
-                    pm.duplicated(copy);
-                }
-                Err(e) => pm.note = Some(e),
-            },
+            project_manager::Outcome::Duplicate(d, name) => self.duplicate_project(&d, &name),
             project_manager::Outcome::Delete(d) => {
-                let open = self.open.as_ref().map(|o| o.dir.clone());
-                match project_manager::delete(&d, open.as_deref(), |p| trash::delete(p).map_err(|e| e.to_string())) {
-                    Ok(()) => {
-                        // A project folder may hold other projects: they went to the bin too.
-                        self.prefs.forget_within(&d);
-                        self.prefs.save();
-                        pm.deleted(&d);
-                    }
-                    Err(e) => pm.note = Some(e),
-                }
+                self.delete_project(&d, |p| trash::delete(p).map_err(|e| e.to_string()));
             }
+        }
+    }
+
+    /// The project manager's Duplicate of `d` as `name`: the copy is remembered on the Recent
+    /// tab, so it is found where it was asked for, and the manager lists and selects it.
+    fn duplicate_project(&mut self, d: &Path, name: &str) {
+        let done = project_manager::duplicate(d, name);
+        let Some(pm) = self.project_manager.as_mut() else {
+            return;
+        };
+        match done {
+            Ok((copy, links)) => {
+                self.prefs.remember(copy.clone());
+                self.prefs.save();
+                pm.duplicated(copy, &links);
+            }
+            Err(e) => pm.note = Some(e),
+        }
+    }
+
+    /// The project manager's Delete of `d`, moved to the bin with `bin`: what Recent lists
+    /// in that folder is forgotten (a project folder may hold other projects, which went to
+    /// the bin too).
+    fn delete_project(&mut self, d: &Path, bin: impl FnOnce(&Path) -> Result<(), String>) {
+        let open = self.open.as_ref().map(|o| o.dir.clone());
+        let done = project_manager::delete(d, open.as_deref(), bin);
+        let Some(pm) = self.project_manager.as_mut() else {
+            return;
+        };
+        match done {
+            Ok(()) => {
+                self.prefs.forget_within(d);
+                self.prefs.save();
+                pm.deleted(d);
+            }
+            Err(e) => pm.note = Some(e),
         }
     }
 
@@ -11408,6 +11413,40 @@ mod nudge_tests {
         ed.owner = app.open.as_ref().map(|o| o.dir.clone());
         app.symbol_editor = Some(ed);
         (tmp, app, ctx)
+    }
+
+    /// The project manager's Duplicate puts the copy on the Recent list, and its Delete takes
+    /// the deleted folder (and the projects in it) off it, keeping a sibling with a longer name
+    /// (#2072 review).
+    #[test]
+    fn duplicate_and_delete_in_the_project_manager_update_recent() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let (other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        app.prefs.recent = vec![other_dir.clone()];
+        app.project_manager = Some(Default::default());
+
+        let Some(parent) = other_dir.parent() else {
+            unreachable!()
+        };
+        app.duplicate_project(&other_dir, "Copied plant");
+        let copy = parent.join("Copied plant");
+        assert!(copy.is_dir(), "the copy is made");
+        assert_eq!(app.prefs.recent.first(), Some(&copy), "the copy is on Recent first");
+
+        // A sibling whose name starts with the deleted one's stays on the list.
+        let sibling = PathBuf::from(format!("{}-b", copy.display()));
+        app.prefs.recent.push(sibling.clone());
+        let mut binned = Vec::new();
+        app.delete_project(&copy, |p| {
+            binned.push(p.to_path_buf());
+            Ok(())
+        });
+        assert_eq!(binned, [copy.clone()], "the folder went to the bin");
+        assert!(!app.prefs.recent.contains(&copy), "{:?}", app.prefs.recent);
+        assert!(app.prefs.recent.contains(&other_dir) && app.prefs.recent.contains(&sibling));
+        drop(other_tmp);
     }
 
     /// File > Recent projects lists the start screen's recent projects and opens the one picked
