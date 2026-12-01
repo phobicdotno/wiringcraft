@@ -658,7 +658,7 @@ pub fn specs() -> Vec<Value> {
         ),
         tool(
             "run_action",
-            "Run any toolbar or menu command by name, exactly as if the user clicked it. Commands that open a dialog show it to the user. Prefer the specific tools above; use this for view commands (ZoomIn, ZoomOut, ZoomFit, ToggleGrid, ToggleAutoWire, LiveCheck, ToggleTheme, ToggleChrome) and anything they do not cover. The Toggle commands and LiveCheck flip a setting: get_state's `view` says how each is set.",
+            "Run any toolbar or menu command by name, exactly as if the user clicked it. Commands that open a dialog show it to the user. Prefer the specific tools above; use this for view commands (ZoomIn, ZoomOut, ZoomFit, ToggleGrid, ToggleAutoWire, LiveCheck, ToggleTheme, ToggleChrome) and anything they do not cover. The Toggle commands and LiveCheck flip a setting: get_state's `view` says how each is set. Exit, CloseProject and Assistant are refused: closing WiringCraft or the project, or hiding this panel, is for the user to do; tell them to use File > Exit or File > Close project themselves.",
             json!({"action": {"type": "string", "enum": actions}}),
             &["action"],
         ),
@@ -2402,6 +2402,13 @@ impl App {
                     .ok_or_else(|| format!("No command {want:?}."))?;
                 if a == Action::Assistant {
                     return Err("That would hide this panel.".into());
+                }
+                if a == Action::Exit {
+                    return Err("That would close WiringCraft; only the user does that.".into());
+                }
+                // The assistant works in the open project: it does not close it under itself.
+                if a == Action::CloseProject {
+                    return Err("That would close the project the assistant works in; only the user does that.".into());
                 }
                 // The toolbar's own hold check (which page an action edits, with or without a
                 // panel shown): its refusal is an error here, as for the editing tools.
@@ -5653,6 +5660,24 @@ mod tests {
             "Check: checking",
             "no counts of the first project"
         );
+    }
+
+    #[test]
+    fn the_assistant_does_not_close_the_project_it_works_in() {
+        let (_tmp, mut a) = app(vec![]);
+        let r = call(&mut a, "run_action", json!({"action": Action::CloseProject.name()}));
+        assert!(r.as_ref().is_err_and(|e| e.contains("only the user")), "{r:?}");
+        assert!(a.open.is_some(), "the project stays open");
+    }
+
+    #[test]
+    fn the_assistant_does_not_exit_wiringcraft() {
+        let (_tmp, mut a) = app(vec![]);
+        let r = call(&mut a, "run_action", json!({"action": Action::Exit.name()}));
+        assert!(r.as_ref().is_err_and(|e| e.contains("only the user")), "{r:?}");
+        assert_eq!(a.closing, crate::Closing::No, "the window is not closed");
+        assert!(!matches!(a.dialog, Some(Dialog::Unsaved(_))), "nothing asked either");
+        assert!(a.open.is_some(), "the project stays open");
     }
 
     #[test]

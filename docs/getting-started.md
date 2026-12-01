@@ -26,9 +26,9 @@ p0001      1      Cover (0 symbols, 0 wires), cover
 
 The folder is also a git repository with one version, "New project". It starts with a cover page.
 
-In the app: New project (Ctrl+Shift+N). File > Open opens an existing project: its file
-dialog lists the types it opens, a WiringCraft project (pick the `project.toml` in the project
-folder), a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, `.zip`).
+In the app: New project (Ctrl+N). File > Open opens an existing project: its file dialog lists
+the types it opens, a WiringCraft project (pick the `project.toml` in the project folder), a
+SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, `.zip`).
 
 To start from an existing SolidWorks Electrical archive (`.tewzip`) or EPLAN project (`.elk`, or a
 zip of its `.edb` folder) instead, pick it in File > Open (or File > Open archive): it makes a new
@@ -62,7 +62,7 @@ $ wiringcraft-cli page add p0002 --number 2 --title "Control circuit"
 `p0002` is the page's id, which the next commands use. The sheet is A3 landscape unless you
 pass `--size`.
 
-In the app: New page (Ctrl+N).
+In the app: New page (Ctrl+Shift+N).
 
 ## 4. Place symbols
 

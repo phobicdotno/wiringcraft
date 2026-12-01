@@ -14,6 +14,12 @@ pub enum Action {
     Translations,
     Save,
     SaveAs,
+    /// File > Recent projects: a list of the projects opened lately to pick one from.
+    OpenRecent,
+    /// File > Close project: back to the start screen.
+    CloseProject,
+    /// File > Exit: close the window.
+    Exit,
     Undo,
     Redo,
     Select,
@@ -161,6 +167,9 @@ impl Action {
         Action::Translations,
         Action::Save,
         Action::SaveAs,
+        Action::OpenRecent,
+        Action::CloseProject,
+        Action::Exit,
         Action::Undo,
         Action::Redo,
         Action::Select,
@@ -273,7 +282,7 @@ impl Action {
                 "New project",
                 "Create a new project folder (also a git repository)",
                 Icon::NewProject,
-                "Ctrl+Shift+N",
+                "Ctrl+N",
             ),
             Action::Open => i(
                 "Open",
@@ -305,6 +314,24 @@ impl Action {
                 "Save the project as a copy in a new folder and go on working in the copy",
                 Icon::Save,
                 "Ctrl+Shift+S",
+            ),
+            Action::OpenRecent => i(
+                "Recent projects",
+                "Open one of the projects opened lately (a folder that is gone shows muted)",
+                Icon::History,
+                "",
+            ),
+            Action::CloseProject => i(
+                "Close project",
+                "Close the open project and show the start screen; asks first about unsaved changes",
+                Icon::CloseProject,
+                "Ctrl+W",
+            ),
+            Action::Exit => i(
+                "Exit",
+                "Close WiringCraft, as the window's close button does; asks first about unsaved changes",
+                Icon::Exit,
+                "Ctrl+Q",
             ),
             Action::Undo => i("Undo", "Undo the last change", Icon::Undo, "Ctrl+Z"),
             Action::Redo => i(
@@ -452,7 +479,7 @@ impl Action {
                 Icon::Select,
                 "Ctrl+F",
             ),
-            Action::AddPage => i("New page", "Add a schematic page", Icon::PageAdd, "Ctrl+N"),
+            Action::AddPage => i("New page", "Add a schematic page", Icon::PageAdd, "Ctrl+Shift+N"),
             Action::CoverPage => i(
                 "Cover page",
                 "Open the cover page and edit the project's name and fields; they show on the cover and every title block",
@@ -829,8 +856,11 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                 &[
                     Action::NewProject,
                     Action::Open,
+                    Action::OpenRecent,
                     Action::Save,
                     Action::SaveAs,
+                    Action::CloseProject,
+                    Action::Exit,
                     Action::Check,
                     Action::Reports,
                     Action::ExportPdf,

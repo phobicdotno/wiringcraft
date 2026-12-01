@@ -12,16 +12,26 @@ while a text field has the keyboard, so typing an S in a field does not start th
 
 | Keys | What it does |
 | --- | --- |
-| Ctrl+Shift+N | New project |
+| Ctrl+N | New project |
 | Ctrl+O | Open a project folder |
 | Ctrl+S | Save all changed pages |
 | Ctrl+Shift+S | Save as: copy the project to a new folder and go on in the copy |
+| Ctrl+W | Close the project and show the start screen (asks first about unsaved changes) |
+| Ctrl+Q | Exit WiringCraft, as the window's close button does (asks first about unsaved changes) |
 | Ctrl+P | Export all pages and the reports to PDF |
 | Ctrl+K | Commit: record a version |
 | Ctrl+E | Check the project |
 | Ctrl+R | Reports |
 | Ctrl+F | Find and replace |
 | Ctrl+J | Show or hide the assistant |
+
+While the symbol editor has changes not saved to the library, Ctrl+W and Ctrl+Q (and Open, New
+project and opening a recent project) do not ask about them: they stop with a message, and the
+project stays open. Save the symbol to the library, or close the symbol editor to drop the
+changes, then close the project or exit.
+
+The projects opened lately are under File > Recent projects and in the ribbon's Recent projects
+list on the Start tab, the same list the start screen shows.
 
 ## Editing
 
@@ -63,7 +73,7 @@ being drawn, the first Esc switches to Select and keeps the selection, and a sec
 
 | Keys | What it does |
 | --- | --- |
-| Ctrl+N | Add a schematic page |
+| Ctrl+Shift+N | Add a schematic page |
 | Page Up | Previous page |
 | Page Down | Next page |
 | + or = | Zoom in (also with Shift held) |
