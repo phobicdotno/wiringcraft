@@ -66,6 +66,7 @@ const MENUS: &[(&str, &[Option<Action>])] = &[
             Some(Action::NewProject),
             Some(Action::Open),
             Some(Action::OpenRecent),
+            Some(Action::ProjectManager),
             Some(Action::OpenArchive),
             Some(Action::Save),
             Some(Action::SaveAs),

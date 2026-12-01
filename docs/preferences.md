@@ -57,6 +57,7 @@ The same folder holds:
 | `show_grid` | true or false | `true` | grid dots on the page | View, Grid; toolbar; key `G` |
 | `auto_wire` | true or false | `true` | draw wires between pins that line up when a symbol is placed or moved (hold Alt to skip once) | Insert, Auto-wire |
 | `snap` | number, mm | `2.5` | snap step for the pointer on the canvas and for the arrow keys; also the offset of Duplicate. 0 or less turns snapping off (Duplicate then uses 2.5 mm) | file only |
+| `project_folders` | list of folders | empty | the folders the project manager's All tab lists projects from; empty means the default projects folder | File > Project manager, All tab (Add, Browse…, ✕) |
 | `recent` | list of folders | empty | recent projects, newest first, at most 8, kept as full paths. The first one opens when the app starts without a folder argument | filled in when you open, create or join a project; shown in Open project and on the start screen |
 | `show_assistant` | true or false | `false` | the assistant panel is shown | View, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
 | `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | File, Check while drawing (ribbon: Pages tab, View) |

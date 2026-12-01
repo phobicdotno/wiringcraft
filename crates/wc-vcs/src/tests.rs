@@ -1396,3 +1396,29 @@ fn a_subject_with_git_log_separators_keeps_its_commit() -> Result<()> {
     assert_eq!(subjects.first(), Some(&subject));
     Ok(())
 }
+
+#[test]
+fn first_and_last_commit_of_a_project_folder() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| wc_core::Error::io("tmp", e))?;
+    let dir = tmp.path().join("plant");
+    store::create(&dir, "Plant")?;
+    let git = Git::new(&dir);
+    assert_eq!(git.first_and_last_commit(), None, "no repository yet");
+    git.init()?;
+    let today = wc_core::base::today();
+    let Some((first, last)) = git.first_and_last_commit() else {
+        unreachable!("init commits the new project")
+    };
+    assert_eq!(first, last, "one commit is both");
+    assert_eq!(first.0, today);
+
+    std::fs::write(dir.join("notes.txt"), "n").map_err(|e| wc_core::Error::io("notes", e))?;
+    git.run(&["add", "--", "notes.txt"])?;
+    git.commit_as("Notes", "Guest <guest@example.com>")?;
+    let Some((first2, last2)) = git.first_and_last_commit() else {
+        unreachable!("the project has commits")
+    };
+    assert_eq!(first2, first, "the first commit stays the first");
+    assert_eq!(last2, (today, "Guest".to_owned()), "the newest commit is Guest's");
+    Ok(())
+}

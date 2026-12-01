@@ -1,0 +1,725 @@
+//! The project manager (File > Project manager, and on the start screen): a table of projects
+//! with their title, description, number, customer, when they were made and last changed and
+//! by whom, and their page count. Two tabs: the recently opened projects, and every project
+//! found in the projects folders named in the preferences. A filter box looks through every
+//! column, a column heading sorts by it, and the selected project opens or, when its folder is
+//! gone, comes off the recent list.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, RichText};
+use wc_core::project::ProjectMeta;
+use wc_core::store::{PAGE_SUFFIX, PAGES_DIR, PROJECT_FILE};
+
+use crate::actions::Action;
+use crate::theme::Theme;
+
+pub const WINDOW_TITLE: &str = "Project manager";
+
+/// When a project was made or last changed, and by whom when its git history says.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Stamp {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// Empty when only the file's time is known.
+    pub by: String,
+}
+
+impl Stamp {
+    fn text(&self) -> String {
+        if self.by.is_empty() {
+            self.date.clone()
+        } else {
+            format!("{} {}", self.date, self.by)
+        }
+    }
+}
+
+/// One project as the table shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub dir: PathBuf,
+    /// The project's name, or the folder's name when its project file cannot be read.
+    pub title: String,
+    pub description: String,
+    pub number: String,
+    pub customer: String,
+    pub pages: usize,
+    pub created: Option<Stamp>,
+    pub modified: Option<Stamp>,
+    /// Why the project cannot be opened (its folder is gone, its project file is broken), or
+    /// `None` when it can.
+    pub problem: Option<String>,
+    /// The dates were looked up (they come from git, so they are read a few rows at a time).
+    dated: bool,
+}
+
+impl Row {
+    /// The project in `dir` as far as it can be read without its pages: the project file and
+    /// a count of the page files. The dates follow with [`Row::date`].
+    pub fn read(dir: &Path) -> Self {
+        let folder_name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| dir.display().to_string());
+        let mut row = Row {
+            dir: dir.to_path_buf(),
+            title: folder_name,
+            description: String::new(),
+            number: String::new(),
+            customer: String::new(),
+            pages: 0,
+            created: None,
+            modified: None,
+            problem: crate::recent_problem(dir),
+            dated: false,
+        };
+        if row.problem.is_some() {
+            row.dated = true;
+            return row;
+        }
+        let file = dir.join(PROJECT_FILE);
+        let meta = std::fs::read_to_string(&file)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => format!("no {PROJECT_FILE}"),
+                _ => format!("{PROJECT_FILE} cannot be read: {e}"),
+            })
+            .and_then(|text| {
+                toml::from_str::<ProjectMeta>(&text).map_err(|e| format!("{PROJECT_FILE} is broken: {}", e.message()))
+            });
+        match meta {
+            Ok(meta) => {
+                let field = |k: &str| meta.title_block.get(k).map(|v| v.trim().to_owned()).unwrap_or_default();
+                if !meta.name.trim().is_empty() {
+                    row.title = meta.name.trim().to_owned();
+                }
+                row.description = field("description");
+                row.number = field("project_number");
+                row.customer = field("customer");
+            }
+            Err(why) => row.problem = Some(why),
+        }
+        row.pages = std::fs::read_dir(dir.join(PAGES_DIR)).map_or(0, |entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with(PAGE_SUFFIX)))
+                .count()
+        });
+        row
+    }
+
+    /// Look up when the project was made and last changed: from its git history when it has
+    /// one, else from its files' times (without a name).
+    pub fn date(&mut self) {
+        if self.dated {
+            return;
+        }
+        self.dated = true;
+        if let Some(((c_date, c_by), (m_date, m_by))) = wc_vcs::Git::new(&self.dir).first_and_last_commit() {
+            self.created = Some(Stamp { date: c_date, by: c_by });
+            self.modified = Some(Stamp { date: m_date, by: m_by });
+            return;
+        }
+        let meta = std::fs::metadata(self.dir.join(PROJECT_FILE)).ok();
+        self.created = meta.as_ref().and_then(|m| m.created().ok()).map(|t| Stamp {
+            date: date_of(t),
+            by: String::new(),
+        });
+        self.modified = newest_change(&self.dir).map(|t| Stamp {
+            date: date_of(t),
+            by: String::new(),
+        });
+    }
+
+    /// The row's text in `column`, as the table shows it.
+    pub fn cell(&self, column: Column) -> String {
+        match column {
+            Column::Title => self.title.clone(),
+            // A project that cannot be opened says why in its place.
+            Column::Description => self.problem.clone().unwrap_or_else(|| self.description.clone()),
+            Column::Number => self.number.clone(),
+            Column::Customer => self.customer.clone(),
+            Column::Created => self.created.as_ref().map(Stamp::text).unwrap_or_default(),
+            Column::Modified => self.modified.as_ref().map(Stamp::text).unwrap_or_default(),
+            Column::Pages => match self.problem {
+                Some(_) => String::new(),
+                None => self.pages.to_string(),
+            },
+        }
+    }
+
+    /// Whether every word of `filter` is in one of the columns (or in the folder's path), any
+    /// case. An empty filter keeps every row.
+    pub fn matches(&self, filter: &str) -> bool {
+        let mut text: String = Column::ALL.iter().map(|c| self.cell(*c) + "\n").collect();
+        text.push_str(&self.dir.display().to_string());
+        let text = text.to_lowercase();
+        filter.to_lowercase().split_whitespace().all(|w| text.contains(w))
+    }
+}
+
+/// The date (UTC) of a file time.
+fn date_of(t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (y, m, d) = wc_core::base::civil_date((secs / 86_400) as i64);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The newest change time of the project file, the devices and the pages.
+fn newest_change(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut times: Vec<std::time::SystemTime> = [PROJECT_FILE, wc_core::store::DEVICES_FILE]
+        .iter()
+        .filter_map(|f| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok())
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(dir.join(PAGES_DIR)) {
+        times.extend(entries.filter_map(|e| e.ok()?.metadata().ok()?.modified().ok()));
+    }
+    times.into_iter().max()
+}
+
+/// The project folders in `folders`: each folder that is a project itself, and each project
+/// folder right inside one. Sorted and without repeats.
+pub fn find_projects(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for f in folders {
+        if f.join(PROJECT_FILE).is_file() {
+            found.push(f.clone());
+        }
+        let Ok(entries) = std::fs::read_dir(f) else { continue };
+        for e in entries.filter_map(Result::ok) {
+            let p = e.path();
+            if p.is_dir() && p.join(PROJECT_FILE).is_file() {
+                found.push(p);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The table's columns, in the order shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Title,
+    Description,
+    Number,
+    Customer,
+    Created,
+    Modified,
+    Pages,
+}
+
+impl Column {
+    pub const ALL: [Column; 7] = [
+        Column::Title,
+        Column::Description,
+        Column::Number,
+        Column::Customer,
+        Column::Created,
+        Column::Modified,
+        Column::Pages,
+    ];
+
+    pub fn heading(self) -> &'static str {
+        match self {
+            Column::Title => "Title",
+            Column::Description => "Description",
+            Column::Number => "Project number",
+            Column::Customer => "Customer",
+            Column::Created => "Created",
+            Column::Modified => "Modified",
+            Column::Pages => "Pages",
+        }
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Column::Title => 170.0,
+            Column::Description => 200.0,
+            Column::Number | Column::Customer => 110.0,
+            Column::Created | Column::Modified => 150.0,
+            Column::Pages => 50.0,
+        }
+    }
+}
+
+/// The two lists the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Recent,
+    All,
+}
+
+/// What the window asks the app to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    None,
+    Open(PathBuf),
+    /// Take this folder off the recent projects.
+    Forget(PathBuf),
+    /// Show the folder picker and add the folder picked to the projects folders.
+    PickFolder,
+    /// Add this typed folder to the projects folders.
+    AddFolder(PathBuf),
+    /// Take this folder off the projects folders.
+    RemoveFolder(PathBuf),
+    /// A command of the app's (New project, Open archive).
+    Run(Action),
+    Close,
+}
+
+/// The window's tab, filter, sort and rows.
+#[derive(Debug, Default)]
+pub struct ProjectManager {
+    pub tab: Tab,
+    pub filter: String,
+    /// The column sorted by and whether descending; `None` keeps the list's own order (the
+    /// recent list newest first, the found projects by path).
+    pub sort: Option<(Column, bool)>,
+    pub selected: Option<PathBuf>,
+    /// A folder typed to add to the projects folders.
+    pub typed_folder: String,
+    rows: Vec<Row>,
+    /// The folders `rows` were read for: read again when the list or the tab changes.
+    read_for: Option<(Tab, Vec<PathBuf>)>,
+}
+
+impl ProjectManager {
+    /// Read the rows again when the tab or its folders changed (or [`ProjectManager::reload`]
+    /// asked for it). `recent` is the recent list; `folders` the projects folders.
+    pub fn refresh(&mut self, recent: &[PathBuf], folders: &[PathBuf]) {
+        let list = match self.tab {
+            Tab::Recent => recent.to_vec(),
+            Tab::All => folders.to_vec(),
+        };
+        let key = (self.tab, list);
+        if self.read_for.as_ref() == Some(&key) {
+            return;
+        }
+        let dirs = match self.tab {
+            Tab::Recent => key.1.clone(),
+            Tab::All => find_projects(&key.1),
+        };
+        self.rows = dirs.iter().map(|d| Row::read(d)).collect();
+        self.read_for = Some(key);
+    }
+
+    /// Read every row again on the next [`ProjectManager::refresh`].
+    pub fn reload(&mut self) {
+        self.read_for = None;
+    }
+
+    /// Look up the dates of up to `n` rows that do not have them yet, in the order shown.
+    /// Returns whether some are still left.
+    pub fn date_some(&mut self, n: usize) -> bool {
+        let mut left = n;
+        for r in self.rows.iter_mut().filter(|r| !r.dated) {
+            if left == 0 {
+                return true;
+            }
+            r.date();
+            left -= 1;
+        }
+        false
+    }
+
+    /// The rows the filter keeps, in the order chosen.
+    pub fn shown(&self) -> Vec<&Row> {
+        let mut rows: Vec<&Row> = self.rows.iter().filter(|r| r.matches(&self.filter)).collect();
+        if let Some((column, descending)) = self.sort {
+            rows.sort_by(|a, b| {
+                let o = match column {
+                    Column::Pages => a.pages.cmp(&b.pages),
+                    Column::Created => a.created.cmp(&b.created),
+                    Column::Modified => a.modified.cmp(&b.modified),
+                    c => a.cell(c).to_lowercase().cmp(&b.cell(c).to_lowercase()),
+                };
+                if descending { o.reverse() } else { o }
+            });
+        }
+        rows
+    }
+
+    /// A click on a column heading: sort by it, then the other way round, then not at all.
+    pub fn sort_by(&mut self, column: Column) {
+        self.sort = match self.sort {
+            Some((c, false)) if c == column => Some((column, true)),
+            Some((c, true)) if c == column => None,
+            _ => Some((column, false)),
+        };
+    }
+
+    fn row(&self, dir: &Path) -> Option<&Row> {
+        self.rows.iter().find(|r| r.dir == dir)
+    }
+
+    /// Draw the window. `recent` and `folders` are the recent list and the projects folders.
+    pub fn show(&mut self, ctx: &egui::Context, recent: &[PathBuf], folders: &[PathBuf]) -> Outcome {
+        self.refresh(recent, folders);
+        if self.date_some(3) {
+            ctx.request_repaint();
+        }
+        let mut out = Outcome::None;
+        let mut open = true;
+        egui::Window::new(WINDOW_TITLE)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([900.0, 460.0])
+            .show(ctx, |ui| self.contents(ui, folders, &mut out));
+        if !open {
+            out = Outcome::Close;
+        }
+        out
+    }
+
+    fn contents(&mut self, ui: &mut egui::Ui, folders: &[PathBuf], out: &mut Outcome) {
+        let t = Theme::of(ui.ctx());
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Recent, "Recent")
+                .on_hover_text("The projects opened lately");
+            ui.selectable_value(&mut self.tab, Tab::All, "All")
+                .on_hover_text("Every project in the projects folders");
+            ui.separator();
+            ui.label("Filter:");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text("words in any column")
+                    .desired_width(220.0),
+            );
+            if ui.button("Refresh").on_hover_text("Read the projects again").clicked() {
+                self.reload();
+            }
+        });
+        if self.tab == Tab::All {
+            self.folders(ui, folders, out);
+        }
+        ui.separator();
+        let shown: Vec<Row> = self.shown().into_iter().cloned().collect();
+        ui.horizontal(|ui| {
+            for c in Column::ALL {
+                let arrow = match self.sort {
+                    Some((s, false)) if s == c => " ▲",
+                    Some((s, true)) if s == c => " ▼",
+                    _ => "",
+                };
+                let heading = egui::Button::new(RichText::new(format!("{}{arrow}", c.heading())).strong())
+                    .frame(false)
+                    .min_size(egui::vec2(c.width(), 0.0));
+                if ui
+                    .add_sized([c.width(), 18.0], heading)
+                    .on_hover_text("Sort by this column")
+                    .clicked()
+                {
+                    self.sort_by(c);
+                }
+            }
+        });
+        let row_height = 22.0;
+        let footer = 40.0;
+        egui::ScrollArea::both()
+            .id_salt("project-manager-rows")
+            .max_height((ui.available_height() - footer).max(row_height * 3.0))
+            .auto_shrink([false, false])
+            .show_rows(ui, row_height, shown.len(), |ui, range| {
+                for r in shown.get(range).unwrap_or_default() {
+                    let selected = self.selected.as_ref() == Some(&r.dir);
+                    let response = ui
+                        .horizontal(|ui| {
+                            for c in Column::ALL {
+                                let text = match (c, &r.problem) {
+                                    (Column::Description, Some(_)) => RichText::new(r.cell(c)).color(t.muted).italics(),
+                                    (_, Some(_)) => RichText::new(r.cell(c)).color(t.muted),
+                                    _ => RichText::new(r.cell(c)),
+                                };
+                                let cell = egui::Button::new(text).frame(false).selected(selected).truncate();
+                                let resp = ui.add_sized([c.width(), row_height - 4.0], cell);
+                                if resp.clicked() {
+                                    self.selected = Some(r.dir.clone());
+                                }
+                                if resp.double_clicked() && r.problem.is_none() {
+                                    *out = Outcome::Open(r.dir.clone());
+                                }
+                            }
+                        })
+                        .response;
+                    response.on_hover_text(r.dir.display().to_string());
+                }
+            });
+        if shown.is_empty() {
+            let empty = match (self.tab, self.filter.trim().is_empty()) {
+                (_, false) => "No project matches the filter.",
+                (Tab::Recent, true) => "No recent projects.",
+                (Tab::All, true) => "No projects in the projects folders.",
+            };
+            ui.label(RichText::new(empty).color(t.muted));
+        }
+        ui.separator();
+        let chosen = self.selected.as_deref().and_then(|d| self.row(d)).cloned();
+        ui.horizontal(|ui| {
+            let can_open = chosen.as_ref().is_some_and(|r| r.problem.is_none());
+            if ui
+                .add_enabled(can_open, egui::Button::new("Open"))
+                .on_hover_text("Open the selected project")
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                *out = Outcome::Open(r.dir.clone());
+            }
+            let in_recent = self.tab == Tab::Recent && chosen.is_some();
+            if ui
+                .add_enabled(in_recent, egui::Button::new("Remove from recent projects"))
+                .on_hover_text("Take the selected project off the recent list; its folder stays as it is")
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                *out = Outcome::Forget(r.dir.clone());
+            }
+            ui.separator();
+            for a in [Action::NewProject, Action::OpenArchive] {
+                let info = a.info();
+                if ui.button(info.label).on_hover_text(info.tip).clicked() {
+                    *out = Outcome::Run(a);
+                }
+            }
+        });
+    }
+
+    /// The All tab's projects folders: each with a button to take it off, and a field and a
+    /// picker to add one.
+    fn folders(&mut self, ui: &mut egui::Ui, folders: &[PathBuf], out: &mut Outcome) {
+        let t = Theme::of(ui.ctx());
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Projects folders:");
+            for f in folders {
+                ui.label(RichText::new(f.display().to_string()).color(t.muted));
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Stop looking in this folder")
+                    .clicked()
+                {
+                    *out = Outcome::RemoveFolder(f.clone());
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.typed_folder)
+                    .hint_text("a folder that holds projects")
+                    .desired_width(300.0),
+            );
+            let typed = self.typed_folder.trim();
+            if ui.add_enabled(!typed.is_empty(), egui::Button::new("Add")).clicked() {
+                *out = Outcome::AddFolder(PathBuf::from(typed));
+                self.typed_folder.clear();
+            }
+            if ui
+                .button("Browse…")
+                .on_hover_text("Pick a folder that holds projects")
+                .clicked()
+            {
+                *out = Outcome::PickFolder;
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(dir: &Path, name: &str, fields: &[(&str, &str)], pages: usize) {
+        let Ok(mut p) = wc_core::store::create(dir, name) else {
+            unreachable!("a project can be made in a temporary folder")
+        };
+        for (k, v) in fields {
+            p.meta.title_block.insert((*k).into(), (*v).into());
+        }
+        for i in 1..pages {
+            p.pages.push(wc_core::Page::new(
+                format!("p{:04}", i + 1),
+                (i + 1).to_string(),
+                "Page",
+            ));
+        }
+        let Ok(_) = wc_core::store::save(dir, &p) else {
+            unreachable!("the project saves")
+        };
+    }
+
+    #[test]
+    fn a_row_shows_the_project_file_and_the_page_count() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let dir = tmp.path().join("pumps");
+        project(
+            &dir,
+            "Pump station",
+            &[
+                ("description", "Two pumps"),
+                ("project_number", "P-17"),
+                ("customer", "Acme"),
+            ],
+            3,
+        );
+        let mut row = Row::read(&dir);
+        assert_eq!(row.title, "Pump station");
+        assert_eq!(row.description, "Two pumps");
+        assert_eq!(row.number, "P-17");
+        assert_eq!(row.customer, "Acme");
+        assert_eq!(row.pages, 3);
+        assert_eq!(row.problem, None);
+        assert_eq!(row.created, None, "dates are read later");
+        row.date();
+        let today = wc_core::base::today();
+        let modified = row.modified.as_ref().map(|s| s.date.clone());
+        assert_eq!(modified.as_deref(), Some(today.as_str()), "no git: the files' time");
+        assert!(
+            row.modified.as_ref().is_some_and(|s| s.by.is_empty()),
+            "no git: no name"
+        );
+
+        let Ok(()) = wc_vcs::Git::new(&dir).init() else {
+            unreachable!("git is installed")
+        };
+        let mut row = Row::read(&dir);
+        row.date();
+        assert!(
+            row.created
+                .as_ref()
+                .is_some_and(|s| s.date == today && !s.by.is_empty()),
+            "from git: {:?}",
+            row.created
+        );
+    }
+
+    #[test]
+    fn a_missing_or_broken_project_says_why() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let gone = Row::read(&tmp.path().join("gone"));
+        assert_eq!(gone.title, "gone");
+        assert_eq!(gone.problem.as_deref(), Some("folder not found"));
+        assert_eq!(gone.cell(Column::Pages), "");
+
+        let broken = tmp.path().join("broken");
+        let Ok(()) = std::fs::create_dir_all(&broken) else {
+            unreachable!()
+        };
+        assert_eq!(Row::read(&broken).problem.as_deref(), Some("no project.toml"));
+        let Ok(()) = std::fs::write(broken.join(PROJECT_FILE), "name = [") else {
+            unreachable!()
+        };
+        let why = Row::read(&broken).problem.unwrap_or_default();
+        assert!(why.starts_with("project.toml is broken"), "{why}");
+    }
+
+    #[test]
+    fn projects_are_found_in_and_right_inside_the_folders() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let root = tmp.path();
+        project(&root.join("a"), "A", &[], 1);
+        project(&root.join("b"), "B", &[], 1);
+        project(&root.join("deep/c"), "C", &[], 1);
+        let Ok(()) = std::fs::create_dir_all(root.join("not-a-project")) else {
+            unreachable!()
+        };
+        let found = find_projects(&[root.to_path_buf(), root.join("a"), root.join("gone")]);
+        assert_eq!(found, vec![root.join("a"), root.join("b")], "deep/c is two levels down");
+    }
+
+    fn manager(tmp: &Path) -> (ProjectManager, Vec<PathBuf>) {
+        project(
+            &tmp.join("alpha"),
+            "Alpha line",
+            &[("customer", "Acme"), ("project_number", "200")],
+            2,
+        );
+        project(
+            &tmp.join("beta"),
+            "Beta press",
+            &[("customer", "Bolt AS"), ("project_number", "100")],
+            5,
+        );
+        let recent = vec![tmp.join("beta"), tmp.join("alpha"), tmp.join("gone")];
+        let mut m = ProjectManager::default();
+        m.refresh(&recent, &[]);
+        (m, recent)
+    }
+
+    fn titles(m: &ProjectManager) -> Vec<String> {
+        m.shown().iter().map(|r| r.title.clone()).collect()
+    }
+
+    #[test]
+    fn the_filter_looks_through_every_column() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _) = manager(tmp.path());
+        assert_eq!(
+            titles(&m),
+            ["Beta press", "Alpha line", "gone"],
+            "the recent list's order"
+        );
+        m.filter = "acme".into();
+        assert_eq!(titles(&m), ["Alpha line"], "customer, any case");
+        m.filter = "100 bolt".into();
+        assert_eq!(titles(&m), ["Beta press"], "every word, in any column");
+        m.filter = "not found".into();
+        assert_eq!(titles(&m), ["gone"], "the reason a project cannot open");
+        m.filter = "nothing like it".into();
+        assert!(titles(&m).is_empty());
+    }
+
+    #[test]
+    fn a_heading_sorts_up_then_down_then_not() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _) = manager(tmp.path());
+        m.sort_by(Column::Number);
+        assert_eq!(
+            titles(&m),
+            ["gone", "Beta press", "Alpha line"],
+            "empty first, then 100, 200"
+        );
+        m.sort_by(Column::Number);
+        assert_eq!(titles(&m), ["Alpha line", "Beta press", "gone"]);
+        m.sort_by(Column::Number);
+        assert_eq!(m.sort, None);
+        m.sort_by(Column::Pages);
+        m.sort_by(Column::Pages);
+        assert_eq!(titles(&m), ["Beta press", "Alpha line", "gone"], "5 pages, 2, none");
+    }
+
+    #[test]
+    fn the_all_tab_lists_the_projects_folders_and_reads_again_when_they_change() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, recent) = manager(tmp.path());
+        m.tab = Tab::All;
+        m.refresh(&recent, &[]);
+        assert!(titles(&m).is_empty(), "no projects folders");
+        m.refresh(&recent, &[tmp.path().to_path_buf()]);
+        assert_eq!(titles(&m), ["Alpha line", "Beta press"], "by path");
+        project(&tmp.path().join("gamma"), "Gamma", &[], 1);
+        m.refresh(&recent, &[tmp.path().to_path_buf()]);
+        assert_eq!(titles(&m).len(), 2, "not read again on every frame");
+        m.reload();
+        m.refresh(&recent, &[tmp.path().to_path_buf()]);
+        assert_eq!(titles(&m), ["Alpha line", "Beta press", "Gamma"], "Refresh reads again");
+    }
+
+    #[test]
+    fn dates_are_read_a_few_rows_at_a_time() {
+        let Ok(tmp) = tempfile::tempdir() else { unreachable!() };
+        let (mut m, _) = manager(tmp.path());
+        assert!(
+            m.date_some(1),
+            "one of three dated, two left (the gone one is done already)"
+        );
+        assert!(!m.date_some(5), "all dated");
+        assert!(
+            m.shown()
+                .iter()
+                .filter(|r| r.problem.is_none())
+                .all(|r| r.modified.is_some())
+        );
+    }
+}

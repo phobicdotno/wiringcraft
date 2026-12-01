@@ -15,8 +15,8 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open folder…** and
-up to six **Recent projects** (hover one to see its full path). The status bar then says
+With no project open the window shows the start screen: **New project**, **Open folder…**, a
+**Project manager** link (File > Project manager) and up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 
 The window title is the project name followed by "– WiringCraft". A "•" in front of it means
@@ -105,6 +105,7 @@ The ribbon shows the same commands as labelled buttons on tabs, with each group'
 it. The tabs and their groups are:
 
 - **Start**: Project (also Recent projects, a drop-down list of the projects opened lately,
+  Project manager,
   Save as, Close project, Exit, the SVG/DXF, AutomationML and WAGO exports, and WAGO articles
   back), Edit (also Find), Assistant, Draw, Graphics.
 - **Pages**: Pages (also Move page up or down, Previous and Next page), Terminals (Terminal

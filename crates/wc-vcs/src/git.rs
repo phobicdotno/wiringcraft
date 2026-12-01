@@ -643,6 +643,23 @@ impl Git {
         Ok(self.dir.join(os_path(out)))
     }
 
+    /// When the project folder was first and last committed, and by whom: `(created,
+    /// modified)`, each as (`YYYY-MM-DD`, author name), from the commits that touch the folder.
+    /// `None` when the folder has no commits (a repository without any yet, or none at all).
+    pub fn first_and_last_commit(&self) -> Option<((String, String), (String, String))> {
+        // Newest first; the folder as a path, so a project inside a larger repository only
+        // counts the commits that changed it.
+        let out = self.run(&["log", "--format=%as%x09%an", "--", "."]).ok()?;
+        let stamp = |line: &str| {
+            let (date, by) = line.split_once('\t').unwrap_or((line, ""));
+            (date.trim().to_owned(), by.trim().to_owned())
+        };
+        let mut lines = out.lines().filter(|l| !l.trim().is_empty());
+        let last = stamp(lines.next()?);
+        let first = lines.next_back().map_or_else(|| last.clone(), stamp);
+        Some((first, last))
+    }
+
     /// The author (`Name <email>`) and subject of a commit.
     pub fn author_and_subject(&self, rev: &str) -> Result<(String, String)> {
         let out = self.run(&["log", "-1", "--format=%an <%ae>%n%s", END_OF_OPTIONS, rev])?;

@@ -16,6 +16,9 @@ pub enum Action {
     SaveAs,
     /// File > Recent projects: a list of the projects opened lately to pick one from.
     OpenRecent,
+    /// File > Project manager: a table of the recent projects and of every project in the
+    /// projects folders, to filter, sort and open from.
+    ProjectManager,
     /// File > Close project: back to the start screen.
     CloseProject,
     /// File > Exit: close the window.
@@ -168,6 +171,7 @@ impl Action {
         Action::Save,
         Action::SaveAs,
         Action::OpenRecent,
+        Action::ProjectManager,
         Action::CloseProject,
         Action::Exit,
         Action::Undo,
@@ -314,6 +318,12 @@ impl Action {
                 "Recent projects",
                 "Open one of the projects opened lately (a folder that is gone shows muted)",
                 Icon::History,
+                "",
+            ),
+            Action::ProjectManager => i(
+                "Project manager",
+                "A table of projects (the recent ones, or all in the projects folders) to filter, sort and open from",
+                Icon::Library,
                 "",
             ),
             Action::CloseProject => i(
@@ -852,6 +862,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::NewProject,
                     Action::Open,
                     Action::OpenRecent,
+                    Action::ProjectManager,
                     Action::Save,
                     Action::SaveAs,
                     Action::CloseProject,

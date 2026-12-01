@@ -27,6 +27,9 @@ pub struct Prefs {
     /// Snap step in mm.
     pub snap: f64,
     pub recent: Vec<PathBuf>,
+    /// The folders the project manager's All tab lists the projects of (each folder that is a
+    /// project, and each project right inside one). Empty: the default projects folder.
+    pub project_folders: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
     /// The Layers window (View > Layers) is open.
@@ -96,6 +99,7 @@ impl Default for Prefs {
             auto_wire: true,
             snap: 2.5,
             recent: Vec::new(),
+            project_folders: Vec::new(),
             show_assistant: false,
             show_layers: false,
             assistant: wc_agent::Settings::default(),
@@ -388,6 +392,36 @@ impl Prefs {
     /// Take `dir` out of the recent projects (the start screen's "Remove from recent projects").
     pub fn forget(&mut self, dir: &Path) {
         self.recent.retain(|d| d != dir);
+    }
+
+    /// The folders the project manager's All tab looks in: the ones named, or the default
+    /// projects folder while none is.
+    pub fn projects_folders(&self) -> Vec<PathBuf> {
+        if self.project_folders.is_empty() {
+            vec![projects_dir()]
+        } else {
+            self.project_folders.clone()
+        }
+    }
+
+    /// Add `dir` to the projects folders (made absolute; nothing when it is there already).
+    /// The default folder shown while none was named is kept as one too.
+    pub fn add_projects_folder(&mut self, dir: &Path) {
+        let dir = absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if self.project_folders.is_empty() {
+            self.project_folders = self.projects_folders();
+        }
+        if !self.project_folders.contains(&dir) {
+            self.project_folders.push(dir);
+        }
+    }
+
+    /// Take `dir` off the projects folders.
+    pub fn remove_projects_folder(&mut self, dir: &Path) {
+        if self.project_folders.is_empty() {
+            self.project_folders = self.projects_folders();
+        }
+        self.project_folders.retain(|d| d != dir);
     }
 }
 
