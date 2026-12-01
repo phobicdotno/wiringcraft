@@ -731,6 +731,11 @@ mod tests {
         // A fixed author date in UTC: the date does not depend on the clock or time zone.
         let amended = std::process::Command::new("git")
             .args([
+                // CI runners have no git identity: give one, as wc-vcs does.
+                "-c",
+                "user.name=WiringCraft",
+                "-c",
+                "user.email=wiringcraft@localhost",
                 "commit",
                 "--amend",
                 "--no-edit",
