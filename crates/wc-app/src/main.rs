@@ -22,6 +22,7 @@ mod macro_form;
 mod panel_view;
 mod panels;
 mod prefs;
+mod project_manager;
 mod racks_form;
 mod report_layout_form;
 mod rules_form;
@@ -419,6 +420,8 @@ struct App {
     symbol_editor: Option<symbol_editor::SymbolEditor>,
     /// The find and replace window, while it is open.
     find: Option<find_window::FindState>,
+    /// The project manager window, while it is open.
+    project_manager: Option<project_manager::ProjectManager>,
     /// A picker an action asked for, shown once the frame's actions have run.
     pending: Option<Pending>,
     /// The project folder open when the waiting picker was asked for: it is for that project.
@@ -911,6 +914,7 @@ impl chrome::Status for StatusView<'_> {
             Action::NewProject
             | Action::Open
             | Action::OpenRecent
+            | Action::ProjectManager
             | Action::Exit
             | Action::OpenArchive
             | Action::ToggleChrome
@@ -1058,7 +1062,10 @@ impl App {
             || self.assistant.enter_typed
             || self.closing != Closing::No
             || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
-            || matches!(self.dialog, Some(Dialog::Unsaved(_)));
+            || matches!(self.dialog, Some(Dialog::Unsaved(_)))
+            // A project picked to open waits for the next frame: a join now would replace the
+            // open project before the user's Open runs.
+            || self.chrome.open_recent.is_some();
         let page = self.open.as_ref().and_then(|o| match self.ed.panel {
             Some(_) => None,
             None => o.project.pages.get(self.ed.page).map(|p| p.id.clone()),
@@ -1215,6 +1222,7 @@ impl App {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             show_layers: prefs.show_layers,
@@ -2379,6 +2387,11 @@ impl App {
             Action::CloseProject => self.ask_close_project(),
             // As the window's close button: asks about unsaved changes first.
             Action::Exit => self.close_or_ask(),
+            Action::ProjectManager => {
+                if self.project_manager.is_none() {
+                    self.project_manager = Some(Default::default());
+                }
+            }
             Action::OpenRecent => {
                 self.ed.message =
                     "Pick a recent project under File > Recent projects, in the ribbon's list or on the start screen."
@@ -8185,6 +8198,7 @@ impl eframe::App for App {
                 .windows(ctx, self.open.as_mut(), self.assistant.command_running());
             self.symbol_editor_window(ctx);
             self.find_window(ctx);
+            self.project_manager_window(ctx);
             self.strip_editor_window(ctx);
             self.layers_window(ctx);
         }
@@ -8309,6 +8323,51 @@ impl App {
             return actions;
         };
         actions.into_iter().filter(|a| !symbol_editor_edit(ed, *a)).collect()
+    }
+
+    /// The project manager: opens, forgets and adds folders as its window asks.
+    fn project_manager_window(&mut self, ctx: &egui::Context) {
+        let Some(pm) = self.project_manager.as_mut() else {
+            return;
+        };
+        let folders = self.prefs.projects_folders();
+        match pm.show(ctx, &self.prefs.recent, &folders) {
+            project_manager::Outcome::None => {}
+            project_manager::Outcome::Close => self.project_manager = None,
+            project_manager::Outcome::Open(d) => {
+                // As a project picked from File > Recent projects, after the panels.
+                self.chrome.open_recent = Some(d);
+                self.project_manager = None;
+                ctx.request_repaint();
+            }
+            project_manager::Outcome::Forget(d) => {
+                self.prefs.forget(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::AddFolder(d) => match self.prefs.add_projects_folder(&d) {
+                Ok(()) => self.prefs.save(),
+                Err(e) => self.ed.message = e,
+            },
+            project_manager::Outcome::RemoveFolder(d) => {
+                self.prefs.remove_projects_folder(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::PickFolder => {
+                let start = folders.first().map(|d| d.display().to_string()).unwrap_or_default();
+                match pick_folder("Add a projects folder", &start) {
+                    Picked::Path(d) => match self.prefs.add_projects_folder(&d) {
+                        Ok(()) => self.prefs.save(),
+                        Err(e) => self.ed.message = e,
+                    },
+                    Picked::Failed(e) | Picked::Unsure(e) => self.ed.message = e,
+                    Picked::Cancelled => {}
+                }
+            }
+            project_manager::Outcome::Run(a) => {
+                self.project_manager = None;
+                self.run(a);
+            }
+        }
     }
 
     fn find_window(&mut self, ctx: &egui::Context) {
@@ -8952,6 +9011,10 @@ fn welcome(
                             *start = Some(Action::Open);
                         }
                     });
+                    let pm = Action::ProjectManager.info();
+                    if ui.link(pm.label).on_hover_text(pm.tip).clicked() {
+                        *start = Some(Action::ProjectManager);
+                    }
                 });
                 if !recent.is_empty() {
                     ui.add_space(18.0);
@@ -10318,6 +10381,7 @@ mod nudge_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
@@ -13830,6 +13894,7 @@ mod menu_action_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,

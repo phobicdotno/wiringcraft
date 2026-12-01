@@ -15,8 +15,8 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog) and
-up to six **Recent projects** (hover one to see its full path). The status bar then says
+With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog), a
+**Project manager** link (File > Project manager) and up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 
 The window title is the project name followed by "– WiringCraft". A "•" in front of it means
@@ -134,7 +134,7 @@ it. The tabs follow the menus: every command of the menus is on one tab, once. T
 their groups are:
 
 - **File**: Project (New project, Open, Open archive, Recent projects, a drop-down list of the
-  projects opened lately, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
+  projects opened lately, Project manager, Save, Save as, Close project), Export (PDF, SVG/DXF, AutomationML,
   Cut list, WAGO marking, WAGO configurator), Settings (Project properties, Translations), Exit.
   It is a tab like the others, not a full-window page.
 - **Home**: Draw (Select, Symbol, Wire, Black box, Rotate, Mirror), Insert (Auto-wire, Macro,
