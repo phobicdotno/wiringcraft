@@ -97,9 +97,6 @@ the schematic behind it.
 - **Rename folder...**: rename the folder this page is in, on every page in it. A name another folder has merges the two (the pages go after that folder's pages) and the status line says "Merged into folder X".
 - Folder names are trimmed; a blank name, a line break or another control character, `/` or `\` (kept for folders inside folders later), and `Other sheets` (the table of contents' heading for the sheets after the pages) are refused with the reason. Letter case aside a name is the folder that has it, also for letters such as Æ/æ and Ø/ø. The cover page stays outside every folder, and a folder change (menu or drag), a Move page up / down or a merge that would move a page past the cover page, and so give the cover another number, is refused.
 - ---
-- **Previous page**: open the page before this one.
-- **Next page**: open the page after this one.
-- ---
 - **Delete page**: delete this page (asks first).
 - ---
 - **Panel layout**: add a cabinet panel layout: a 600 x 800 mm mounting plate with wire ducts and DIN rails.
@@ -108,11 +105,31 @@ the schematic behind it.
 
 ### View
 
+Navigation:
+
+- **Previous page**: open the page before this one.
+- **Next page**: open the page after this one.
+- **Go to page**: open a page by its number or a part of its title. The number is matched first (case does not matter), then the first page whose title holds the text; when none does, the dialog stays open and says so.
+- ---
+
+Zoom:
+
+- **Zoom to area**: drag a rectangle round the part of the page to show; the view fits it and the tool ends. Escape cancels it.
+- **Fit page**: show the whole page.
 - **Zoom in**: show the page larger.
 - **Zoom out**: show the page smaller.
-- **Fit page**: show the whole page.
+- **Pan**: while it is on, a drag with the left button moves the view instead of drawing or selecting; Escape (or picking a tool) ends it. The middle and right buttons pan at any time.
 - ---
+
+Drawing options:
+
 - **Grid**: show or hide the grid.
+- **Snap**: snap clicks and drags to the snap step, or let them land where the pointer is.
+- **Orthomode**: while it is on, each new point of a line, polyline or dimension lines up with the point before it, horizontally or vertically (whichever way the pointer is further along). Rectangles, circles and arcs are not changed, and wires are always orthogonal. Kept in the [preferences](preferences.md).
+- **Object snap**: while it is on, a click with a drawing tool (line, rectangle, circle, arc, polyline, dimension, cloud) near a pin or a graphic's endpoint, midpoint or circle or arc centre lands exactly on that point, and a small square marks the point under the pointer. Which kinds of graphic points it catches is set in Parameters; hidden drawings are not caught. Kept in the [preferences](preferences.md).
+- **Line weights**: show the lines of the page at their weights (thick frame lines, wires heavier than drawings), or draw every line thin. This changes the canvas only: the PDF and other exports are drawn as before. Kept in the [preferences](preferences.md).
+- **Parameters**: set the snap step and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
+- ---
 - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets.
 - **Layout**: switch between the classic toolbars and the ribbon.
 - **Dark mode**: switch between the light and dark interface.

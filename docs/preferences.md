@@ -56,7 +56,15 @@ The same folder holds:
 | `theme` | `"light"` or `"dark"` | `"light"` | light or dark interface | View, Dark mode (ribbon: View tab, Appearance) |
 | `show_grid` | true or false | `true` | grid dots on the page | View, Grid; toolbar; key `G` |
 | `auto_wire` | true or false | `true` | draw wires between pins that line up when a symbol is placed or moved (hold Alt to skip once) | Insert, Auto-wire |
-| `snap` | number, mm | `2.5` | snap step for the pointer on the canvas and for the arrow keys; also the offset of Duplicate. 0 or less turns snapping off (Duplicate then uses 2.5 mm) | file only |
+| `snap` | number, mm | `2.5` | snap step for the pointer on the canvas and for the arrow keys; also the offset of Duplicate. A value of 0 or less, or above 100, goes back to 2.5 | View, Parameters |
+| `snap_on` | true or false | `true` | clicks and drags on the canvas snap to `snap`; off, they land where the pointer is (the arrow keys still step by `snap`) | View, Snap |
+| `grid` | number, mm | `5.0` | spacing of the grid dots; when they would be closer than a few points on screen, every second one is drawn. Below 0.5 or above 100 goes back to 5 | View, Parameters |
+| `ortho` | true or false | `false` | each new point of a line, polyline or dimension drawn on the canvas lines up with the one before, horizontally or vertically | View, Orthomode |
+| `osnap` | true or false | `true` | a click with a drawing tool near a pin or a graphic point of the kinds below lands exactly on it | View, Object snap |
+| `osnap_endpoints` | true or false | `true` | object snap catches graphic endpoints (and rectangle corners) | View, Parameters |
+| `osnap_midpoints` | true or false | `true` | object snap catches the middle of each straight side and of an arc | View, Parameters |
+| `osnap_centres` | true or false | `true` | object snap catches circle and arc centres | View, Parameters |
+| `line_weights` | true or false | `true` | lines on the canvas are drawn at their weights; off, every line of the page is drawn thin (exports are not changed) | View, Line weights |
 | `recent` | list of folders | empty | recent projects, newest first, at most 8, kept as full paths. The first one opens when the app starts without a folder argument | filled in when you open, create or join a project; shown in Open project and on the start screen |
 | `show_assistant` | true or false | `false` | the assistant panel is shown | View, Assistant; toolbar; `Ctrl+J`; the panel's `×` |
 | `live_check` | true or false | `true` | check the project again shortly after each edit and mark problems on the canvas | Tools, Check while drawing (ribbon: Tools tab, Check) |
@@ -94,6 +102,14 @@ theme = "dark"
 show_grid = true
 auto_wire = true
 snap = 2.5
+snap_on = true
+grid = 5.0
+ortho = false
+osnap = true
+osnap_endpoints = true
+osnap_midpoints = true
+osnap_centres = true
+line_weights = true
 recent = ["/home/you/Documents/WiringCraft/Motor control"]
 show_assistant = false
 live_check = true
