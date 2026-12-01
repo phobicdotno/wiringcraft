@@ -1067,10 +1067,14 @@ impl App {
             title: String::new(),
             after_open: None,
         };
-        // A project file given on the command line is opened as File > Open archive opens it,
-        // with the most recent project open meanwhile (#1966).
+        // A file given on the command line is opened as File > Open opens it when picked
+        // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
+        // [`App::open_picked`] once the most recent project is open (#1966).
         let (dir, archive) = match dir {
-            Some(f) if f.is_file() => (None, Some(f)),
+            Some(f) if f.is_file() => match open_target(&f) {
+                OpenTarget::Project(d) => (Some(d), None),
+                _ => (None, Some(f)),
+            },
             d => (d, None),
         };
         let dir = dir.or_else(|| prefs.recent.first().cloned());
@@ -1080,7 +1084,7 @@ impl App {
         app.chrome = chrome::ChromeState::with_ribbon_tab(prefs.ribbon_tab);
         app.prefs = prefs;
         if let Some(f) = archive {
-            app.open_archive(&f);
+            app.open_picked(&f);
         }
         app
     }
@@ -1505,8 +1509,8 @@ impl App {
         }
     }
 
-    /// File > Open archive with the file picked (or typed in the Open form, or given on the
-    /// command line): which import it takes is told from the file ([`imports::archive_kind`]),
+    /// File > Open archive with the file picked (or another tool's project file picked in
+    /// File > Open, typed in the Open form, or given on the command line): which import it takes is told from the file ([`imports::archive_kind`]),
     /// then that import's options dialog asks as File > Import does. Nothing is made yet.
     fn open_archive(&mut self, file: &Path) {
         if let Some(why) = self.import_refused() {
@@ -3624,8 +3628,10 @@ impl App {
                             match path.path() {
                                 Ok(p) => {
                                     then = Some(Box::new(move |app: &mut App| {
+                                        // A typed file goes where the same file picked in
+                                        // File > Open's dialog goes ([`open_target`], #2054).
                                         if p.is_file() {
-                                            app.open_archive(&p);
+                                            app.open_picked(&p);
                                             return;
                                         }
                                         let mut prefs = std::mem::take(&mut app.prefs);
@@ -12776,6 +12782,52 @@ mod nudge_tests {
             app_frame(&mut app, &ctx, vec![egui::Event::Text("y".into())], false);
             assert_eq!(typed_path(&app), Some("x"));
         }
+    }
+
+    /// Type `path` into the Open form (shown when no file dialog can open) and press Enter.
+    fn open_typed(app: &mut App, ctx: &egui::Context, path: &Path) {
+        theme::install_fonts(ctx);
+        app.dialog = Some(Dialog::OpenPath(
+            prefs::FolderField::typed(path.to_string_lossy()),
+            None,
+        ));
+        // A frame with the field focused, so Enter makes it lose the focus.
+        app_frame(app, ctx, Vec::new(), false);
+        app_frame(app, ctx, vec![key(Key::Enter, Modifiers::NONE)], false);
+        app_frame(app, ctx, Vec::new(), false);
+    }
+
+    /// A project.toml typed into the Open form opens its project, as when picked in File >
+    /// Open's dialog (#2054).
+    #[test]
+    fn the_open_form_opens_a_typed_project_toml() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let other = tmp.path().join("Panel B");
+        wc_core::store::create(&other, "Panel B").map_err(std::io::Error::other)?;
+        open_typed(&mut app, &ctx, &other.join(wc_core::store::PROJECT_FILE));
+        let Some(open) = &app.open else {
+            unreachable!("a project is open")
+        };
+        assert_eq!(open.dir, other, "the typed project is open");
+        assert!(!matches!(app.dialog, Some(Dialog::Message(_))), "not refused");
+        Ok(())
+    }
+
+    /// A typed file the Open form does not take gets the message listing what it takes,
+    /// project.toml among them, as when picked in File > Open's dialog (#2054).
+    #[test]
+    fn the_open_form_lists_project_toml_for_an_unknown_typed_file() -> std::io::Result<()> {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let notes = tmp.path().join("notes.txt");
+        std::fs::write(&notes, "")?;
+        open_typed(&mut app, &ctx, &notes);
+        let Some(Dialog::Message(m)) = &app.dialog else {
+            unreachable!("a message")
+        };
+        for listed in ["notes.txt", "project.toml", ".tewzip", ".elk", ".zip"] {
+            assert!(m.contains(listed), "{listed}: {m}");
+        }
+        Ok(())
     }
 }
 
