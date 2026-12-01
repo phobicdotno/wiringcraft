@@ -57,8 +57,8 @@ opens and prints the same on any computer, also without the library or a network
 | `lib search <query>` | Find symbols and parts by id, name, category, letter code or description. |
 | `lib propose <source> <id>` | Copy the project's version of an item to `<source>/proposed/` for review. `--part` when the id is a part. |
 
-There is no command to remove or reorder sources: edit the `[[library]]` tables in
-`project.toml`. A relative folder location is read from the project folder.
+There is no command to remove or reorder sources: use the app's Library manager
+([library-manager.md](../library-manager.md)), or edit the `[[library]]` tables in `project.toml`. A relative folder location is read from the project folder.
 
 ### Sources
 

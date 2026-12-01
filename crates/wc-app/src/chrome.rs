@@ -46,6 +46,9 @@ pub struct ChromeState {
     /// The recent project picked from File > Recent projects or the ribbon's list this frame,
     /// for the app to open.
     pub open_recent: Option<PathBuf>,
+    /// The recent project taken off the list from File > Recent projects or the ribbon's list
+    /// this frame, for the app to forget.
+    pub forget_recent: Option<PathBuf>,
 }
 
 impl ChromeState {
@@ -59,6 +62,7 @@ impl ChromeState {
                 HOME_TAB
             },
             open_recent: None,
+            forget_recent: None,
         }
     }
 }
@@ -111,6 +115,25 @@ const EXPORT_MENU: &[Item] = &[
     Do(Action::ExportCutList),
     Do(Action::ExportWagoMarking),
     Do(Action::ExportWagoConfigurator),
+];
+
+/// View > Dockable panels: show or hide each side panel, and save, restore or reset their
+/// layout (#2034).
+const DOCK_MENU: &[Item] = &[
+    Heading("Show"),
+    Do(Action::PanePages),
+    Do(Action::PanePanels),
+    Do(Action::PaneDevices),
+    Do(Action::PaneSymbols),
+    Do(Action::PaneProperties),
+    Do(Action::PaneComments),
+    Do(Action::Layers),
+    Do(Action::Assistant),
+    Line,
+    Heading("Panel layout"),
+    Do(Action::SavePanelLayout),
+    Do(Action::RestorePanelLayout),
+    Do(Action::ResetPanelLayout),
 ];
 
 const MENUS: &[(&str, &[Item])] = &[
@@ -213,16 +236,17 @@ const MENUS: &[(&str, &[Item])] = &[
             Do(Action::ToggleLineWeights),
             Do(Action::Parameters),
             Line,
-            Do(Action::Layers),
+            Sub("Dockable panels", DOCK_MENU),
+            Line,
             Do(Action::ToggleChrome),
             Do(Action::ToggleTheme),
-            Line,
-            Do(Action::Assistant),
         ],
     ),
     (
         "Library",
         &[
+            Do(Action::LibraryManager),
+            Line,
             Do(Action::LibraryStatus),
             Do(Action::LibraryUpdate),
             Line,
@@ -314,10 +338,20 @@ pub fn recent_entry(d: &Path) -> (String, Option<String>, String) {
     (name, problem, hover)
 }
 
+/// What was done in a list of recent projects.
+#[derive(Clone, Debug, PartialEq)]
+enum RecentPick {
+    /// The project clicked, to open.
+    Open(PathBuf),
+    /// The project whose ✕ was clicked, to take off the list.
+    Forget(PathBuf),
+}
+
 /// The recent projects as a list of buttons (File > Recent projects, the ribbon's drop-down),
 /// as the start screen lists them: a folder that is gone shows muted and says why on hover,
-/// and opening it says so as the start screen's does. Returns the folder clicked.
-fn recent_list(ui: &mut egui::Ui, recent: &[PathBuf]) -> Option<PathBuf> {
+/// and opening it says so as the start screen's does. Each entry has a ✕ that takes it off the
+/// list, as the start screen's "Remove from recent projects" does (#2050).
+fn recent_list(ui: &mut egui::Ui, recent: &[PathBuf]) -> Option<RecentPick> {
     let t = Theme::of(ui.ctx());
     if recent.is_empty() {
         ui.label(egui::RichText::new("No recent projects").color(t.muted));
@@ -330,11 +364,31 @@ fn recent_list(ui: &mut egui::Ui, recent: &[PathBuf]) -> Option<PathBuf> {
             None => egui::RichText::new(name),
             Some(_) => egui::RichText::new(name).color(t.muted),
         };
-        if ui.add(egui::Button::new(text)).on_hover_text(hover).clicked() {
-            picked = Some(d.clone());
-        }
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new("✕").frame(false))
+                .on_hover_text(REMOVE_RECENT)
+                .clicked()
+            {
+                picked = Some(RecentPick::Forget(d.clone()));
+            }
+            if ui.add(egui::Button::new(text)).on_hover_text(hover).clicked() {
+                picked = Some(RecentPick::Open(d.clone()));
+            }
+        });
     }
     picked
+}
+
+/// The hover text of a recent list's ✕.
+const REMOVE_RECENT: &str = "Remove from recent projects";
+
+/// Hand a pick from a recent list to the app: a project to open or to forget.
+fn take_recent_pick(pick: RecentPick, open: &mut Option<PathBuf>, forget: &mut Option<PathBuf>) {
+    match pick {
+        RecentPick::Open(d) => *open = Some(d),
+        RecentPick::Forget(d) => *forget = Some(d),
+    }
 }
 
 pub fn menu_bar(ui: &mut egui::Ui, state: &mut ChromeState, status: &dyn Status, out: &mut Vec<Action>) {
@@ -374,9 +428,14 @@ fn menu_items(ui: &mut egui::Ui, items: &[Item], state: &mut ChromeState, status
                 let info = Action::OpenRecent.info();
                 ui.menu_button(info.label, |ui| {
                     ui.set_min_width(200.0);
-                    if let Some(d) = recent_list(ui, status.recent()) {
-                        state.open_recent = Some(d);
-                        ui.close_menu();
+                    match recent_list(ui, status.recent()) {
+                        Some(RecentPick::Open(d)) => {
+                            state.open_recent = Some(d);
+                            ui.close_menu();
+                        }
+                        // The menu stays open, showing the shorter list.
+                        Some(RecentPick::Forget(d)) => state.forget_recent = Some(d),
+                        None => {}
                     }
                 })
                 .response
@@ -590,7 +649,14 @@ fn ribbon_rects(ui: &mut egui::Ui, state: &mut ChromeState, status: &dyn Status,
     let Some((_, groups)) = RIBBON.get(state.ribbon_tab) else {
         return Vec::new();
     };
-    ribbon_groups(ui, groups, status, out, &mut state.open_recent)
+    ribbon_groups(
+        ui,
+        groups,
+        status,
+        out,
+        &mut state.open_recent,
+        &mut state.forget_recent,
+    )
 }
 
 /// The interaction id of the ribbon button for `action` in group `group`: the same on every
@@ -630,6 +696,7 @@ fn ribbon_groups(
     status: &dyn Status,
     out: &mut Vec<Action>,
     open_recent: &mut Option<PathBuf>,
+    forget_recent: &mut Option<PathBuf>,
 ) -> Vec<Rect> {
     let t = Theme::of(ui.ctx());
     let avail = ui.available_width().max(RIBBON_BUTTON);
@@ -702,9 +769,12 @@ fn ribbon_groups(
                                                             recent_list(ui, status.recent())
                                                         },
                                                     );
-                                                    if let Some(Some(d)) = picked {
-                                                        *open_recent = Some(d);
-                                                        ui.memory_mut(|m| m.close_popup());
+                                                    if let Some(Some(pick)) = picked {
+                                                        // The list stays open after a ✕.
+                                                        if matches!(pick, RecentPick::Open(_)) {
+                                                            ui.memory_mut(|m| m.close_popup());
+                                                        }
+                                                        take_recent_pick(pick, open_recent, forget_recent);
                                                     }
                                                 } else if clicked {
                                                     out.push(*a);
@@ -913,7 +983,8 @@ mod tests {
     }
 
     /// The ribbon's Recent projects button opens a list of the recent projects, and the one
-    /// picked there is handed to the app to open (#2029).
+    /// picked there is handed to the app to open (#2029). An entry's ✕ hands it to the app to
+    /// take off the list, and the list stays open (#2050).
     #[test]
     fn the_ribbon_lists_the_recent_projects_to_open() {
         let tmp = std::env::temp_dir();
@@ -965,19 +1036,43 @@ mod tests {
         let Some(button) = at.and_then(|i| rects.get(i)) else {
             unreachable!("the File tab has no Recent projects button")
         };
+        // The ✕ painted on the entry's row, left of its name.
+        let painted_cross = |out: &egui::FullOutput, row: egui::Pos2| {
+            out.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "✕" => {
+                    let at = t.visual_bounding_rect().center();
+                    ((at.y - row.y).abs() < 6.0 && at.x < row.x).then_some(at)
+                }
+                _ => None,
+            })
+        };
         let mut shown = None;
         for events in click(button.center()) {
             let (_, out) = frame(&mut state, events);
-            shown = painted_name(&out);
+            shown = painted_name(&out).map(|entry| (entry, painted_cross(&out, entry)));
         }
-        let Some(entry) = shown else {
-            unreachable!("the list shows the recent project")
+        let Some((entry, Some(cross))) = shown else {
+            unreachable!("the list shows the recent project with a ✕")
         };
         assert_eq!(state.open_recent, None, "nothing picked yet");
+        let mut still_shown = None;
+        for events in click(cross) {
+            let (_, out) = frame(&mut state, events);
+            still_shown = painted_name(&out);
+        }
+        assert_eq!(
+            state.forget_recent,
+            Some(dir.clone()),
+            "the ✕ hands the project to the app to forget"
+        );
+        assert_eq!(state.open_recent, None, "the ✕ does not open the project");
+        assert!(still_shown.is_some(), "the list stays open after a ✕");
+        state.forget_recent = None;
         for events in click(entry) {
             let _ = frame(&mut state, events);
         }
         assert_eq!(state.open_recent, Some(dir), "the project picked is handed to the app");
+        assert_eq!(state.forget_recent, None, "opening does not forget it");
     }
 
     #[test]
@@ -1543,6 +1638,39 @@ mod tests {
         assert!(!page.contains(&A::PrevPage) && !page.contains(&A::NextPage), "{page:?}");
     }
 
+    /// The View tab's Dockable panels and Panel layout groups and View > Dockable panels hold
+    /// the same commands: a toggle for each side panel, and Save, Restore and Reset (#2034).
+    #[test]
+    fn the_view_tab_and_menu_show_hide_and_lay_out_the_panels() {
+        use Action as A;
+        let group = |name: &str| -> Vec<Action> {
+            RIBBON
+                .iter()
+                .filter(|(t, _)| *t == "View")
+                .flat_map(|(_, g)| {
+                    g.iter()
+                        .filter(|(n, _)| *n == name)
+                        .flat_map(|(_, a)| a.iter().copied())
+                })
+                .collect()
+        };
+        let toggles = [
+            A::PanePages,
+            A::PanePanels,
+            A::PaneDevices,
+            A::PaneSymbols,
+            A::PaneProperties,
+            A::PaneComments,
+            A::Layers,
+            A::Assistant,
+        ];
+        let layout = [A::SavePanelLayout, A::RestorePanelLayout, A::ResetPanelLayout];
+        assert_eq!(group("Dockable panels"), toggles);
+        assert_eq!(group("Panel layout"), layout);
+        let sub = submenu(menu("View"), "Dockable panels");
+        assert_eq!(sub, toggles.into_iter().chain(layout).collect::<Vec<_>>());
+    }
+
     /// Click the menu entry labelled `label` where the frame painted it, then one more frame;
     /// returns the commands chosen.
     fn click_menu(ctx: &egui::Context, state: &mut ChromeState, label: &str) -> Vec<Action> {
@@ -1590,6 +1718,7 @@ mod tests {
             (&["File", "Import", "EPLAN project"][..], Action::ImportEplan),
             (&["File", "Export", "PDF"][..], Action::ExportPdf),
             (&["Tools", "Number wires"][..], Action::NumberWires),
+            (&["Library", "Library manager"][..], Action::LibraryManager),
         ] {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx);
@@ -1601,6 +1730,18 @@ mod tests {
             }
             assert_eq!(out, [want], "{path:?}");
         }
+    }
+
+    /// The Library manager (#2035) is first in the Library menu and on the ribbon's Library tab.
+    #[test]
+    fn the_library_manager_is_in_the_library_menu_and_on_the_library_tab() {
+        assert_eq!(menu_actions(menu("Library")).first(), Some(&Action::LibraryManager));
+        let on_tab = RIBBON
+            .iter()
+            .filter(|(n, _)| *n == "Library")
+            .flat_map(|(_, groups)| groups.iter().flat_map(|(_, a)| a.iter().copied()))
+            .any(|a| a == Action::LibraryManager);
+        assert!(on_tab);
     }
 
     #[test]

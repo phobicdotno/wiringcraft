@@ -3,13 +3,14 @@
 //! Escape during a drag puts the item back; a rail's right end or a duct's bottom-right corner
 //! is dragged to change its length or size; the arrow keys move the picked device by one step,
 //! and Delete takes a picked item off; the wheel zooms and the middle or secondary button pans,
-//! as on the schematic canvas.
+//! as on the schematic canvas. With View > Pan or Zoom to area on, the primary button pans or
+//! zooms instead and picks or moves nothing.
 
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, Vec2};
 use wc_core::Point;
 use wc_core::panel::PanelItem;
 
-use crate::canvas::{Editor, Xf};
+use crate::canvas::{Editor, ViewTool, Xf};
 use crate::state::Open;
 use crate::theme;
 
@@ -227,7 +228,11 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             ed.view.zoom_about(hp - rect.min, (scroll / 300.0).exp(), ZOOM_LIMITS);
         }
     }
-    if resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
+    // While View > Pan or Zoom to area is on, the primary button only pans or zooms: nothing is
+    // picked, moved or resized.
+    let view_tool = ed.view_tool;
+    let pan_tool = view_tool == Some(ViewTool::Pan) && resp.dragged_by(egui::PointerButton::Primary);
+    if pan_tool || resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
         ed.view.offset += resp.drag_delta();
     }
     let xf = Xf {
@@ -241,7 +246,8 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     // A drag starts where the button went down, which can be some way from where the pointer
     // is by the time the movement counts as a drag.
     let pressed_at = ui.input(|i| i.pointer.press_origin()).map(|q| xf.mm(q));
-    if resp.drag_started_by(egui::PointerButton::Primary)
+    if view_tool.is_none()
+        && resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(at) = pressed_at.or(pointer)
     {
         // A press inside the square drawn on a rail's right end or a duct's bottom-right
@@ -284,7 +290,7 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
             }
         }
     }
-    if resp.clicked_by(egui::PointerButton::Primary) {
+    if view_tool.is_none() && resp.clicked_by(egui::PointerButton::Primary) {
         ed.panel_pick = pointer.and_then(|at| item_at(&p.items, at));
     }
     // A right-click picks the item under the pointer too, before the arrow keys below act on the
@@ -295,6 +301,7 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     }
     if let (Some((grab, checkpoint, start)), Some(i), Some(at)) = (ed.panel_drag.clone(), ed.panel_pick, pointer)
         && resp.dragged_by(egui::PointerButton::Primary)
+        && view_tool.is_none()
     {
         let step = if snap_step > 0.0 { snap_step.min(5.0) } else { 1.0 };
         let snap = |v: f64| (v / step).round() * step;
@@ -378,10 +385,12 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         && let Some(i) = ed.panel_pick
         && matches!(p.items.get(i), Some(PanelItem::Device { .. }))
     {
+        // The snap step, also while snap is off, as the schematic's arrow keys move.
+        let step = if snap_step > 0.0 { snap_step } else { ed.nudge_step };
         let presses = ui.input_mut(|inp| take_keys(inp, false));
         for key in presses {
             if let PanelKey::Nudge(dx, dy) = key {
-                nudge(open, panel, i, snap_step, dx, dy);
+                nudge(open, panel, i, step, dx, dy);
             }
         }
     }
@@ -537,7 +546,13 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
                 r,
                 1.0,
                 Stroke::new(
-                    if picked { 2.0_f32 } else { 1.2 },
+                    if picked {
+                        2.0_f32
+                    } else if ed.line_weights {
+                        1.2
+                    } else {
+                        crate::canvas::THIN_LINE_PX
+                    },
                     if picked {
                         t.selection
                     } else if footprint.is_some() {
@@ -563,7 +578,13 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
     }
     // The picked device's wires, the way their lengths are measured: into the nearest duct,
     // along the ducts and out to the other device.
-    let route_stroke = Stroke::new(1.5_f32, t.accent);
+    // View > Line weights off draws these thin too, as on a schematic page.
+    let route_width = if ed.line_weights {
+        1.5
+    } else {
+        crate::canvas::THIN_LINE_PX
+    };
+    let route_stroke = Stroke::new(route_width, t.accent);
     for path in picked_routes(&open.project, &p, ed.panel_pick) {
         let points: Vec<egui::Pos2> = path.iter().map(|q| xf.s(*q)).collect();
         painter.add(egui::Shape::line(points, route_stroke));
@@ -632,6 +653,10 @@ pub fn show(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, panel: usize, s
         FontId::proportional(12.0),
         t.muted,
     );
+    // View > Zoom to area: the dragged rectangle over the plate, fitted on release.
+    if view_tool == Some(ViewTool::ZoomArea) {
+        crate::canvas::zoom_area_tool(&painter, &resp, ed, &xf, rect.size(), &t, ZOOM_LIMITS);
+    }
 }
 
 /// [`heat_note`] for `panel`, worked out again only when the project edit revision or the panel
@@ -2191,6 +2216,92 @@ mod tests {
         }
         ed.panel_pick = Some(2);
         (tmp, o, ed)
+    }
+
+    /// View > Pan in the panel view: a primary drag on a device pans the view and neither
+    /// picks nor moves the device (#2069).
+    #[test]
+    fn the_pan_tool_pans_the_panel_view_and_moves_no_device() {
+        let (_tmp, mut o, mut ed) = plate_with_two_devices();
+        ed.panel_pick = None;
+        ed.view_tool = Some(ViewTool::Pan);
+        let before = o.project.panels[0].clone();
+        let h = Harness::new();
+        h.frame(&mut o, &mut ed, Vec::new());
+        let offset = ed.view.offset;
+        let (a, b) = (
+            h.to_screen(&ed, Point::new(110.0, 200.0)),
+            h.to_screen(&ed, Point::new(200.0, 260.0)),
+        );
+        drag_on_plate(&mut o, &mut ed, Point::new(110.0, 200.0), Point::new(200.0, 260.0));
+        assert_eq!(o.project.panels[0], before, "nothing on the plate moves");
+        assert_eq!(ed.panel_pick, None, "nothing is picked");
+        let moved = ed.view.offset - offset;
+        assert!((moved - (b - a)).length() < 12.0, "{moved:?} vs {:?}", b - a);
+        assert_eq!(ed.view_tool, Some(ViewTool::Pan), "it stays on");
+    }
+
+    /// View > Zoom to area in the panel view: the dragged rectangle is zoomed to, the tool
+    /// ends, and the device under the drag stays where it is (#2069).
+    #[test]
+    fn zoom_to_area_zooms_the_panel_view_and_moves_no_device() {
+        let (_tmp, mut o, mut ed) = plate_with_two_devices();
+        ed.panel_pick = None;
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        let before = o.project.panels[0].clone();
+        let h = Harness::new();
+        h.frame(&mut o, &mut ed, Vec::new());
+        let zoom = ed.view.zoom;
+        drag_on_plate(&mut o, &mut ed, Point::new(90.0, 170.0), Point::new(150.0, 230.0));
+        assert_eq!(o.project.panels[0], before, "nothing on the plate moves");
+        assert_eq!(ed.panel_pick, None, "nothing is picked");
+        assert_eq!(ed.view_tool, None, "one zoom, then the tool ends");
+        assert!(ed.view.zoom > zoom * 3.0, "{} from {zoom}", ed.view.zoom);
+        // The view's centre shows the rectangle's centre.
+        let centre = (ed.view.size / 2.0 - ed.view.offset) / ed.view.zoom;
+        assert!((centre - Vec2::new(120.0, 200.0)).length() < 2.0, "{centre:?}");
+    }
+
+    /// With snap off the arrow keys still move the picked device by the snap step, as on a
+    /// schematic page (#2069).
+    #[test]
+    fn arrow_keys_with_snap_off_move_by_the_snap_step() {
+        let (_tmp, mut o, mut ed) = plate_with_two_devices();
+        ed.nudge_step = 2.5;
+        // Snap off: the view gets no snap step.
+        let h = Harness::new().snap(0.0);
+        h.frame(&mut o, &mut ed, Vec::new());
+        let at = device_pos(&o, 2);
+        h.frame(&mut o, &mut ed, vec![key(egui::Key::ArrowRight)]);
+        assert_eq!(device_pos(&o, 2), Point::new(at.x + 2.5, at.y));
+    }
+
+    /// View > Line weights off draws the plate's device outlines thin too (#2069).
+    #[test]
+    fn line_weights_off_draws_the_device_outlines_thin() {
+        let (_tmp, mut o, mut ed) = plate_with_two_devices();
+        ed.panel_pick = None;
+        let h = Harness::new();
+        let widths = |o: &mut Open, ed: &mut Editor| {
+            let ran = h.frame(o, ed, Vec::new());
+            ran.out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.stroke.width),
+                    egui::Shape::LineSegment { stroke, .. } => Some(stroke.width),
+                    egui::Shape::Path(p) => Some(p.stroke.width),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+        widths(&mut o, &mut ed);
+        let shown = widths(&mut o, &mut ed);
+        assert!(shown.iter().any(|w| *w > crate::canvas::THIN_LINE_PX), "{shown:?}");
+        ed.line_weights = false;
+        let thin = widths(&mut o, &mut ed);
+        assert!(!thin.is_empty());
+        assert!(thin.iter().all(|w| *w <= crate::canvas::THIN_LINE_PX), "{thin:?}");
     }
 
     /// A right-click on B and an arrow key in the same frame move B, not A that was picked.

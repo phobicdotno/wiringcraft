@@ -29,9 +29,47 @@ there are unsaved changes.
   the two and the choice is remembered.
 - **Left panel**: pages, panel layouts and devices.
 - **Canvas**: the page or panel layout you are working on.
-- **Right panel**: the symbol library and the properties of what is selected.
+- **Right panel**: the symbol library, the properties of what is selected and the page's
+  review comments.
 - **Assistant** (when shown): on the far right, beside the right panel.
 - **Status bar**: along the bottom.
+
+That is the built-in layout. Each side panel can be moved and hidden, see
+[Dockable panels](#dockable-panels).
+
+## Dockable panels
+
+The side panels are Pages, Panels, Devices, Symbols, Properties and Comments. Each one is shown
+or hidden from View > Dockable panels (on the ribbon: the View tab's Dockable panels group),
+next to Layers and Assistant. The small **⋯** menu on a panel's heading moves it to the other
+side of the window (**Move to the left side** / **Move to the right side**) or hides it.
+
+- The panels on one side stack in one column, always in the order Pages, Panels, Devices,
+  Symbols, Properties, Comments. A side with no panel shown has no column, and the canvas takes
+  the room.
+- Drag a column's edge to make it wider or narrower (160 to 620 points). Every panel in the
+  column keeps that width; a hidden panel keeps the width it had, and a panel moved to the other
+  side takes the width of the column it joins. The width is kept when you let go of the edge.
+- The canvas always keeps at least 300 points. In a window too narrow for that, the columns and
+  the assistant are drawn narrower, and if that is not enough the right column, then the left
+  one, is left out, for as long as the window stays that narrow. Their kept widths do not
+  change: widen the window and they are back as they were.
+- Panels shows only once the project has a panel layout, and Comments only while the page shown
+  has review comments, as before.
+- The thread of a review comment and the fields of the selected item are in Properties. With
+  Properties hidden, selecting an item on the sheet, or picking or adding a comment, shows
+  Properties again, on its side and at its width. Hide it again and it stays hidden until the
+  next pick.
+- The assistant is a column of its own: its heading's **⋯** menu moves it to the other side,
+  and its width is kept too. The layer list stays a small window of its own.
+- **Save panel layout**, **Restore panel layout** and **Reset panel layout** (View tab, Panel
+  layout group; View > Dockable panels) keep the layout as you have it, bring the kept one
+  back, or go back to the built-in layout above.
+
+Everything here is kept in the [preferences](preferences.md#panel-layout). Panels that float in
+a window of their own outside the main window are not offered yet: the panels work on the open
+project held by the main window, and a second native window that shares it is possible but a
+larger change than docking.
 
 ## The toolbar
 
@@ -78,7 +116,8 @@ the window is narrow, groups move to a second row rather than being cut off.
 | | Fit page | Show the whole page |
 | | Grid | Show or hide the grid |
 | | Layers | Show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets on the canvas |
-| Library | Library | Compare the project's library items with the library |
+| Library | Library manager | Manage the project's library sources and symbols ([library-manager.md](library-manager.md)) |
+| | Library | Compare the project's library items with the library |
 | | Update | Take the newer library versions of the project's symbols and parts, then show the library status |
 | | New symbol | Draw a new symbol and save it into a library folder |
 | | Edit symbol | Change a library symbol (the selected one, or pick one) |
@@ -117,19 +156,25 @@ their groups are:
   folder), Panels (Panel layout, Door layout, Arrange devices, Copy and Delete panel layout).
 - **View**: Navigation (Previous page, Next page, Go to page), Zoom (Zoom to area, Fit page,
   Zoom in, Zoom out, Pan), Drawing options (Grid, Snap, Orthomode, Object snap, Line weights,
-  Parameters), Show (Layers), Appearance (Layout, Dark mode), Assistant. **Go to page** asks
+  Parameters), Dockable panels (Pages, Panels, Devices, Symbols, Properties, Comments,
+  Layers, Assistant), Panel layout (Save, Restore and Reset panel layout), Appearance (Layout,
+  Dark mode). **Go to page** asks
   for a page number or a part of a page title and opens the page with that number, else the
   first page whose title holds the text (case does not matter). **Zoom to area** fits the view
-  to a rectangle dragged on the page; **Pan** makes a left-button drag move the view until
-  Escape. **Orthomode** keeps lines, polylines and dimensions drawn on the canvas horizontal or
-  vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
+  to a rectangle dragged on the page (where the button is let go is its far corner); **Pan**
+  makes a left-button drag move the view until Escape. Both work in the panel layout view
+  too, and while either is on a left click only zooms or pans: it picks or moves nothing and
+  opens no cross-reference or comment. **Orthomode** keeps lines, polylines and dimensions
+  drawn on the canvas horizontal or vertical. **Object snap** lets a drawing click land exactly on a pin or a graphic's endpoint,
   midpoint or circle centre nearby, marked with a small square. **Line weights** off draws
-  every line of the page thin on the canvas (exports are not changed). **Snap**, **Orthomode**,
+  every line of the page thin on the canvas, and the device outlines and wire routes of
+  the panel layout view (exports are not changed). **Snap**, **Orthomode**,
   **Object snap**, **Line weights** and the grid spacing, snap step and object snap kinds set
   in **Parameters** are kept in the preferences.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
   back): the entries of File > Import.
-- **Library**: Library, Symbols (also Import symbols).
+- **Library**: Library (Library manager, see [library-manager.md](library-manager.md), Library,
+  Update), Symbols (also Import symbols).
 - **Tools**: Check (Check, Check while drawing), Documents (Reports, PLC racks), Wiring (Number
   wires, Terminal strips, Wire values by potential), Find: the entries of the Tools menu.
 - **Versions**: Versions, Review, Session.
@@ -165,18 +210,21 @@ their groups are:
   the library and is copied into the project when you place it. Hovering shows its id and
   description.
 - **Properties**: what is selected. With nothing selected it shows the page number, title and
-  how many symbols and wires it has, and the page's review comments. For one symbol it shows
+  how many symbols and wires it has. For one symbol it shows
   its device tag, description, rotation, position and pins, and the device's part,
   accessories and device properties. For a wire it shows its wire number, potential, cable,
   core and bends, and its length when both its devices sit on one panel layout (estimated
   through the ducts, as [`panel lengths`](panel-layouts.md#wire-lengths) does). With several items selected it says how many; for several wires a value you
   type is set on all of them. With a panel layout shown it shows the layout's name and plate
   size. On a page someone else has open the values are shown but cannot be changed.
+- **Comments** (with the count of open ones, only while the page has review comments): the
+  page's review comments, open ones first; click one to show it.
 
 ## Assistant panel
 
 **Assistant** (Ctrl+J) shows or hides it, and the choice is remembered. Its header has
-**Settings**, **New** (start a new conversation) and **×** (hide it). You type your request at
+**Settings**, **New** (start a new conversation), **⋯** (move it to the other side) and **×**
+(hide it). You type your request at
 the bottom: Enter sends, Shift+Enter starts a new line. While it works it says so and offers
 **Stop**. See [assistant.md](assistant.md) for setting it up.
 

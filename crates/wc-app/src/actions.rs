@@ -91,6 +91,7 @@ pub enum Action {
     Parameters,
     Layers,
     ToggleAutoWire,
+    LibraryManager,
     LibraryStatus,
     LibraryUpdate,
     NewSymbol,
@@ -134,6 +135,15 @@ pub enum Action {
     ToggleChrome,
     ToggleTheme,
     Assistant,
+    PanePages,
+    PanePanels,
+    PaneDevices,
+    PaneSymbols,
+    PaneProperties,
+    PaneComments,
+    SavePanelLayout,
+    RestorePanelLayout,
+    ResetPanelLayout,
 }
 
 pub struct Info {
@@ -253,6 +263,7 @@ impl Action {
         Action::Parameters,
         Action::Layers,
         Action::ToggleAutoWire,
+        Action::LibraryManager,
         Action::LibraryStatus,
         Action::LibraryUpdate,
         Action::NewSymbol,
@@ -294,6 +305,15 @@ impl Action {
         Action::ToggleChrome,
         Action::ToggleTheme,
         Action::Assistant,
+        Action::PanePages,
+        Action::PanePanels,
+        Action::PaneDevices,
+        Action::PaneSymbols,
+        Action::PaneProperties,
+        Action::PaneComments,
+        Action::SavePanelLayout,
+        Action::RestorePanelLayout,
+        Action::ResetPanelLayout,
         Action::ReportProblem,
         Action::RequestFunction,
         Action::ReportMissing,
@@ -592,7 +612,7 @@ impl Action {
                 "Go to page",
                 "Open a page by its number or a part of its title",
                 Icon::PageProps,
-                "",
+                "Ctrl+G",
             ),
             Action::DeletePage => i("Delete page", "Delete this page (asks first)", Icon::PageDelete, ""),
             Action::NewPanel => i(
@@ -631,33 +651,33 @@ impl Action {
             Action::ZoomArea => i(
                 "Zoom to area",
                 "Drag a rectangle round the part of the page to show; the view fits it (Esc cancels)",
-                Icon::ZoomIn,
-                "",
+                Icon::ZoomArea,
+                "Z",
             ),
             Action::PanTool => i(
                 "Pan",
                 "Drag with the left button to move the view, until Esc (the middle and right buttons always pan)",
-                Icon::Select,
-                "",
+                Icon::Pan,
+                "P",
             ),
             Action::ToggleGrid => i("Grid", "Show or hide the grid", Icon::Grid, "G"),
             Action::ToggleSnap => i(
                 "Snap",
                 "Snap clicks and drags to the snap step (set in Parameters), or let them land where the pointer is",
-                Icon::Grid,
-                "",
+                Icon::Snap,
+                "F9",
             ),
             Action::ToggleOrtho => i(
                 "Orthomode",
                 "Keep lines, polylines and dimensions drawn on the canvas horizontal or vertical (wires are always)",
                 Icon::Polyline,
-                "",
+                "F8",
             ),
             Action::ToggleObjectSnap => i(
                 "Object snap",
                 "Let drawing clicks catch pins and graphic endpoints, midpoints and circle centres (the kinds are set in Parameters)",
                 Icon::Circle,
-                "",
+                "F3",
             ),
             Action::ToggleLineWeights => i(
                 "Line weights",
@@ -681,6 +701,12 @@ impl Action {
                 "Auto-wire",
                 "Draw wires between pins that line up when a symbol is placed or moved (hold Alt to skip once)",
                 Icon::Wire,
+                "",
+            ),
+            Action::LibraryManager => i(
+                "Library manager",
+                "Manage the project's library sources (add, remove, reorder, sync) and browse, rename, recategorise and delete its symbols",
+                Icon::Library,
                 "",
             ),
             Action::LibraryStatus => i(
@@ -892,6 +918,60 @@ impl Action {
                 Icon::Assistant,
                 "Ctrl+J",
             ),
+            Action::PanePages => i(
+                "Pages",
+                "Show or hide the panel that lists the pages and their folders",
+                Icon::PageProps,
+                "",
+            ),
+            Action::PanePanels => i(
+                "Panels",
+                "Show or hide the panel that lists the panel layouts (shown once the project has one)",
+                Icon::Panel,
+                "",
+            ),
+            Action::PaneDevices => i(
+                "Devices",
+                "Show or hide the panel that lists every device tag and the pages it is on",
+                Icon::Reports,
+                "",
+            ),
+            Action::PaneSymbols => i(
+                "Symbols",
+                "Show or hide the panel to search the symbol library and pick a symbol to place",
+                Icon::Symbol,
+                "",
+            ),
+            Action::PaneProperties => i(
+                "Properties",
+                "Show or hide the panel that edits the selected item",
+                Icon::Properties,
+                "",
+            ),
+            Action::PaneComments => i(
+                "Comments",
+                "Show or hide the panel that lists the review comments on the page shown (shown while the page has comments)",
+                Icon::Comment,
+                "",
+            ),
+            Action::SavePanelLayout => i(
+                "Save panel layout",
+                "Keep which panels show, their sides and widths, to bring back later with Restore panel layout",
+                Icon::Save,
+                "",
+            ),
+            Action::RestorePanelLayout => i(
+                "Restore panel layout",
+                "Bring back the panel layout kept with Save panel layout",
+                Icon::Undo,
+                "",
+            ),
+            Action::ResetPanelLayout => i(
+                "Reset panel layout",
+                "Go back to the built-in panel layout: Pages, Panels and Devices on the left, Symbols, Properties and Comments on the right",
+                Icon::Layout,
+                "",
+            ),
         }
     }
 }
@@ -1095,9 +1175,28 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::Parameters,
                 ],
             ),
-            ("Show", &[Action::Layers]),
+            (
+                "Dockable panels",
+                &[
+                    Action::PanePages,
+                    Action::PanePanels,
+                    Action::PaneDevices,
+                    Action::PaneSymbols,
+                    Action::PaneProperties,
+                    Action::PaneComments,
+                    Action::Layers,
+                    Action::Assistant,
+                ],
+            ),
+            (
+                "Panel layout",
+                &[
+                    Action::SavePanelLayout,
+                    Action::RestorePanelLayout,
+                    Action::ResetPanelLayout,
+                ],
+            ),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
-            ("Assistant", &[Action::Assistant]),
         ],
     ),
     (
@@ -1130,7 +1229,10 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
     (
         "Library",
         &[
-            ("Library", &[Action::LibraryStatus, Action::LibraryUpdate]),
+            (
+                "Library",
+                &[Action::LibraryManager, Action::LibraryStatus, Action::LibraryUpdate],
+            ),
             (
                 "Symbols",
                 &[Action::NewSymbol, Action::EditSymbol, Action::ImportSymbols],
@@ -1216,6 +1318,23 @@ mod tests {
                 assert!(seen.insert(s), "{s} is bound to more than one action ({a:?})");
             }
         }
+    }
+
+    /// The View tab's buttons in one group look different: Snap is not drawn as Grid, Pan not as
+    /// Select, Zoom to area not as Zoom in (#2069).
+    #[test]
+    fn view_tab_buttons_in_a_group_have_their_own_icons() {
+        let Some((_, groups)) = RIBBON.iter().find(|(name, _)| *name == "View") else {
+            unreachable!("the ribbon has a View tab")
+        };
+        for (group, actions) in groups.iter() {
+            let mut seen = HashSet::new();
+            for a in *actions {
+                assert!(seen.insert(a.info().icon), "{group}: {a:?} shares its icon");
+            }
+        }
+        assert_ne!(Action::PanTool.info().icon, Action::Select.info().icon);
+        assert_ne!(Action::ToggleSnap.info().icon, Action::ToggleGrid.info().icon);
     }
 
     #[test]

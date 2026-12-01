@@ -59,6 +59,12 @@ pub struct Prefs {
     pub live_check: bool,
     /// The main window's size and whether it was maximized when the app was last closed.
     pub window: Window,
+    /// Which side panels show, on which side and how wide (View > Dockable panels). A file
+    /// without it opens with the built-in layout.
+    pub dock: crate::dock::Dock,
+    /// The panel layout kept with View > Save panel layout, for Restore panel layout.
+    #[serde(deserialize_with = "crate::dock::saved_layout")]
+    pub saved_layout: Option<crate::dock::PanelLayout>,
 }
 
 /// The main window as it was left, so the app opens again the way it was closed.
@@ -131,6 +137,19 @@ impl Default for Prefs {
             layers: crate::layers::Layers::default(),
             live_check: true,
             window: Window::default(),
+            dock: crate::dock::Dock::default(),
+            saved_layout: None,
+        }
+    }
+}
+
+impl Prefs {
+    /// The panel layout as it is now.
+    pub fn panel_layout(&self) -> crate::dock::PanelLayout {
+        crate::dock::PanelLayout {
+            dock: self.dock,
+            layers: self.show_layers,
+            assistant: self.show_assistant,
         }
     }
 }
@@ -345,8 +364,12 @@ pub fn assistant_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The largest snap step (mm) taken from prefs.toml.
-const MAX_SNAP: f64 = 100.0;
+/// The largest snap step (mm) taken from prefs.toml or the Parameters dialog.
+pub const MAX_SNAP: f64 = 100.0;
+
+/// The smallest snap step (mm) the Parameters dialog's field drags or types down to. A smaller
+/// step above 0 from prefs.toml is still valid ([`valid_snap`]) and is shown as it is.
+pub const MIN_TYPED_SNAP: f64 = 0.001;
 
 /// The smallest and largest grid spacing (mm) taken from prefs.toml or the Parameters dialog.
 pub const GRID_LIMITS: (f64, f64) = (0.5, 100.0);
@@ -795,5 +818,64 @@ mod tests {
         assert!(back.show_layers);
         let old: Prefs = toml::from_str("show_grid = false\n").unwrap();
         assert!(!old.show_layers);
+    }
+
+    #[test]
+    fn the_panel_layout_is_kept_and_older_files_open_with_the_built_in_one() -> Result<(), String> {
+        use crate::dock::{Dock, Pane, Side};
+        let mut p = Prefs::default();
+        p.dock.move_to(Pane::Symbols, Side::Left);
+        p.dock.devices.shown = false;
+        p.dock.set_column_width(Side::Left, 310.0);
+        p.dock.assistant_side = Side::Left;
+        p.saved_layout = Some(p.panel_layout());
+        let text = toml::to_string_pretty(&p).map_err(|e| e.to_string())?;
+        let back: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
+        assert_eq!(back.dock, p.dock);
+        assert_eq!(back.saved_layout, p.saved_layout);
+        assert_eq!(back.dock.symbols.side, Side::Left);
+        assert!(!back.dock.devices.shown);
+        assert_eq!(back.dock.pages.width, 310.0);
+        // A file from before the dockable panels: today's layout, nothing saved.
+        let old: Prefs = toml::from_str("show_grid = false\nshow_assistant = true\n").map_err(|e| e.to_string())?;
+        assert_eq!(old.dock, Dock::default());
+        assert_eq!(old.saved_layout, None);
+        // A file with only part of the layout fills the rest in from the built-in one.
+        let part: Prefs = toml::from_str("[dock.symbols]\nside = \"left\"\n").map_err(|e| e.to_string())?;
+        assert_eq!(part.dock.symbols.side, Side::Left);
+        assert!(part.dock.symbols.shown);
+        assert_eq!(part.dock.pages, Dock::default().pages);
+        Ok(())
+    }
+
+    /// A damaged `[dock]` or `[saved_layout]` (a file edited by hand) falls back to the built-in
+    /// layout only: the recent projects and the assistant settings stay (#2034).
+    #[test]
+    fn a_damaged_panel_layout_keeps_every_other_preference() {
+        use crate::dock::{Dock, Side};
+        let text = "recent = [\"/projects/a\", \"/projects/b\"]\nshow_grid = false\n\n\
+                    [assistant]\nmodel = \"some-model\"\n\n\
+                    [dock]\nassistant_width = \"wide\"\n\n\
+                    [dock.symbols]\nside = \"top\"\nwidth = \"wide\"\n\n\
+                    [dock.pages]\nshown = false\nwidth = 300\n\n\
+                    [dock.comments]\nshown = false\n\n\
+                    [saved_layout]\nlayers = \"yes\"\n\n\
+                    [saved_layout.dock]\nassistant_side = \"up\"\n";
+        let p = Prefs::parse(text);
+        assert_eq!(p.recent, [PathBuf::from("/projects/a"), PathBuf::from("/projects/b")]);
+        assert!(!p.show_grid);
+        assert_eq!(p.assistant.model, "some-model");
+        // The usable values are kept, each damaged one is the built-in one.
+        let d = Dock::default();
+        assert_eq!(p.dock.symbols, d.symbols);
+        assert!(!p.dock.pages.shown);
+        assert_eq!(p.dock.pages.width, 300.0);
+        assert_eq!(p.dock.assistant_width, d.assistant_width);
+        // A panel written without its side keeps its own side, not the left.
+        assert!(!p.dock.comments.shown);
+        assert_eq!(p.dock.comments.side, Side::Right);
+        assert_eq!(p.saved_layout, Some(crate::dock::PanelLayout::default()));
+        // A saved layout that is not a table at all counts as none saved.
+        assert_eq!(Prefs::parse("saved_layout = 3\nshow_grid = false\n").saved_layout, None);
     }
 }

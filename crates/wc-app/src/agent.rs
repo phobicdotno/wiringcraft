@@ -4474,6 +4474,7 @@ mod tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -4483,6 +4484,8 @@ mod tests {
             closing: crate::Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app)
     }

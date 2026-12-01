@@ -9,6 +9,7 @@ mod applog;
 mod black_box_tool;
 mod canvas;
 mod chrome;
+mod dock;
 mod edit;
 mod feedback;
 mod find_window;
@@ -16,6 +17,7 @@ mod icons;
 mod import_symbols;
 mod imports;
 mod layers;
+mod library_manager;
 mod live_check;
 mod macro_form;
 mod panel_view;
@@ -427,8 +429,16 @@ struct App {
     pending_for: Option<PathBuf>,
     /// The terminal strip editor, while open.
     strip_editor: Option<strip_editor::StripEditor>,
+    /// The Library manager window, while open.
+    library_manager: Option<library_manager::LibraryManager>,
     /// The layer list window is open.
     show_layers: bool,
+    /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
+    /// side panels new ids, so they open at the widths kept in the preferences.
+    dock_gen: u32,
+    /// The selection and the comment the Properties panel edits, as of the last frame: a new
+    /// pick shows that panel again when it is hidden.
+    editing: (Vec<Selection>, Option<String>),
     /// The project check that runs after each edit (Check while drawing).
     live: live_check::LiveCheck,
     /// The open Project check list was opened from the live-check count in the status bar:
@@ -537,6 +547,15 @@ fn allowed_while_importing(a: Action) -> bool {
             | Action::ToggleChrome
             | Action::Layers
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::RestorePanelLayout
+            | Action::ResetPanelLayout
             | Action::RequestFunction
             | Action::ReportMissing
     )
@@ -562,6 +581,76 @@ fn import_view_control_on(a: Action, prefs: &Prefs, show_layers: bool) -> bool {
         Action::Layers => show_layers,
         _ => false,
     }
+}
+
+/// One docked column: its panels top to bottom, a line between two.
+fn dock_column(
+    ui: &mut egui::Ui,
+    column: &[dock::Pane],
+    open: &mut Open,
+    ed: &mut Editor,
+    ps: &mut panels::PanelState,
+    out: &mut Vec<Action>,
+) {
+    for (k, pane) in column.iter().enumerate() {
+        if k > 0 {
+            ui.add_space(6.0);
+            ui.separator();
+        }
+        let last = k + 1 == column.len();
+        match pane {
+            dock::Pane::Pages => panels::pages(ui, open, ed, out),
+            dock::Pane::Panels => panels::panel_list(ui, open, ed, out),
+            dock::Pane::Devices => panels::devices(ui, open, ed, out, last),
+            dock::Pane::Symbols => panels::library(ui, open, ed, ps),
+            dock::Pane::Properties => {
+                let height = if last {
+                    f32::INFINITY
+                } else {
+                    ui.available_height() * 0.6
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("properties")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        panels::properties(ui, open, ed, ps);
+                    });
+            }
+            dock::Pane::Comments => panels::page_comments(ui, open, ed),
+        }
+    }
+}
+
+/// What the assistant and the docked columns draw this frame (#2034).
+struct DockPlan {
+    /// The panels in the left and the right column.
+    columns: [Vec<dock::Pane>; 2],
+    /// The widths of the assistant, the left and the right column this frame; `None`: not drawn.
+    widths: [Option<f32>; 3],
+    /// Each was narrowed or left out this frame to leave the canvas room.
+    squeezed: [bool; 3],
+}
+
+/// The id of a docked column or the assistant: a new layout (`generation`) opens it at its kept
+/// width; one squeezed by a narrow window has an id of its own, so its narrow width is not
+/// remembered for when the window is wide again.
+fn dock_panel_id(what: &str, side: dock::Side, generation: u32, squeezed: bool) -> egui::Id {
+    let id = egui::Id::new((what, side, generation));
+    if squeezed { id.with("squeezed") } else { id }
+}
+
+/// The side panel a View > Dockable panels toggle shows or hides.
+fn dock_pane(a: Action) -> Option<dock::Pane> {
+    Some(match a {
+        Action::PanePages => dock::Pane::Pages,
+        Action::PanePanels => dock::Pane::Panels,
+        Action::PaneDevices => dock::Pane::Devices,
+        Action::PaneSymbols => dock::Pane::Symbols,
+        Action::PaneProperties => dock::Pane::Properties,
+        Action::PaneComments => dock::Pane::Comments,
+        _ => return None,
+    })
 }
 
 /// The page View > Go to page means by `typed`: the page with that number (ignoring case),
@@ -822,7 +911,7 @@ impl chrome::Status for StatusView<'_> {
             Action::ToggleChrome => self.prefs.chrome == Chrome::Ribbon,
             Action::ToggleTheme => self.prefs.theme == theme::Mode::Dark,
             Action::Assistant => self.prefs.show_assistant,
-            _ => false,
+            a => dock_pane(a).is_some_and(|p| self.prefs.dock.pane(p).shown),
         }
     }
 
@@ -864,10 +953,19 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleAutoWire
             | Action::LiveCheck
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::ResetPanelLayout
             | Action::ReportProblem
             | Action::RequestFunction
             | Action::ReportMissing
             | Action::JoinSession => true,
+            Action::RestorePanelLayout => self.prefs.saved_layout.is_some(),
             Action::ShareSession => has || self.sharing,
             // In a session, undo takes back this person's own changes through the host.
             Action::Undo if self.sharing => self.share_undo,
@@ -1153,6 +1251,7 @@ impl App {
             pending_for: None,
             show_layers: prefs.show_layers,
             strip_editor: None,
+            library_manager: None,
             live: Default::default(),
             check_follows_live: false,
             fetch: None,
@@ -1161,6 +1260,8 @@ impl App {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
         // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
@@ -2120,6 +2221,7 @@ impl App {
         self.panels.reset();
         self.find = None;
         self.strip_editor = None;
+        self.library_manager = None;
         self.ed.message = format!("Closed {}", closed.dir.display());
     }
 
@@ -2297,6 +2399,13 @@ impl App {
                 self.share.show_join();
                 return;
             }
+            Action::LibraryManager => {
+                if let Some(o) = self.open.as_ref() {
+                    self.library_manager
+                        .get_or_insert_with(|| library_manager::LibraryManager::for_project(o));
+                }
+                return;
+            }
             _ => {}
         }
         // Each would replace or close the project, and with it the symbol editor: stopped
@@ -2423,6 +2532,35 @@ impl App {
             Action::Assistant => {
                 self.prefs.show_assistant = !self.prefs.show_assistant;
                 self.prefs.save();
+            }
+            Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments => {
+                if let Some(p) = dock_pane(a) {
+                    let shown = !self.prefs.dock.pane(p).shown;
+                    self.set_pane_shown(p, shown);
+                }
+            }
+            Action::SavePanelLayout => {
+                self.prefs.saved_layout = Some(self.prefs.panel_layout());
+                self.prefs.save();
+                self.ed.message = "Panel layout saved: Restore panel layout brings it back.".into();
+            }
+            Action::RestorePanelLayout => match self.prefs.saved_layout {
+                Some(l) => {
+                    self.apply_panel_layout(l);
+                    self.ed.message = "The saved panel layout is back.".into();
+                }
+                None => {
+                    self.ed.message = "No panel layout is saved yet: Save panel layout keeps the one shown.".into();
+                }
+            },
+            Action::ResetPanelLayout => {
+                self.apply_panel_layout(dock::PanelLayout::default());
+                self.ed.message = "The panels are back in the built-in layout.".into();
             }
             Action::Select => {
                 self.ed.set_tool(Tool::Select);
@@ -3302,6 +3440,13 @@ impl App {
                 (Key::Minus, Action::ZoomOut),
                 (Key::PageUp, Action::PrevPage),
                 (Key::PageDown, Action::NextPage),
+                // The View tab's tools and drawing options, on the keys other CAD tools use.
+                (Key::Z, Action::ZoomArea),
+                (Key::P, Action::PanTool),
+                (Key::F3, Action::ToggleObjectSnap),
+                (Key::F7, Action::ToggleGrid),
+                (Key::F8, Action::ToggleOrtho),
+                (Key::F9, Action::ToggleSnap),
             ] {
                 // + often needs Shift, so the zoom-in keys also count with Shift held.
                 // Shift and nothing else: `shift_only` does not look at the Mac's Ctrl key.
@@ -5229,7 +5374,14 @@ impl App {
                 Dialog::Parameters { snap, grid, osnap } => {
                     egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
                         ui.label("Snap step (mm)");
-                        ui.add(egui::DragValue::new(snap).speed(0.1).range(0.1..=100.0));
+                        // Every step the preferences take; a valid step is shown and saved as it
+                        // is, never pulled up to the field's own lower end.
+                        ui.add(
+                            egui::DragValue::new(snap)
+                                .speed(0.1)
+                                .range(prefs::MIN_TYPED_SNAP..=prefs::MAX_SNAP)
+                                .clamp_existing_to_range(false),
+                        );
                         ui.end_row();
                         ui.label("Grid spacing (mm)");
                         ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
@@ -5949,6 +6101,7 @@ impl App {
             || self.importing.is_some()
             || self.symbol_editor.is_some()
             || self.strip_editor.is_some()
+            || self.library_manager.is_some()
             || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
         {
             if matches!(self.dialog, Some(Dialog::Fetching(_))) {
@@ -7168,6 +7321,7 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             (Key::F, Action::Find),
             (Key::J, Action::Assistant),
             (Key::D, Action::Duplicate),
+            (Key::G, Action::GoToPage),
         ] {
             if typing && is_text_edit_key(k) {
                 continue;
@@ -7918,28 +8072,13 @@ impl eframe::App for App {
                     self.show_live_check_list();
                 }
             });
-        self.assistant_panel(ctx);
+        self.show_hidden_editor();
+        let plan = self.dock_plan(ctx);
+        self.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
 
         let mut page_actions = Vec::new();
+        self.dock_columns(ctx, &plan, &mut page_actions);
         if let Some(open) = self.open.as_mut() {
-            egui::SidePanel::left("navigator")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(230.0)
-                .show(ctx, |ui| panels::navigator(ui, open, &mut self.ed, &mut page_actions));
-            egui::SidePanel::right("inspector")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(280.0)
-                .max_width(420.0)
-                .show(ctx, |ui| {
-                    panels::library(ui, open, &mut self.ed, &mut self.panels);
-                    ui.separator();
-                    egui::ScrollArea::vertical().id_salt("properties").show(ui, |ui| {
-                        ui.set_max_width(ui.available_width());
-                        panels::properties(ui, open, &mut self.ed, &mut self.panels);
-                    });
-                });
             // Keyboard edits wait while a dialog, an import or the symbol editor has the keyboard,
             // as the schematic's arrow keys do.
             let keyboard_edits = self.dialog.is_none() && self.importing.is_none() && self.symbol_editor.is_none();
@@ -7950,6 +8089,7 @@ impl eframe::App for App {
                 self.ed.ortho = self.prefs.ortho;
                 self.ed.object_snap = self.prefs.object_snap();
                 self.ed.line_weights = self.prefs.line_weights;
+                self.ed.nudge_step = self.prefs.snap;
                 canvas::show(
                     ui,
                     open,
@@ -7991,7 +8131,16 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        // A project taken off File > Recent projects or the ribbon's list is forgotten as one
+        // removed on the start screen is (#2050).
+        if let Some(d) = self.chrome.forget_recent.take() {
+            self.prefs.forget(&d);
+            self.prefs.save();
+        }
         self.apply_page_drop();
+        if let Some(cmd) = dock::take_cmd(ctx) {
+            self.apply_dock_cmd(cmd);
+        }
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
         // An Exit waiting for the typed value wins: opening the project would drop it.
@@ -8076,6 +8225,7 @@ impl eframe::App for App {
             self.find_window(ctx);
             self.project_manager_window(ctx);
             self.strip_editor_window(ctx);
+            self.library_manager_window(ctx);
             self.layers_window(ctx);
         }
         // The import window shows the layer list itself: it takes the clicks for any other.
@@ -8186,7 +8336,10 @@ impl App {
                 | Action::DrawWire
                 | Action::TextTool
                 | Action::CommentTool
-                | Action::LineTool => false,
+                | Action::LineTool
+                // Z and P too: Pan or Zoom to area would stay on, unseen, after the editor.
+                | Action::ZoomArea
+                | Action::PanTool => false,
                 _ => true,
             })
             .collect()
@@ -8390,6 +8543,163 @@ impl App {
         }
     }
 
+    /// What the assistant and the docked columns draw this frame: the window's width less a
+    /// canvas of at least [`dock::MIN_CANVAS`], shared out by [`dock::fit`] (#2034).
+    fn dock_plan(&self, ctx: &egui::Context) -> DockPlan {
+        let drawn = |id: egui::Id, kept: f32| {
+            egui::containers::panel::PanelState::load(ctx, id).map_or(kept, |s| s.rect.width())
+        };
+        let mut columns: [Vec<dock::Pane>; 2] = Default::default();
+        let mut wants = [None; 3];
+        if self.prefs.show_assistant {
+            let id = dock_panel_id("assistant", self.prefs.dock.assistant_side, self.dock_gen, false);
+            let kept = self
+                .prefs
+                .dock
+                .assistant_width
+                .clamp(dock::ASSISTANT_MIN_WIDTH, dock::MAX_WIDTH);
+            wants[0] = Some(drawn(id, kept));
+        }
+        if let Some(open) = self.open.as_ref() {
+            for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+                // A column with nothing to show is left out, so the canvas takes its place.
+                columns[k] = self
+                    .prefs
+                    .dock
+                    .column(dock_side)
+                    .into_iter()
+                    .filter(|p| match p {
+                        dock::Pane::Panels => !open.project.panels.is_empty(),
+                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
+                        _ => true,
+                    })
+                    .collect();
+                if let (Some(width), false) = (self.prefs.dock.column_width(dock_side), columns[k].is_empty()) {
+                    wants[k + 1] = Some(drawn(dock_panel_id("dock", dock_side, self.dock_gen, false), width));
+                }
+            }
+        }
+        // A few points spare for the panels' borders and rounding to whole pixels.
+        let mins = [dock::ASSISTANT_MIN_WIDTH, dock::MIN_WIDTH, dock::MIN_WIDTH];
+        let asked: Vec<(Option<f32>, f32)> = wants.iter().copied().zip(mins).collect();
+        let fitted = dock::fit(ctx.available_rect().width() - 8.0, &asked);
+        let mut widths = [None; 3];
+        let mut squeezed = [false; 3];
+        for k in 0..3 {
+            widths[k] = fitted.get(k).copied().flatten();
+            squeezed[k] = widths[k] != wants[k];
+        }
+        DockPlan {
+            columns,
+            widths,
+            squeezed,
+        }
+    }
+
+    /// The docked panels, one column on each side, as `plan` lays them out (#2034).
+    fn dock_columns(&mut self, ctx: &egui::Context, plan: &DockPlan, page_actions: &mut Vec<Action>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let t = theme::Theme::of(ctx);
+        dock::publish(ctx, &self.prefs.dock);
+        for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+            let Some(width) = plan.widths[k + 1] else {
+                continue;
+            };
+            let squeezed = plan.squeezed[k + 1];
+            let id = dock_panel_id("dock", dock_side, self.dock_gen, squeezed);
+            let panel = match dock_side {
+                dock::Side::Left => egui::SidePanel::left(id),
+                dock::Side::Right => egui::SidePanel::right(id),
+            }
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .stroke(Stroke::new(1.0_f32, t.border))
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
+            )
+            .show_separator_line(false);
+            // Squeezed by a narrow window: drawn narrower this frame only, under an id of its
+            // own, so the column opens at its kept width again once the window is wide enough.
+            let panel = if squeezed {
+                panel.exact_width(width)
+            } else {
+                panel
+                    .default_width(width)
+                    .width_range(dock::MIN_WIDTH..=dock::MAX_WIDTH)
+            };
+            let shown = panel.show(ctx, |ui| {
+                dock_column(ui, &plan.columns[k], open, &mut self.ed, &mut self.panels, page_actions);
+            });
+            let dragging = ctx.input(|i| i.pointer.any_down());
+            if self
+                .prefs
+                .dock
+                .keep_drawn(Some(dock_side), shown.response.rect.width(), squeezed, dragging)
+            {
+                self.prefs.save();
+            }
+        }
+    }
+
+    /// The user picked or added something whose editor is in the Properties panel (an item on
+    /// the sheet, a comment) while that panel is hidden: show it again, on its side and at its
+    /// width, as other CAD tools do. Only a new pick does it, so Properties can be hidden while
+    /// something stays selected.
+    fn show_hidden_editor(&mut self) {
+        let now = (self.ed.selection.clone(), self.ed.comment.clone());
+        if now == self.editing {
+            return;
+        }
+        let picked = !now.0.is_empty() || now.1.is_some();
+        self.editing = now;
+        if picked && !self.prefs.dock.properties.shown {
+            self.set_pane_shown(dock::Pane::Properties, true);
+            self.ed.message = "The Properties panel is shown again to edit what was picked.".into();
+        }
+    }
+
+    /// Show or hide side panel `p` (View > Dockable panels), kept in the preferences. A hidden
+    /// panel keeps its side and width for when it shows again.
+    fn set_pane_shown(&mut self, p: dock::Pane, shown: bool) {
+        let s = self.prefs.dock.pane_mut(p);
+        if s.shown == shown {
+            return;
+        }
+        s.shown = shown;
+        self.prefs.save();
+        self.ed.message = format!("The {} panel is {}.", p.title(), if shown { "shown" } else { "hidden" });
+    }
+
+    /// Put panel layout `l` in place (Restore or Reset panel layout) and keep it.
+    fn apply_panel_layout(&mut self, l: dock::PanelLayout) {
+        self.prefs.dock = l.dock;
+        self.prefs.show_assistant = l.assistant;
+        // The columns open at the layout's widths, not the ones they had.
+        self.dock_gen = self.dock_gen.wrapping_add(1);
+        self.prefs.save();
+        self.set_layers_open(l.layers);
+    }
+
+    /// Apply the move or hide picked in a panel header's menu this frame.
+    fn apply_dock_cmd(&mut self, cmd: dock::DockCmd) {
+        match cmd {
+            dock::DockCmd::Hide(p) => self.set_pane_shown(p, false),
+            dock::DockCmd::MoveTo(p, side) => {
+                self.prefs.dock.move_to(p, side);
+                self.dock_gen = self.dock_gen.wrapping_add(1);
+                self.prefs.save();
+                self.ed.message = format!("The {} panel is on the {} side now.", p.title(), side.name());
+            }
+            dock::DockCmd::MoveAssistant(side) => {
+                self.prefs.dock.assistant_side = side;
+                self.prefs.save();
+                self.ed.message = format!("The assistant is on the {} side now.", side.name());
+            }
+        }
+    }
+
     /// The layer list changed: save it and apply it to the editor at once, so a command run
     /// before the canvas is drawn again (Delete, Cut, Rotate…) does not act on an item that
     /// was just hidden or locked.
@@ -8420,6 +8730,46 @@ impl App {
         if !ed.show(ctx, open) {
             self.strip_editor = None;
         }
+    }
+
+    /// The Library manager, while open and its project is; a symbol it opens goes to the symbol
+    /// editor.
+    fn library_manager_window(&mut self, ctx: &egui::Context) {
+        let (Some(m), Some(open)) = (self.library_manager.as_mut(), self.open.as_mut()) else {
+            self.library_manager = None;
+            return;
+        };
+        // The window belongs to the project it was opened in, as the strip editor does.
+        if m.owner.as_deref() != Some(open.dir.as_path()) {
+            self.library_manager = None;
+            return;
+        }
+        m.shared = self.share.active();
+        let (keep, out) = m.show(ctx, open);
+        if !keep {
+            self.library_manager = None;
+        }
+        if let library_manager::Outcome::Edit { id, symbol, source } = out {
+            self.edit_symbol_from_manager(&id, *symbol, &source);
+        }
+    }
+
+    /// Open `symbol` (from library `source`) in the symbol editor, as Edit symbol does.
+    fn edit_symbol_from_manager(&mut self, id: &str, symbol: wc_core::Symbol, source: &str) {
+        let Some(open) = self.open.as_ref() else { return };
+        if self.symbol_editor.is_some() {
+            if let Some(m) = self.library_manager.as_mut() {
+                m.message = "The symbol editor is open already: close it first.".into();
+            }
+            return;
+        }
+        let targets = wc_library::Library::open(&open.dir, &open.project)
+            .map(|l| folder_targets(&l, open))
+            .unwrap_or_default();
+        let mut ed = symbol_editor::SymbolEditor::edit(id, symbol, source, targets);
+        ed.owner = Some(open.dir.clone());
+        ed.choices = open.library.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
+        self.symbol_editor = Some(ed);
     }
 
     /// Show a find hit: open its page and select the item.
@@ -9007,6 +9357,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: main_viewport(&Prefs::load().window),
         renderer: renderer_for(wanted.as_deref()),
+        event_loop_builder: quit_through_exit(),
         ..Default::default()
     };
     // No usable OpenGL (a remote desktop session, a virtual machine, a missing graphics driver
@@ -9042,6 +9393,23 @@ fn main() -> eframe::Result {
         restart_with_wgpu(&e.to_string(), true);
     }
     result
+}
+
+/// On macOS, leave out winit's default application menu. Its Quit item (Cmd+Q) ends the app
+/// at once, without the unsaved-changes question that File > Exit and the close button ask
+/// (#2050). Without that menu Cmd+Q reaches the app as a key press and runs File > Exit.
+#[cfg(target_os = "macos")]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    Some(Box::new(|builder| {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
+    }))
+}
+
+/// Other systems have no application menu of their own: nothing to change.
+#[cfg(not(target_os = "macos"))]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    None
 }
 
 /// Environment variable that picks the graphics backend: `glow` (OpenGL, the default) or `wgpu`.
@@ -10241,6 +10609,7 @@ mod nudge_tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -10250,6 +10619,8 @@ mod nudge_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
     }
@@ -11914,6 +12285,83 @@ mod nudge_tests {
         assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
     }
 
+    /// The View actions' keys: Z zoom to area, P pan, F3 object snap, F7 grid, F8 orthomode,
+    /// F9 snap and Ctrl+G go to page (#2069).
+    #[test]
+    fn the_view_actions_have_keys() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let press = |app: &mut App, key: Key, modifiers: Modifiers| {
+            let e = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            app_frame(app, &ctx, vec![e], false);
+        };
+        let none = Modifiers::NONE;
+        press(&mut app, Key::Z, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::ZoomArea));
+        press(&mut app, Key::P, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::Pan));
+        let before = (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on);
+        for k in [Key::F3, Key::F7, Key::F8, Key::F9] {
+            press(&mut app, k, none);
+        }
+        assert_eq!(
+            (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on),
+            (!before.0, !before.1, !before.2, !before.3),
+            "each key turns its option over"
+        );
+        press(&mut app, Key::G, Modifiers::COMMAND);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        assert_eq!(app.prefs.show_grid, !before.1, "Ctrl+G does not turn the grid over");
+        for (k, a) in [
+            ("Z", Action::ZoomArea),
+            ("P", Action::PanTool),
+            ("F3", Action::ToggleObjectSnap),
+            ("F8", Action::ToggleOrtho),
+            ("F9", Action::ToggleSnap),
+            ("Ctrl+G", Action::GoToPage),
+        ] {
+            assert_eq!(a.info().shortcut, k, "the menus show the key of {a:?}");
+        }
+        // With the symbol editor open, Z and P leave the schematic behind it alone: the tool
+        // would stay on unseen after the editor closes.
+        app.dialog = None;
+        app.ed.view_tool = None;
+        let mut editor = symbol_editor::SymbolEditor::new(Vec::new());
+        editor.owner = app.open.as_ref().map(|o| o.dir.clone());
+        app.symbol_editor = Some(editor);
+        press(&mut app, Key::Z, none);
+        press(&mut app, Key::P, none);
+        assert!(app.symbol_editor.is_some(), "the editor is still open");
+        assert_eq!(app.ed.view_tool, None);
+    }
+
+    /// View > Parameters shows a valid snap step below the field's old lower end (0.1) as it is,
+    /// so OK keeps it when only something else changed (#2069).
+    #[test]
+    fn parameters_keep_a_small_valid_snap_step() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.prefs.snap = 0.05;
+        assert!(prefs::valid_snap(0.05));
+        app.run(Action::Parameters);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        let Some(Dialog::Parameters { snap, grid, .. }) = app.dialog.as_ref() else {
+            unreachable!("the Parameters dialog stays open")
+        };
+        let (snap, grid) = (*snap, *grid);
+        assert_eq!(snap, 0.05, "the dialog shows the step as it is");
+        app.dialog = None;
+        app.set_parameters(snap, grid);
+        assert_eq!(app.prefs.snap, 0.05, "OK keeps it");
+    }
+
     /// View > Orthomode turns on and off, is kept in the preferences and reaches the canvas
     /// (#2030).
     #[test]
@@ -12869,6 +13317,22 @@ mod nudge_tests {
         );
     }
 
+    /// A project taken off File > Recent projects or the ribbon's list leaves the recent
+    /// projects, as the start screen's "Remove from recent projects" does (#2050).
+    #[test]
+    fn a_recent_project_removed_from_the_menu_is_forgotten() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let gone = PathBuf::from("wc-forget-recent-test-project");
+        let kept = PathBuf::from("wc-keep-recent-test-project");
+        app.prefs.recent = vec![gone.clone(), kept.clone()];
+        app.chrome.forget_recent = Some(gone);
+        let _ = app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.prefs.recent, vec![kept]);
+        assert_eq!(app.chrome.forget_recent, None, "handled once");
+    }
+
     /// Save as while another file dialog waits to open is refused before it applies the black
     /// box form: a refused Save as changes nothing (#1019).
     #[test]
@@ -13753,6 +14217,7 @@ mod menu_action_tests {
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -13762,6 +14227,8 @@ mod menu_action_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, id)
     }
@@ -13785,6 +14252,24 @@ mod menu_action_tests {
             },
             |ctx| a.dialogs(ctx),
         );
+    }
+
+    #[test]
+    fn the_library_manager_opens_for_the_open_project_and_closes_with_it() {
+        let (_tmp, mut a, _) = app();
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let dir = a.open.as_ref().map(|o| o.dir.clone());
+        assert!(dir.is_some());
+        assert_eq!(a.library_manager.as_ref().and_then(|m| m.owner.clone()), dir);
+        // Another project in its place closes the window.
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        if let Some(m) = a.library_manager.as_mut() {
+            m.owner = Some(std::path::PathBuf::from("elsewhere"));
+        }
+        let _ = ctx.run(egui::RawInput::default(), |ctx| a.library_manager_window(ctx));
+        assert!(a.library_manager.is_none());
     }
 
     #[test]
@@ -14011,6 +14496,183 @@ mod menu_action_tests {
         assert_eq!(a.open.as_ref().unwrap().project.pages[0], before);
         assert!(a.ed.message.contains("Kim has this page open"), "{}", a.ed.message);
         assert!(a.ed.menu_action.is_none());
+    }
+
+    /// The status the menus and the ribbon show for `a`: (pressed, usable).
+    fn shows(app: &App, a: Action) -> (bool, bool) {
+        use chrome::Status;
+        let status = StatusView {
+            open: app.open.as_ref(),
+            ed: &app.ed,
+            prefs: &app.prefs,
+            clipboard: &app.clipboard,
+            sharing: false,
+            share_undo: false,
+            share_redo: false,
+            show_layers: app.show_layers,
+            symbol_editor: None,
+        };
+        (status.active(a), status.enabled(a))
+    }
+
+    /// View > Dockable panels shows and hides each side panel; a hidden one keeps its side and
+    /// width, and its toggle shows whether it is shown (#2034).
+    #[test]
+    fn each_side_panel_is_shown_and_hidden_from_the_view_menu() {
+        let (_tmp, mut a, _) = app();
+        for (act, pane) in [
+            (Action::PanePages, dock::Pane::Pages),
+            (Action::PanePanels, dock::Pane::Panels),
+            (Action::PaneDevices, dock::Pane::Devices),
+            (Action::PaneSymbols, dock::Pane::Symbols),
+            (Action::PaneProperties, dock::Pane::Properties),
+            (Action::PaneComments, dock::Pane::Comments),
+        ] {
+            let before = *a.prefs.dock.pane(pane);
+            assert!(before.shown);
+            assert_eq!(shows(&a, act), (true, true), "{act:?}");
+            a.run(act);
+            assert!(!a.prefs.dock.pane(pane).shown, "{act:?}");
+            assert!(!a.prefs.dock.column(before.side).contains(&pane), "{act:?}");
+            assert_eq!(shows(&a, act), (false, true), "{act:?}");
+            a.run(act);
+            assert_eq!(*a.prefs.dock.pane(pane), before, "{act:?} keeps its side and width");
+        }
+        // The layer list and the assistant are toggled there too.
+        a.run(Action::Layers);
+        a.run(Action::Assistant);
+        assert!(a.show_layers && a.prefs.show_layers && a.prefs.show_assistant);
+    }
+
+    /// A panel header's menu moves a panel to the other side or hides it; the assistant moves
+    /// from its own (#2034).
+    #[test]
+    fn a_panel_header_moves_a_panel_to_the_other_side() {
+        let (_tmp, mut a, _) = app();
+        let before = a.dock_gen;
+        a.apply_dock_cmd(dock::DockCmd::MoveTo(dock::Pane::Symbols, dock::Side::Left));
+        assert_eq!(a.prefs.dock.symbols.side, dock::Side::Left);
+        assert!(a.prefs.dock.column(dock::Side::Left).contains(&dock::Pane::Symbols));
+        assert_ne!(a.dock_gen, before, "the columns open at their kept widths");
+        a.apply_dock_cmd(dock::DockCmd::Hide(dock::Pane::Pages));
+        assert!(!a.prefs.dock.pages.shown);
+        a.apply_dock_cmd(dock::DockCmd::MoveAssistant(dock::Side::Left));
+        assert_eq!(a.prefs.dock.assistant_side, dock::Side::Left);
+    }
+
+    /// Save panel layout keeps the layout, Restore brings it back and Reset goes back to the
+    /// built-in one (#2034).
+    #[test]
+    fn the_panel_layout_is_saved_restored_and_reset() {
+        let (_tmp, mut a, _) = app();
+        // Nothing saved yet: Restore is greyed out and changes nothing.
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, false));
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.dock, dock::Dock::default());
+        // A layout of one's own, saved.
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneDevices);
+        a.run(Action::Layers);
+        a.run(Action::SavePanelLayout);
+        let saved = a.prefs.panel_layout();
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, true));
+        // Reset: the built-in layout, the saved one is still kept.
+        let before = a.dock_gen;
+        a.run(Action::ResetPanelLayout);
+        assert_eq!(a.prefs.panel_layout(), dock::PanelLayout::default());
+        assert!(!a.show_layers, "the layer list closes with the built-in layout");
+        assert_ne!(a.dock_gen, before);
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        // Restore: the saved one is back, widths and all.
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.panel_layout(), saved);
+        assert_eq!(a.prefs.dock.properties.side, dock::Side::Left);
+        assert_eq!(a.prefs.dock.column_width(dock::Side::Left), Some(333.0));
+        assert!(!a.prefs.dock.devices.shown);
+        assert!(a.show_layers);
+    }
+
+    /// Picking a comment, adding one or selecting an item while the Properties panel is hidden
+    /// shows that panel again, on its side and at its width, so the pick is not lost (#2034).
+    #[test]
+    fn a_pick_shows_the_hidden_properties_panel_again() {
+        let (_tmp, mut a, id) = app();
+        a.ed.selection.clear();
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneProperties);
+        let hidden = a.prefs.dock.properties;
+        assert!(!hidden.shown);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "nothing picked: stays hidden");
+        // A comment picked in the Comments panel, or one just added.
+        a.ed.comment = Some("C1".into());
+        a.show_hidden_editor();
+        let shown = a.prefs.dock.properties;
+        assert!(shown.shown);
+        assert_eq!((shown.side, shown.width), (hidden.side, hidden.width));
+        assert!(a.ed.message.contains("Properties"), "{}", a.ed.message);
+        // Hidden again with the same comment picked: it stays hidden.
+        a.run(Action::PaneProperties);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown);
+        // A symbol selected on the sheet.
+        a.ed.comment = None;
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "a pick taken away shows nothing");
+        a.ed.selection = vec![Selection::Symbol(id)];
+        a.show_hidden_editor();
+        assert!(a.prefs.dock.properties.shown);
+    }
+
+    /// One frame of the side panels in a window `width` points wide; returns the width the
+    /// canvas is left.
+    fn dock_frame(a: &mut App, ctx: &egui::Context, width: f32) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0))),
+            ..Default::default()
+        };
+        let mut canvas = 0.0;
+        let _ = ctx.run(input, |ctx| {
+            let plan = a.dock_plan(ctx);
+            a.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
+            let mut actions = Vec::new();
+            a.dock_columns(ctx, &plan, &mut actions);
+            canvas = ctx.available_rect().width();
+        });
+        canvas
+    }
+
+    /// A narrow window leaves the canvas room by narrowing or leaving out columns for the
+    /// frame, and never keeps the narrowed widths: a wide window draws them as kept (#2034).
+    #[test]
+    fn a_narrow_window_leaves_the_canvas_room_and_keeps_the_widths() {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        a.prefs.show_assistant = true;
+        let kept = a.prefs.dock;
+        for _ in 0..3 {
+            assert!(dock_frame(&mut a, &ctx, 1600.0) > 600.0);
+        }
+        for width in [1000.0, 800.0, 640.0, 500.0] {
+            for _ in 0..3 {
+                let canvas = dock_frame(&mut a, &ctx, width);
+                assert!(canvas >= dock::MIN_CANVAS - 1.0, "{width}: canvas {canvas}");
+            }
+            assert_eq!(a.prefs.dock, kept, "{width}: the kept widths stay");
+        }
+        // Wide again: the columns are back at their kept widths.
+        let canvas = dock_frame(&mut a, &ctx, 1600.0);
+        let _ = dock_frame(&mut a, &ctx, 1600.0);
+        assert_eq!(a.prefs.dock, kept);
+        let want = 1600.0 - kept.assistant_width - dock::LEFT_WIDTH - dock::RIGHT_WIDTH;
+        assert!(
+            (canvas - want).abs() < 2.0,
+            "{canvas}: the columns take their kept room again"
+        );
     }
 }
 

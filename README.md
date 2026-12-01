@@ -199,6 +199,7 @@ gives the details.
 - [docs/app-shortcuts.md](docs/app-shortcuts.md): every key and mouse gesture in the desktop app
 - [docs/app-window.md](docs/app-window.md): the desktop app's window: toolbar, ribbon, panels and status bar
 - [docs/app-menus.md](docs/app-menus.md): every menu and right-click menu of the desktop app
+- [docs/library-manager.md](docs/library-manager.md): the Library manager window: library sources and symbols
 - [docs/preferences.md](docs/preferences.md): the app preferences file
 - [docs/troubleshooting.md](docs/troubleshooting.md): common problems and what to do
 - [docs/assistant.md](docs/assistant.md): the assistant
