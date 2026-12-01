@@ -7,6 +7,10 @@
 //! - **Symbols**: every symbol of every source and the project's own copies, grouped by
 //!   category and searchable; a project copy can be renamed, moved to another category or
 //!   deleted (when no page uses it), and any symbol opened in the symbol editor.
+//! - **Manufacturer parts**: every part of every source and the project's own copies, grouped
+//!   by maker or by category and searchable; a part can be made in the project, a project copy
+//!   edited or deleted (when no device uses it), and a footprint drawing or 3D model attached
+//!   as the panel layout attaches them.
 //!
 //! Every change is one undo step of the project and is saved with it.
 
@@ -28,6 +32,7 @@ pub enum Tab {
     #[default]
     Sources,
     Symbols,
+    Parts,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -157,6 +162,215 @@ pub fn grouped<'a>(rows: &'a [SymbolRow], query: &str) -> Vec<(String, Vec<&'a S
         .collect()
 }
 
+/// Why a library source's part cannot be edited here, shown on the parts tab.
+pub const PARTS_READ_ONLY_NOTE: &str = "Save changes and Delete change the project's own copies only; New part makes one. A library source's part files are not written from here, except by Attach footprint drawing and Attach 3D model, which store the file with the part in its library as the panel layout does.";
+
+/// How the parts tab groups its list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartGroup {
+    #[default]
+    Maker,
+    Category,
+}
+
+/// The name shown for parts without a maker.
+pub const NO_MAKER: &str = "(no maker)";
+
+/// One part in the parts tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartRow {
+    pub part: wc_core::Part,
+    /// Its `Category` property, else the category of the symbol it is drawn with.
+    pub category: String,
+    pub origin: Origin,
+    /// The earlier source (or the project's copy) that wins for this id, when it is not this.
+    pub hidden_by: Option<String>,
+}
+
+impl PartRow {
+    /// Whether every word of `query` is in the id, maker, order number, description or a
+    /// property's name or value (ignoring case); an empty query matches everything.
+    pub fn matches(&self, query: &str) -> bool {
+        let p = &self.part;
+        let mut hay = format!("{} {} {} {}", p.id, p.manufacturer, p.order_number, p.description);
+        for (k, v) in &p.properties {
+            hay.push_str(&format!(" {k} {v}"));
+        }
+        let hay = hay.to_lowercase();
+        query.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+    }
+}
+
+/// The category a part is listed under: its `Category` property (in any letter case), else
+/// the category of its symbol in `symbol_categories`.
+fn part_category(p: &wc_core::Part, symbol_categories: &BTreeMap<String, String>) -> String {
+    p.properties
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("category"))
+        .map(|(_, v)| v.trim().to_owned())
+        .or_else(|| p.symbol.as_ref().and_then(|s| symbol_categories.get(s).cloned()))
+        .unwrap_or_default()
+}
+
+/// The parts of the project's own copies, then of each library source in order. An id an
+/// earlier entry also has is marked as hidden by it. `symbols` gives the parts' categories.
+pub fn part_rows(open: &Open, symbols: &[SymbolRow]) -> (Vec<PartRow>, Option<String>) {
+    let mut cats: BTreeMap<String, String> = BTreeMap::new();
+    for s in symbols.iter().filter(|s| s.hidden_by.is_none()) {
+        cats.insert(s.id.clone(), s.category.clone());
+    }
+    let row = |p: wc_core::Part, origin: Origin| PartRow {
+        category: part_category(&p, &cats),
+        part: p,
+        origin,
+        hidden_by: None,
+    };
+    let mut rows = Vec::new();
+    for id in open.project.lock.parts.keys() {
+        let copy = match open.parts.get(id) {
+            Some(p) => Some(p.clone()),
+            None => wc_core::store::read_vendored_part(&open.dir, id).ok(),
+        };
+        if let Some(p) = copy {
+            rows.push(row(p, Origin::Project));
+        }
+    }
+    let mut problem = None;
+    match wc_library::Library::open(&open.dir, &open.project) {
+        Ok(lib) => {
+            for source in &lib.sources {
+                for id in source.list(ItemKind::Part) {
+                    if let Ok(p) = lib.part_in(&source.name, &id) {
+                        rows.push(row(p, Origin::Source(source.name.clone())));
+                    }
+                }
+            }
+        }
+        Err(e) => problem = Some(format!("The library sources could not be read: {e}")),
+    }
+    let mut first: BTreeMap<String, String> = BTreeMap::new();
+    for r in &mut rows {
+        let winner = match &r.origin {
+            Origin::Project => "the project's copy".to_owned(),
+            Origin::Source(s) => format!("library {s}"),
+        };
+        match first.get(&r.part.id) {
+            Some(w) => r.hidden_by = Some(w.clone()),
+            None => {
+                first.insert(r.part.id.clone(), winner);
+            }
+        }
+    }
+    (rows, problem)
+}
+
+/// The part rows matching `query`, by maker or by category (sorted, ignoring case), each in
+/// order number order.
+pub fn grouped_parts<'a>(rows: &'a [PartRow], query: &str, by: PartGroup) -> Vec<(String, Vec<&'a PartRow>)> {
+    let mut groups: BTreeMap<(String, String), Vec<&PartRow>> = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.matches(query)) {
+        let (name, none) = match by {
+            PartGroup::Maker => (row.part.manufacturer.trim(), NO_MAKER),
+            PartGroup::Category => (row.category.as_str(), NO_CATEGORY),
+        };
+        let name = if name.is_empty() {
+            none.to_owned()
+        } else {
+            name.to_owned()
+        };
+        groups.entry((name.to_lowercase(), name)).or_default().push(row);
+    }
+    groups
+        .into_iter()
+        .map(|((_, name), mut list)| {
+            list.sort_by(|a, b| {
+                (&a.part.order_number, &a.part.id, &a.origin).cmp(&(&b.part.order_number, &b.part.id, &b.origin))
+            });
+            (name, list)
+        })
+        .collect()
+}
+
+/// Whether a part has a footprint drawing and a 3D model, as the parts tab shows it, so
+/// Attach is known to add or to replace.
+pub fn drawings_line(p: &wc_core::Part) -> String {
+    let len = wc_core::geom::format_length;
+    let footprint = match &p.footprint {
+        Some(f) => format!("{} x {} mm", len(f.width), len(f.height)),
+        None => "none".to_owned(),
+    };
+    let model = match &p.model {
+        Some(m) => format!("{} x {} x {} mm", len(m.width), len(m.height), len(m.depth)),
+        None => "none".to_owned(),
+    };
+    format!("Footprint drawing: {footprint}. 3D model: {model}.")
+}
+
+/// A part's properties as the form shows them: one `Name = value` a line.
+pub fn properties_text(p: &BTreeMap<String, String>) -> String {
+    p.iter().map(|(k, v)| format!("{k} = {v}\n")).collect()
+}
+
+/// The properties typed in the form, one `Name = value` a line (empty lines are skipped).
+pub fn parse_properties(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match line.split_once('=') {
+            Some((k, v)) if !k.trim().is_empty() => {
+                out.insert(k.trim().to_owned(), v.trim().to_owned());
+            }
+            _ => {
+                return Err(format!(
+                    "Property line {} is not \"Name = value\": {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The fields of the parts tab's form.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PartForm {
+    pub manufacturer: String,
+    pub order_number: String,
+    pub description: String,
+    pub symbol: String,
+    /// One `Name = value` a line.
+    pub properties: String,
+}
+
+impl PartForm {
+    /// The form filled from `p`.
+    pub fn of(p: &wc_core::Part) -> Self {
+        PartForm {
+            manufacturer: p.manufacturer.clone(),
+            order_number: p.order_number.clone(),
+            description: p.description.clone(),
+            symbol: p.symbol.clone().unwrap_or_default(),
+            properties: properties_text(&p.properties),
+        }
+    }
+
+    /// The part the form describes (its id is left empty).
+    pub fn part(&self) -> Result<wc_core::Part, String> {
+        let symbol = self.symbol.trim();
+        Ok(wc_core::Part {
+            manufacturer: self.manufacturer.trim().to_owned(),
+            order_number: self.order_number.trim().to_owned(),
+            description: self.description.trim().to_owned(),
+            symbol: (!symbol.is_empty()).then(|| symbol.to_owned()),
+            properties: parse_properties(&self.properties)?,
+            ..wc_core::Part::default()
+        })
+    }
+}
+
 /// Add a library source after the others, as one undo step: checked as `lib add` checks it,
 /// and the form's location must not be empty.
 pub fn add_source(open: &mut Open, source: LibrarySource) -> Result<(), String> {
@@ -211,6 +425,9 @@ pub enum Outcome {
         symbol: Box<Symbol>,
         source: String,
     },
+    /// Attach a footprint drawing or 3D model to this part, as the panel layout does: the app
+    /// asks for the file.
+    Attach(crate::panels::Attach, String),
 }
 
 /// The window's state.
@@ -241,6 +458,18 @@ pub struct LibraryManager {
     /// The id and category typed for the picked project copy.
     pub rename: String,
     pub category: String,
+    /// The parts tab's search text and grouping.
+    pub part_query: String,
+    pub part_group: PartGroup,
+    /// The parts listed, and the project and library versions they were read for.
+    part_rows: Vec<PartRow>,
+    part_rows_problem: Option<String>,
+    part_rows_for: Option<(u64, u64)>,
+    /// The part picked in the list, or `None` with [`LibraryManager::new_part`] for a new one.
+    pub picked_part: Option<(Origin, String)>,
+    /// The form describes a new part, not the picked one.
+    pub new_part: bool,
+    pub part_form: PartForm,
 }
 
 impl LibraryManager {
@@ -263,6 +492,17 @@ impl LibraryManager {
         &self.rows
     }
 
+    /// The parts listed, read again when the project or its library changed.
+    pub fn part_rows(&mut self, open: &Open) -> &[PartRow] {
+        let now = (open.revision(), open.library_load());
+        if self.part_rows_for != Some(now) {
+            self.rows(open);
+            (self.part_rows, self.part_rows_problem) = part_rows(open, &self.rows);
+            self.part_rows_for = Some(now);
+        }
+        &self.part_rows
+    }
+
     /// Show the window; returns false once it is closed, and what it asks of the app.
     pub fn show(&mut self, ctx: &egui::Context, open: &mut Open) -> (bool, Outcome) {
         let mut keep = true;
@@ -277,11 +517,13 @@ impl LibraryManager {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Sources, "Library sources");
                     ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
+                    ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
                 });
                 ui.separator();
                 match self.tab {
                     Tab::Sources => self.sources_tab(ui, open),
                     Tab::Symbols => out = self.symbols_tab(ui, open),
+                    Tab::Parts => out = self.parts_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -684,6 +926,245 @@ pub enum Change {
     Delete,
 }
 
+/// A change made on the parts tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartChange {
+    /// Make the part the form describes in the project.
+    Create,
+    /// Give the picked project copy the form's fields.
+    Save,
+    /// Delete the picked project copy.
+    Delete,
+}
+
+impl LibraryManager {
+    fn parts_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(PARTS_READ_ONLY_NOTE).color(theme.faint));
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.part_query)
+                    .hint_text("maker, order number, description or property")
+                    .desired_width(260.0),
+            );
+            ui.label("Group by");
+            ui.selectable_value(&mut self.part_group, PartGroup::Maker, "Maker");
+            ui.selectable_value(&mut self.part_group, PartGroup::Category, "Category");
+            if ui
+                .button("New part")
+                .on_hover_text("Make a part of the project's own: fill in the form below, then Create")
+                .clicked()
+            {
+                self.start_new_part();
+            }
+        });
+        self.part_rows(open);
+        if let Some(p) = &self.part_rows_problem {
+            ui.label(RichText::new(p).color(theme.error));
+        }
+        let mut picked = None;
+        let groups = grouped_parts(&self.part_rows, &self.part_query, self.part_group);
+        if groups.is_empty() {
+            ui.label(RichText::new("No parts match.").color(theme.faint));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("library manager parts")
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let searching = !self.part_query.trim().is_empty();
+                for (group, rows) in &groups {
+                    egui::CollapsingHeader::new(format!("{group} ({})", rows.len()))
+                        .id_salt(("parts", group))
+                        .open(searching.then_some(true))
+                        .show(ui, |ui| {
+                            for row in rows {
+                                let p = &row.part;
+                                let key = (row.origin.clone(), p.id.clone());
+                                let mut text =
+                                    format!("{}  {}  [{}]", p.order_number, p.description, row.origin.label());
+                                if let Some(w) = &row.hidden_by {
+                                    text.push_str(&format!("  (not used: {w} wins)"));
+                                }
+                                let on = !self.new_part && self.picked_part.as_ref() == Some(&key);
+                                if ui.selectable_label(on, text).on_hover_text(&p.id).clicked() {
+                                    picked = Some(key);
+                                }
+                            }
+                        });
+                }
+            });
+        if let Some(p) = picked {
+            self.pick_part(p);
+        }
+        ui.separator();
+        self.part_form_ui(ui, open)
+    }
+
+    /// Empty the form for a new part.
+    pub fn start_new_part(&mut self) {
+        self.new_part = true;
+        self.part_form = PartForm::default();
+    }
+
+    /// Pick a part in the list: its fields fill the form.
+    pub fn pick_part(&mut self, key: (Origin, String)) {
+        if let Some(row) = self
+            .part_rows
+            .iter()
+            .find(|r| (&r.origin, &r.part.id) == (&key.0, &key.1))
+        {
+            self.part_form = PartForm::of(&row.part);
+        }
+        self.new_part = false;
+        self.picked_part = Some(key);
+    }
+
+    fn part_form_ui(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let faint = Theme::of(ui.ctx()).faint;
+        let picked = self.picked_part.clone().filter(|_| !self.new_part);
+        if picked.is_none() && !self.new_part {
+            ui.label(RichText::new("Pick a part to edit it or attach its drawings, or make a New part.").color(faint));
+            return Outcome::None;
+        }
+        let mut out = Outcome::None;
+        let own = self.new_part || picked.as_ref().is_some_and(|(o, _)| *o == Origin::Project);
+        match &picked {
+            Some((origin, id)) => {
+                ui.label(RichText::new(format!("{id} ({})", origin.label())).strong());
+                if let Some(row) = self.part_rows.iter().find(|r| (&r.origin, &r.part.id) == (origin, id)) {
+                    ui.label(RichText::new(drawings_line(&row.part)).color(faint));
+                }
+            }
+            None => {
+                let id = wc_core::Part::make_id(&self.part_form.manufacturer, &self.part_form.order_number);
+                ui.label(RichText::new(format!("New part {id}")).strong());
+            }
+        }
+        ui.add_enabled_ui(own, |ui| {
+            egui::Grid::new("library manager part")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (label, field) in [
+                        ("Maker", &mut self.part_form.manufacturer),
+                        ("Order number", &mut self.part_form.order_number),
+                        ("Description", &mut self.part_form.description),
+                        ("Symbol", &mut self.part_form.symbol),
+                    ] {
+                        ui.label(label);
+                        ui.add(egui::TextEdit::singleline(field).desired_width(300.0));
+                        ui.end_row();
+                    }
+                    ui.label("Properties");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.part_form.properties)
+                            .hint_text("Name = value, one a line")
+                            .desired_rows(4)
+                            .desired_width(300.0),
+                    );
+                    ui.end_row();
+                });
+        });
+        ui.horizontal(|ui| match &picked {
+            None => {
+                if ui
+                    .button("Create")
+                    .on_hover_text("Make this part in the project; its id is made from the maker and order number")
+                    .clicked()
+                {
+                    self.apply_part(open, PartChange::Create);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.new_part = false;
+                }
+            }
+            Some((_, id)) => {
+                if own {
+                    if ui
+                        .button("Save changes")
+                        .on_hover_text("Give the project's copy these fields")
+                        .clicked()
+                    {
+                        self.apply_part(open, PartChange::Save);
+                    }
+                    if ui
+                        .button("Delete")
+                        .on_hover_text("Delete the project's copy; refused while a device uses it")
+                        .clicked()
+                    {
+                        self.apply_part(open, PartChange::Delete);
+                    }
+                }
+                if ui
+                    .button("Attach footprint drawing")
+                    .on_hover_text("Store the maker's DXF outline with the part in its library, as the panel layout does")
+                    .clicked()
+                {
+                    out = self.attach(crate::panels::Attach::Footprint, id);
+                }
+                if ui
+                    .button("Attach 3D model")
+                    .on_hover_text("Store the size of the maker's STEP model with the part in its library, as the panel layout does")
+                    .clicked()
+                {
+                    out = self.attach(crate::panels::Attach::Model, id);
+                }
+            }
+        });
+        if let Some((Origin::Source(_), _)) = &picked {
+            ui.label(
+                RichText::new("This is a library source's part: it is changed in its library, not here.").color(faint),
+            );
+        }
+        out
+    }
+
+    /// Ask the app for the file to attach to part `id` as `kind` (refused in a shared session).
+    pub fn attach(&mut self, kind: crate::panels::Attach, id: &str) -> Outcome {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return Outcome::None;
+        }
+        Outcome::Attach(kind, id.to_owned())
+    }
+
+    /// Make, save or delete a part as the form and the picked part say; the outcome shows as
+    /// the message.
+    pub fn apply_part(&mut self, open: &mut Open, change: PartChange) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let picked = self.picked_part.clone().filter(|_| !self.new_part);
+        let result = match (change, picked) {
+            (PartChange::Create, _) => self.part_form.part().and_then(|p| open.create_part_copy(p)).map(|id| {
+                self.new_part = false;
+                self.picked_part = Some((Origin::Project, id.clone()));
+                format!("Made part {id} in the project; Undo takes it back.")
+            }),
+            (_, None) => Err("Pick a part first.".to_owned()),
+            (_, Some((Origin::Source(source), id))) => Err(format!(
+                "Part {id} is library {source}'s: the project has no copy of it to change here."
+            )),
+            (PartChange::Save, Some((Origin::Project, id))) => self
+                .part_form
+                .part()
+                .and_then(|p| open.edit_part_copy(&id, &p))
+                .map(|()| format!("Saved part {id}.")),
+            (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
+                self.picked_part = None;
+                format!("Deleted the project's copy of part {id}; Undo brings it back.")
+            }),
+        };
+        self.message = match result {
+            Ok(m) => m,
+            Err(e) => e,
+        };
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -1041,6 +1522,247 @@ mod tests {
         assert_eq!((symbol.id.as_str(), source.as_str()), ("wc.coil", "starter"));
         assert!(matches!(m.edit(&o, &Origin::Project, "nothing"), Outcome::None));
         assert!(m.message.contains("could not be opened"), "{}", m.message);
+        Ok(())
+    }
+
+    const CONTACTOR: &str = "example.ex-ct-9-24dc";
+
+    #[test]
+    fn parts_are_grouped_by_maker_and_category_and_searched() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        let rows = m.part_rows(&o).to_vec();
+        let Some(ct) = rows.iter().find(|r| r.part.id == CONTACTOR) else {
+            unreachable!("the starter library has {CONTACTOR}: {rows:?}")
+        };
+        assert_eq!(ct.origin, Origin::Source("starter".into()));
+        // No Category property: the category of the symbol it is drawn with.
+        let coil = m
+            .rows(&o)
+            .iter()
+            .find(|r| r.id == "wc.coil")
+            .map(|r| r.category.clone());
+        assert_eq!(Some(ct.category.clone()), coil);
+        let by_maker = grouped_parts(&rows, "", PartGroup::Maker);
+        assert!(
+            by_maker
+                .iter()
+                .any(|(g, list)| g == "Example" && list.iter().any(|r| r.part.id == CONTACTOR))
+        );
+        let by_cat = grouped_parts(&rows, "", PartGroup::Category);
+        let cats: Vec<&str> = by_cat.iter().map(|(c, _)| c.as_str()).collect();
+        let mut sorted = cats.clone();
+        sorted.sort_by_key(|c| c.to_lowercase());
+        assert_eq!(cats, sorted);
+        // Search finds a property's value, the order number and the maker.
+        for q in ["24 v dc", "EX-CT-9", "example contactor"] {
+            let found = grouped_parts(&rows, q, PartGroup::Maker);
+            assert!(
+                found.iter().any(|(_, l)| l.iter().any(|r| r.part.id == CONTACTOR)),
+                "{q}"
+            );
+        }
+        assert!(grouped_parts(&rows, "no-such-part-anywhere", PartGroup::Maker).is_empty());
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        m.tab = Tab::Parts;
+        m.part_query = "EX-CT-9-24DC".into();
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == PARTS_READ_ONLY_NOTE), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .any(|t| t.starts_with("EX-CT-9-24DC") && t.contains("[library starter]")),
+            "{shown:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_is_made_edited_and_deleted_in_the_project_as_undo_steps() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form = PartForm {
+            manufacturer: "Acme".into(),
+            order_number: "R-1".into(),
+            description: "Relay".into(),
+            symbol: "wc.coil".into(),
+            properties: "Coil voltage = 24 V\n\nCategory = Relays\n".into(),
+        };
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part acme.r-1"), "{}", m.message);
+        let pin = o.project.lock.parts.get("acme.r-1").cloned();
+        let Some(pin) = pin else { unreachable!("pinned") };
+        assert_eq!(pin.source, crate::state::OWN_PART_SOURCE);
+        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(file.hash(), pin.hash);
+        assert_eq!(file.properties.get("Coil voltage").map(String::as_str), Some("24 V"));
+        assert_eq!(file.symbol.as_deref(), Some("wc.coil"));
+        // Listed as the project's copy under its Category, and offered in the part picker.
+        let rows = m.part_rows(&o).to_vec();
+        assert!(
+            rows.iter()
+                .any(|r| r.part.id == "acme.r-1" && r.origin == Origin::Project && r.category == "Relays")
+        );
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-1"));
+
+        // The same id in another letter case, a library's part, and no order number: refused.
+        m.start_new_part();
+        m.part_form.manufacturer = "ACME".into();
+        m.part_form.order_number = "r-1".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("already has a part acme.r-1"), "{}", m.message);
+        m.part_form.manufacturer = "Example".into();
+        m.part_form.order_number = "EX-CT-9-24DC".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("Library starter has a part"), "{}", m.message);
+        m.part_form.order_number.clear();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("needs a maker and an order number"), "{}", m.message);
+        m.part_form.order_number = "X".into();
+        m.part_form.properties = "no equals sign".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("Property line 1"), "{}", m.message);
+
+        // Edited: the file and the pin follow; Undo writes the old version back.
+        m.pick_part((Origin::Project, "acme.r-1".into()));
+        assert_eq!(m.part_form.description, "Relay");
+        m.part_form.description = "Relay 24 V".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, "Saved part acme.r-1.");
+        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
+        o.undo();
+        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(file.description, "Relay");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
+        o.redo();
+
+        // Used by a device: not deleted, and the device is named.
+        let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
+        o.set_device_part(&k1, Some("acme.r-1"))?;
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.contains("not deleted: it is used by -K1"), "{}", m.message);
+        assert!(o.project.lock.parts.contains_key("acme.r-1"));
+        o.set_device_part(&k1, None)?;
+
+        // Unused: deleted; the file stays until the save, Undo brings the pin back.
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        assert!(!o.project.lock.parts.contains_key("acme.r-1"));
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_ok(),
+            "kept until saved"
+        );
+        o.undo();
+        assert!(o.project.lock.parts.contains_key("acme.r-1"));
+        o.redo();
+        o.save()?;
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_err());
+        // Undo after the save writes the copy back from the version kept.
+        o.undo();
+        let back = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(back.hash())
+        );
+        assert_eq!(back.description, "Relay 24 V");
+        Ok(())
+    }
+
+    #[test]
+    fn an_undone_new_part_leaves_the_picker_and_its_file_goes_with_the_save() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-2".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-2"));
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_ok(),
+            "pinned: kept"
+        );
+        o.undo();
+        assert!(!o.project.lock.parts.contains_key("acme.r-2"));
+        assert!(
+            !o.part_library.iter().any(|(id, _)| id == "acme.r-2"),
+            "{:?}",
+            o.part_library
+        );
+        o.save()?;
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_err());
+        // Redo writes it back from the version kept.
+        o.redo();
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_ok());
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-2"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_form_says_whether_a_part_has_a_footprint_and_a_model() {
+        let mut p = wc_core::Part::default();
+        assert_eq!(drawings_line(&p), "Footprint drawing: none. 3D model: none.");
+        p.model = Some(wc_core::part::ModelSize {
+            width: 45.0,
+            height: 85.0,
+            depth: 80.0,
+        });
+        assert!(
+            drawings_line(&p).contains("3D model: 45 x 85 x 80 mm"),
+            "{}",
+            drawings_line(&p)
+        );
+    }
+
+    #[test]
+    fn a_library_part_is_not_changed_and_nothing_changes_in_a_shared_session() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.part_rows(&o);
+        m.pick_part((Origin::Source("starter".into()), CONTACTOR.into()));
+        assert_eq!(m.part_form.order_number, "EX-CT-9-24DC");
+        let steps = o.undo_steps();
+        m.part_form.description = "changed".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert!(m.message.contains("no copy of it"), "{}", m.message);
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.contains("no copy of it"), "{}", m.message);
+        // Nor through the project: it has no copy of it.
+        assert!(o.edit_part_copy(CONTACTOR, &wc_core::Part::default()).is_err());
+        // The panel layout's attach is asked for, for any part.
+        let Outcome::Attach(kind, id) = m.attach(crate::panels::Attach::Footprint, CONTACTOR) else {
+            unreachable!("attach asked for")
+        };
+        assert_eq!((kind, id.as_str()), (crate::panels::Attach::Footprint, CONTACTOR));
+
+        m.shared = true;
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-1".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert!(matches!(
+            m.attach(crate::panels::Attach::Model, CONTACTOR),
+            Outcome::None
+        ));
+        assert!(o.project.lock.parts.is_empty());
+        assert_eq!(o.undo_steps(), steps);
+        let lib = wc_library::Library::open(&o.dir, &o.project).map_err(|e| e.to_string())?;
+        assert_ne!(
+            lib.part(CONTACTOR).map(|(p, _)| p.description).ok().as_deref(),
+            Some("changed")
+        );
         Ok(())
     }
 }
