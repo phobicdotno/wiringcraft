@@ -25,6 +25,11 @@ while a text field has the keyboard, so typing an S in a field does not start th
 | Ctrl+F | Find and replace |
 | Ctrl+J | Show or hide the assistant |
 
+While the symbol editor has changes not saved to the library, Ctrl+W and Ctrl+Q (and Open, New
+project and opening a recent project) do not ask about them: they stop with a message, and the
+project stays open. Save the symbol to the library, or close the symbol editor to drop the
+changes, then close the project or exit.
+
 The projects opened lately are under File > Recent projects and in the ribbon's Recent projects
 list on the Start tab, the same list the start screen shows.
 

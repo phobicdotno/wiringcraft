@@ -1979,9 +1979,21 @@ impl App {
         }
         if self.unsaved() {
             self.ask_unsaved(Leave::CloseProject);
-        } else {
+        } else if !self.held_by_dialog(Leave::CloseProject.not_done()) {
             self.close_project();
         }
+    }
+
+    /// True, with a message saying why `what` stops, while the open dialog holds work of its
+    /// own not applied yet ([`App::dialog_holds_work`]): leaving the project would drop it with
+    /// the dialog. As the window's close button ([`App::close_or_ask`]), for a project with
+    /// nothing unsaved too.
+    fn held_by_dialog(&mut self, what: &str) -> bool {
+        if !self.dialog_holds_work() {
+            return false;
+        }
+        self.ed.message = format!("{what}: finish or close the open dialog first.");
+        true
     }
 
     /// Close the open project, dropping it as it is, and show the start screen. Everything
@@ -7577,6 +7589,13 @@ impl eframe::App for App {
         }
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
+        // An Exit waiting for the typed value wins: opening the project would drop it.
+        if self.chrome.open_recent.is_some()
+            && (self.after_typed.contains(&Action::Exit) || self.closing != Closing::No)
+        {
+            self.chrome.open_recent = None;
+            self.ed.message = "The project was not opened: WiringCraft is closing.".into();
+        }
         if let Some(d) = self.chrome.open_recent.take() {
             let mut prefs = std::mem::take(&mut self.prefs);
             self.open_dir(&d, &mut prefs);
@@ -11963,6 +11982,54 @@ mod nudge_tests {
         app.dialog = Some(Dialog::Message("Note".into()));
         let sent = app_frame(&mut app, &ctx, Vec::new(), true);
         assert!(!sent.contains(&CancelClose));
+    }
+
+    /// Close project on a project with nothing unsaved stops, as the window's close button
+    /// does, while a dialog holds work of its own (Project properties with a name typed): the
+    /// dialog and its work stay (#2029). Opening another project closes the old project's
+    /// forms on purpose (`opening_another_project_closes_the_forms_of_the_old_one`).
+    #[test]
+    fn close_project_waits_for_a_dialog_that_holds_work() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        app.open.as_mut().unwrap().save().unwrap();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        app.run(Action::ProjectProps);
+        assert!(matches!(app.dialog, Some(Dialog::ProjectProps { .. })));
+        let held = |app: &App| {
+            app.open.as_ref().is_some_and(|o| o.dir == dir)
+                && matches!(app.dialog, Some(Dialog::ProjectProps { .. }))
+                && app.ed.message.contains("finish or close the open dialog first")
+        };
+        app.run(Action::CloseProject);
+        assert!(held(&app), "Close project: {}", app.ed.message);
+        // A message box holds nothing: the project closes.
+        app.dialog = Some(Dialog::Message("Note".into()));
+        app.run(Action::CloseProject);
+        assert!(app.open.is_none(), "closed");
+    }
+
+    /// An Exit waiting a frame for a typed value is not lost to a recent project picked in
+    /// that frame: the window closes and the project picked does not open (#2029).
+    #[test]
+    fn a_waiting_exit_wins_over_a_recent_project_picked_meanwhile() {
+        use egui::ViewportCommand::Close;
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        app.open.as_mut().unwrap().save().unwrap();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        app.after_typed = vec![Action::Exit];
+        app.chrome.open_recent = Some(other.dir.clone());
+        let sent = app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(sent.contains(&Close), "the Exit ran: {}", app.ed.message);
+        assert!(
+            app.open.as_ref().is_some_and(|o| o.dir == dir),
+            "the other did not open"
+        );
     }
 
     /// Save as while another file dialog waits to open is refused before it applies the black
