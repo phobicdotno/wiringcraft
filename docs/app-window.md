@@ -15,7 +15,7 @@ created /tmp/x/demo
 $ wiringcraft-app /tmp/x/demo
 ```
 
-With no project open the window shows the start screen: **New project**, **Open folder…**, a
+With no project open the window shows the start screen: **New project**, **Open…** (File > Open's file dialog), a
 **Project manager** link (File > Project manager) and up to six **Recent projects** (hover one to see its full path). The status bar then says
 "No project open".
 
@@ -113,7 +113,8 @@ their groups are:
   Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
-- **Pages**: Pages (also Move page up or down, Previous and Next page), Panels (Panel layout,
+- **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename
+  folder, Previous and Next page), Panels (Panel layout,
   Door layout, Arrange devices, Copy and Delete panel layout).
 - **View**: Zoom, Show (Grid, Layers), Appearance (Layout, Dark mode), Assistant.
 - **Import**: Projects and drawings, Libraries and parts, Data (PLC addresses, WAGO articles
@@ -128,9 +129,18 @@ their groups are:
 
 - **Pages** (with a count): every page as number and title; click one to open it. Double-click
   opens its page properties, or for the cover page the cover page form. Right-click for Page
-  properties, Duplicate page, Move page up, Move page down and Delete page. A page a colleague
-  has open in a shared session is shown in italics with their name, and is read-only for you.
-  **+ Cover page** shows when the project has no cover page.
+  properties, Duplicate page, Move page up, Move page down, New folder, Move to folder, Rename
+  folder and Delete page. A page a colleague has open in a shared session is shown in italics
+  with their name, and is read-only for you. **+ Cover page** shows when the project has no
+  cover page.
+  - **Folders**: pages in a folder (book) are listed under the folder's row, which shows where
+    its first page comes; click the row to close or open it, right-click it for Rename folder.
+  - **Dragging pages**: drag a page's row onto another page to give it that page's place (and
+    folder), as that many Move page up / down steps would: the numbers stay in their places.
+    Drop it on a folder's row to put it in that folder, directly after the folder's last page.
+    Each drag is one undo step, and is refused with a message when a colleague has one of the
+    pages it renumbers open. The cover page is not dragged, put in a folder or given another
+    page's place.
 - **Panels** (only when the project has panel layouts): click one to show it on the canvas.
   Hovering shows its size and how many devices it holds. Right-click for Arrange devices and
   Delete panel layout.
