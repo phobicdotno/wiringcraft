@@ -9,6 +9,7 @@ mod applog;
 mod black_box_tool;
 mod canvas;
 mod chrome;
+mod dock;
 mod edit;
 mod feedback;
 mod find_window;
@@ -16,11 +17,13 @@ mod icons;
 mod import_symbols;
 mod imports;
 mod layers;
+mod library_manager;
 mod live_check;
 mod macro_form;
 mod panel_view;
 mod panels;
 mod prefs;
+mod project_manager;
 mod racks_form;
 mod report_layout_form;
 mod rules_form;
@@ -172,6 +175,20 @@ enum Dialog {
         error: Option<String>,
     },
     DeletePage(usize),
+    /// View > Go to page: the page number or title fragment typed, whether the field has had
+    /// the focus, and why the last try found no page.
+    GoToPage {
+        text: String,
+        focused: bool,
+        error: Option<String>,
+    },
+    /// View > Parameters: the snap step and grid spacing being edited (mm).
+    Parameters {
+        snap: f64,
+        grid: f64,
+        /// The object snap kinds being edited.
+        osnap: canvas::ObjectSnap,
+    },
     /// The project's texts with their translations, saved to `translations.toml`.
     Translations(translations_form::Form),
     /// The language to export the PDF in: an index into `langs` (the dictionary's languages,
@@ -404,14 +421,27 @@ struct App {
     symbol_editor: Option<symbol_editor::SymbolEditor>,
     /// The find and replace window, while it is open.
     find: Option<find_window::FindState>,
+    /// The project manager window, while it is open.
+    project_manager: Option<project_manager::ProjectManager>,
     /// A picker an action asked for, shown once the frame's actions have run.
     pending: Option<Pending>,
     /// The project folder open when the waiting picker was asked for: it is for that project.
     pending_for: Option<PathBuf>,
     /// The terminal strip editor, while open.
     strip_editor: Option<strip_editor::StripEditor>,
+    /// The Library manager window, while open.
+    library_manager: Option<library_manager::LibraryManager>,
+    /// The library syncs running, kept while the Library manager is closed (see
+    /// [`library_manager::Syncs`]).
+    library_syncs: library_manager::Syncs,
     /// The layer list window is open.
     show_layers: bool,
+    /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
+    /// side panels new ids, so they open at the widths kept in the preferences.
+    dock_gen: u32,
+    /// The selection and the comment the Properties panel edits, as of the last frame: a new
+    /// pick shows that panel again when it is hidden.
+    editing: (Vec<Selection>, Option<String>),
     /// The project check that runs after each edit (Check while drawing).
     live: live_check::LiveCheck,
     /// The open Project check list was opened from the live-check count in the status bar:
@@ -509,11 +539,26 @@ fn allowed_while_importing(a: Action) -> bool {
         Action::ZoomIn
             | Action::ZoomOut
             | Action::ZoomFit
+            | Action::ZoomArea
+            | Action::PanTool
             | Action::ToggleGrid
+            | Action::ToggleSnap
+            | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
             | Action::ToggleTheme
             | Action::ToggleChrome
             | Action::Layers
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::RestorePanelLayout
+            | Action::ResetPanelLayout
             | Action::RequestFunction
             | Action::ReportMissing
     )
@@ -538,6 +583,117 @@ fn import_view_control_on(a: Action, prefs: &Prefs, show_layers: bool) -> bool {
         Action::ToggleTheme => prefs.theme == theme::Mode::Dark,
         Action::Layers => show_layers,
         _ => false,
+    }
+}
+
+/// One docked column: its panels top to bottom, a line between two.
+fn dock_column(
+    ui: &mut egui::Ui,
+    column: &[dock::Pane],
+    open: &mut Open,
+    ed: &mut Editor,
+    ps: &mut panels::PanelState,
+    out: &mut Vec<Action>,
+) {
+    for (k, pane) in column.iter().enumerate() {
+        if k > 0 {
+            ui.add_space(6.0);
+            ui.separator();
+        }
+        let last = k + 1 == column.len();
+        match pane {
+            dock::Pane::Pages => panels::pages(ui, open, ed, out),
+            dock::Pane::Panels => panels::panel_list(ui, open, ed, out),
+            dock::Pane::Devices => panels::devices(ui, open, ed, out, last),
+            dock::Pane::Symbols => panels::library(ui, open, ed, ps),
+            dock::Pane::Properties => {
+                let height = if last {
+                    f32::INFINITY
+                } else {
+                    ui.available_height() * 0.6
+                };
+                egui::ScrollArea::vertical()
+                    .id_salt("properties")
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        panels::properties(ui, open, ed, ps);
+                    });
+            }
+            dock::Pane::Comments => panels::page_comments(ui, open, ed),
+        }
+    }
+}
+
+/// What the assistant and the docked columns draw this frame (#2034).
+struct DockPlan {
+    /// The panels in the left and the right column.
+    columns: [Vec<dock::Pane>; 2],
+    /// The widths of the assistant, the left and the right column this frame; `None`: not drawn.
+    widths: [Option<f32>; 3],
+    /// Each was narrowed or left out this frame to leave the canvas room.
+    squeezed: [bool; 3],
+}
+
+/// The id of a docked column or the assistant: a new layout (`generation`) opens it at its kept
+/// width; one squeezed by a narrow window has an id of its own, so its narrow width is not
+/// remembered for when the window is wide again.
+fn dock_panel_id(what: &str, side: dock::Side, generation: u32, squeezed: bool) -> egui::Id {
+    let id = egui::Id::new((what, side, generation));
+    if squeezed { id.with("squeezed") } else { id }
+}
+
+/// The side panel a View > Dockable panels toggle shows or hides.
+fn dock_pane(a: Action) -> Option<dock::Pane> {
+    Some(match a {
+        Action::PanePages => dock::Pane::Pages,
+        Action::PanePanels => dock::Pane::Panels,
+        Action::PaneDevices => dock::Pane::Devices,
+        Action::PaneSymbols => dock::Pane::Symbols,
+        Action::PaneProperties => dock::Pane::Properties,
+        Action::PaneComments => dock::Pane::Comments,
+        _ => return None,
+    })
+}
+
+/// The page View > Go to page means by `typed`: the page with that number (ignoring case),
+/// else the first page whose title holds it (ignoring case), else why there is none.
+fn find_page(pages: &[wc_core::Page], typed: &str) -> Result<usize, String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return Err("Type a page number or a part of a page title.".into());
+    }
+    let low = t.to_lowercase();
+    pages
+        .iter()
+        .position(|p| p.number.trim().eq_ignore_ascii_case(t))
+        .or_else(|| pages.iter().position(|p| p.title.to_lowercase().contains(&low)))
+        .ok_or_else(|| format!("No page has the number or a title with \u{201c}{t}\u{201d}."))
+}
+
+impl App {
+    /// View > Parameters' OK: keep the snap step and grid spacing that can be used; a value
+    /// that cannot keeps the one before.
+    fn set_parameters(&mut self, snap: f64, grid: f64) {
+        if prefs::valid_snap(snap) {
+            self.prefs.snap = snap;
+        }
+        if prefs::valid_grid(grid) {
+            self.prefs.grid = grid;
+        }
+        self.prefs.save();
+    }
+
+    /// View > Go to page: show the page `typed` names ([`find_page`]), as a click in the page
+    /// tree does, or say why not.
+    fn go_to_page(&mut self, typed: &str) -> Result<(), String> {
+        let open = self.open.as_ref().ok_or("No project is open.")?;
+        let i = find_page(&open.project.pages, typed)?;
+        // A wire started on this page cannot end on another one.
+        if self.ed.show_page(i) {
+            self.ed.wire = None;
+        }
+        Ok(())
     }
 }
 
@@ -746,13 +902,19 @@ impl chrome::Status for StatusView<'_> {
             Action::RevisionTableTool => self.ed.tool == Tool::RevisionTable,
             Action::BlackBoxTool => self.ed.tool == Tool::BlackBox,
             Action::ToggleGrid => self.prefs.show_grid,
+            Action::ToggleSnap => self.prefs.snap_on,
+            Action::ToggleOrtho => self.prefs.ortho,
+            Action::ToggleObjectSnap => self.prefs.osnap,
+            Action::ToggleLineWeights => self.prefs.line_weights,
+            Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
+            Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
             Action::ToggleAutoWire => self.prefs.auto_wire,
             Action::LiveCheck => self.prefs.live_check,
             Action::ToggleChrome => self.prefs.chrome == Chrome::Ribbon,
             Action::ToggleTheme => self.prefs.theme == theme::Mode::Dark,
             Action::Assistant => self.prefs.show_assistant,
-            _ => false,
+            a => dock_pane(a).is_some_and(|p| self.prefs.dock.pane(p).shown),
         }
     }
 
@@ -779,19 +941,34 @@ impl chrome::Status for StatusView<'_> {
             Action::NewProject
             | Action::Open
             | Action::OpenRecent
+            | Action::ProjectManager
             | Action::Exit
             | Action::OpenArchive
             | Action::ToggleChrome
             | Action::ToggleTheme
             | Action::ToggleGrid
+            | Action::ToggleSnap
+            | Action::ToggleOrtho
+            | Action::ToggleObjectSnap
+            | Action::ToggleLineWeights
+            | Action::Parameters
             | Action::Layers
             | Action::ToggleAutoWire
             | Action::LiveCheck
             | Action::Assistant
+            | Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments
+            | Action::SavePanelLayout
+            | Action::ResetPanelLayout
             | Action::ReportProblem
             | Action::RequestFunction
             | Action::ReportMissing
             | Action::JoinSession => true,
+            Action::RestorePanelLayout => self.prefs.saved_layout.is_some(),
             Action::ShareSession => has || self.sharing,
             // In a session, undo takes back this person's own changes through the host.
             Action::Undo if self.sharing => self.share_undo,
@@ -912,7 +1089,10 @@ impl App {
             || self.assistant.enter_typed
             || self.closing != Closing::No
             || matches!(self.pending, Some(Pending::Open | Pending::OpenArchive))
-            || matches!(self.dialog, Some(Dialog::Unsaved(_)));
+            || matches!(self.dialog, Some(Dialog::Unsaved(_)))
+            // A project picked to open waits for the next frame: a join now would replace the
+            // open project before the user's Open runs.
+            || self.chrome.open_recent.is_some();
         let page = self.open.as_ref().and_then(|o| match self.ed.panel {
             Some(_) => None,
             None => o.project.pages.get(self.ed.page).map(|p| p.id.clone()),
@@ -1069,10 +1249,13 @@ impl App {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             show_layers: prefs.show_layers,
             strip_editor: None,
+            library_manager: None,
+            library_syncs: Default::default(),
             live: Default::default(),
             check_follows_live: false,
             fetch: None,
@@ -1081,6 +1264,8 @@ impl App {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
         // ([`open_target`], #2054): a project.toml opens its folder; another file goes to
@@ -1282,7 +1467,13 @@ impl App {
         match p {
             Pending::Open | Pending::OpenArchive | Pending::Import(..) => {}
             Pending::Attach(kind, part) => match attach_target(kind, &part, &open.dir, &pick_open) {
-                Some(Ok(file)) => self.ed.message = kind.apply(open, &part, &file),
+                Some(Ok(file)) => {
+                    self.ed.message = kind.apply(open, &part, &file);
+                    // Asked for from the Library manager's parts tab: it says so there too.
+                    if let Some(m) = self.library_manager.as_mut() {
+                        m.message = self.ed.message.clone();
+                    }
+                }
                 Some(Err(form)) => self.dialog = Some(form),
                 None => {}
             },
@@ -2040,6 +2231,7 @@ impl App {
         self.panels.reset();
         self.find = None;
         self.strip_editor = None;
+        self.library_manager = None;
         self.ed.message = format!("Closed {}", closed.dir.display());
     }
 
@@ -2217,6 +2409,13 @@ impl App {
                 self.share.show_join();
                 return;
             }
+            Action::LibraryManager => {
+                if let Some(o) = self.open.as_ref() {
+                    self.library_manager
+                        .get_or_insert_with(|| library_manager::LibraryManager::for_project(o));
+                }
+                return;
+            }
             _ => {}
         }
         // Each would replace or close the project, and with it the symbol editor: stopped
@@ -2232,6 +2431,11 @@ impl App {
             Action::CloseProject => self.ask_close_project(),
             // As the window's close button: asks about unsaved changes first.
             Action::Exit => self.close_or_ask(),
+            Action::ProjectManager => {
+                if self.project_manager.is_none() {
+                    self.project_manager = Some(Default::default());
+                }
+            }
             Action::OpenRecent => {
                 self.ed.message =
                     "Pick a recent project under File > Recent projects, in the ribbon's list or on the start screen."
@@ -2273,6 +2477,49 @@ impl App {
                 self.prefs.show_grid = !self.prefs.show_grid;
                 self.prefs.save();
             }
+            Action::ToggleSnap => {
+                self.prefs.snap_on = !self.prefs.snap_on;
+                self.prefs.save();
+                self.ed.message = if self.prefs.snap_on {
+                    format!("Snap is on: clicks and drags snap to {} mm.", self.prefs.snap)
+                } else {
+                    "Snap is off: clicks and drags land where the pointer is.".into()
+                };
+            }
+            Action::ToggleOrtho => {
+                self.prefs.ortho = !self.prefs.ortho;
+                self.prefs.save();
+                self.ed.message = if self.prefs.ortho {
+                    "Orthomode is on: lines and other graphics go horizontal or vertical.".into()
+                } else {
+                    "Orthomode is off: lines and other graphics go at any angle.".into()
+                };
+            }
+            Action::ToggleObjectSnap => {
+                self.prefs.osnap = !self.prefs.osnap;
+                self.prefs.save();
+                self.ed.message = if self.prefs.osnap {
+                    "Object snap is on: drawing clicks catch pins and graphic points nearby.".into()
+                } else {
+                    "Object snap is off: drawing clicks follow the grid only.".into()
+                };
+            }
+            Action::ToggleLineWeights => {
+                self.prefs.line_weights = !self.prefs.line_weights;
+                self.prefs.save();
+                self.ed.message = if self.prefs.line_weights {
+                    "Line weights are shown on the canvas.".into()
+                } else {
+                    "Line weights are hidden: every line is drawn thin on the canvas (exports are not changed).".into()
+                };
+            }
+            Action::Parameters => {
+                self.dialog = Some(Dialog::Parameters {
+                    snap: self.prefs.snap,
+                    grid: self.prefs.grid,
+                    osnap: self.prefs.object_snap(),
+                });
+            }
             Action::Layers => self.set_layers_open(!self.show_layers),
             Action::ToggleAutoWire => {
                 self.prefs.auto_wire = !self.prefs.auto_wire;
@@ -2295,6 +2542,35 @@ impl App {
             Action::Assistant => {
                 self.prefs.show_assistant = !self.prefs.show_assistant;
                 self.prefs.save();
+            }
+            Action::PanePages
+            | Action::PanePanels
+            | Action::PaneDevices
+            | Action::PaneSymbols
+            | Action::PaneProperties
+            | Action::PaneComments => {
+                if let Some(p) = dock_pane(a) {
+                    let shown = !self.prefs.dock.pane(p).shown;
+                    self.set_pane_shown(p, shown);
+                }
+            }
+            Action::SavePanelLayout => {
+                self.prefs.saved_layout = Some(self.prefs.panel_layout());
+                self.prefs.save();
+                self.ed.message = "Panel layout saved: Restore panel layout brings it back.".into();
+            }
+            Action::RestorePanelLayout => match self.prefs.saved_layout {
+                Some(l) => {
+                    self.apply_panel_layout(l);
+                    self.ed.message = "The saved panel layout is back.".into();
+                }
+                None => {
+                    self.ed.message = "No panel layout is saved yet: Save panel layout keeps the one shown.".into();
+                }
+            },
+            Action::ResetPanelLayout => {
+                self.apply_panel_layout(dock::PanelLayout::default());
+                self.ed.message = "The panels are back in the built-in layout.".into();
             }
             Action::Select => {
                 self.ed.set_tool(Tool::Select);
@@ -2356,6 +2632,19 @@ impl App {
             Action::ZoomIn => self.zoom(1.25),
             Action::ZoomOut => self.zoom(0.8),
             Action::ZoomFit => self.ed.view.fit = true,
+            Action::ZoomArea | Action::PanTool => {
+                let (vt, hint) = if a == Action::ZoomArea {
+                    (
+                        canvas::ViewTool::ZoomArea,
+                        "Drag a rectangle round the part to show (Esc cancels).",
+                    )
+                } else {
+                    (canvas::ViewTool::Pan, "Drag to move the view; Esc ends panning.")
+                };
+                self.ed.view_tool = Some(vt);
+                self.ed.zoom_area = None;
+                self.ed.message = hint.into();
+            }
             // Undoing in a shared session takes back only this person's own change: the whole
             // project is not swapped, so other people's work stays.
             Action::Undo | Action::Redo if self.share.active() => {
@@ -2724,6 +3013,13 @@ impl App {
                 {
                     self.ed.wire = None;
                 }
+            }
+            Action::GoToPage => {
+                self.dialog = Some(Dialog::GoToPage {
+                    text: String::new(),
+                    focused: false,
+                    error: None,
+                });
             }
             Action::PageProps => {
                 if let Some(p) = open.project.pages.get(page) {
@@ -3154,6 +3450,13 @@ impl App {
                 (Key::Minus, Action::ZoomOut),
                 (Key::PageUp, Action::PrevPage),
                 (Key::PageDown, Action::NextPage),
+                // The View tab's tools and drawing options, on the keys other CAD tools use.
+                (Key::Z, Action::ZoomArea),
+                (Key::P, Action::PanTool),
+                (Key::F3, Action::ToggleObjectSnap),
+                (Key::F7, Action::ToggleGrid),
+                (Key::F8, Action::ToggleOrtho),
+                (Key::F9, Action::ToggleSnap),
             ] {
                 // + often needs Shift, so the zoom-in keys also count with Shift held.
                 // Shift and nothing else: `shift_only` does not look at the Mac's Ctrl key.
@@ -3197,6 +3500,8 @@ impl App {
             Dialog::PageProps { .. } => "Page properties",
             Dialog::RenumberPages { .. } => "Renumber pages",
             Dialog::DeletePage(_) => "Delete page",
+            Dialog::GoToPage { .. } => "Go to page",
+            Dialog::Parameters { .. } => "Parameters",
             Dialog::PageFolder { rename: Some(_), .. } => "Rename folder",
             Dialog::PageFolder { new: true, .. } => "New folder",
             Dialog::PageFolder { .. } => "Move to folder",
@@ -5076,6 +5381,61 @@ impl App {
                         }
                     });
                 }
+                Dialog::Parameters { snap, grid, osnap } => {
+                    egui::Grid::new("parameters").num_columns(2).show(ui, |ui| {
+                        ui.label("Snap step (mm)");
+                        // Every step the preferences take; a valid step is shown and saved as it
+                        // is, never pulled up to the field's own lower end.
+                        ui.add(
+                            egui::DragValue::new(snap)
+                                .speed(0.1)
+                                .range(prefs::MIN_TYPED_SNAP..=prefs::MAX_SNAP)
+                                .clamp_existing_to_range(false),
+                        );
+                        ui.end_row();
+                        ui.label("Grid spacing (mm)");
+                        ui.add(egui::DragValue::new(grid).speed(0.5).range(prefs::GRID_LIMITS.0..=prefs::GRID_LIMITS.1));
+                        ui.end_row();
+                    });
+                    ui.label("Object snap catches pins, and:");
+                    ui.checkbox(&mut osnap.endpoints, "Endpoints");
+                    ui.checkbox(&mut osnap.midpoints, "Midpoints");
+                    ui.checkbox(&mut osnap.centres, "Circle and arc centres");
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            self.set_parameters(*snap, *grid);
+                            self.prefs.set_object_snap_kinds(*osnap);
+                            self.prefs.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::GoToPage { text, focused, error } => {
+                    ui.label("Page number, or a part of the page title:");
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(260.0));
+                    if !*focused {
+                        r.request_focus();
+                        *focused = true;
+                    }
+                    if let Some(e) = error.as_ref() {
+                        ui.colored_label(theme::Theme::of(ui.ctx()).error, e.as_str());
+                    }
+                    ui.horizontal(|ui| {
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if ui.add_enabled(!text.trim().is_empty(), egui::Button::new("Go")).clicked() || enter {
+                            match self.go_to_page(text) {
+                                Ok(()) => keep = false,
+                                Err(e) => *error = Some(e),
+                            }
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::DeletePage(i) => {
                     let i = *i;
                     let what = self
@@ -5751,6 +6111,7 @@ impl App {
             || self.importing.is_some()
             || self.symbol_editor.is_some()
             || self.strip_editor.is_some()
+            || self.library_manager.is_some()
             || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
         {
             if matches!(self.dialog, Some(Dialog::Fetching(_))) {
@@ -6970,6 +7331,7 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             (Key::F, Action::Find),
             (Key::J, Action::Assistant),
             (Key::D, Action::Duplicate),
+            (Key::G, Action::GoToPage),
         ] {
             if typing && is_text_edit_key(k) {
                 continue;
@@ -7720,40 +8082,30 @@ impl eframe::App for App {
                     self.show_live_check_list();
                 }
             });
-        self.assistant_panel(ctx);
+        self.show_hidden_editor();
+        let plan = self.dock_plan(ctx);
+        self.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
 
         let mut page_actions = Vec::new();
+        self.dock_columns(ctx, &plan, &mut page_actions);
         if let Some(open) = self.open.as_mut() {
-            egui::SidePanel::left("navigator")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(230.0)
-                .show(ctx, |ui| panels::navigator(ui, open, &mut self.ed, &mut page_actions));
-            egui::SidePanel::right("inspector")
-                .frame(side(t.panel))
-                .show_separator_line(false)
-                .default_width(280.0)
-                .max_width(420.0)
-                .show(ctx, |ui| {
-                    panels::library(ui, open, &mut self.ed, &mut self.panels);
-                    ui.separator();
-                    egui::ScrollArea::vertical().id_salt("properties").show(ui, |ui| {
-                        ui.set_max_width(ui.available_width());
-                        panels::properties(ui, open, &mut self.ed, &mut self.panels);
-                    });
-                });
             // Keyboard edits wait while a dialog, an import or the symbol editor has the keyboard,
             // as the schematic's arrow keys do.
             let keyboard_edits = self.dialog.is_none() && self.importing.is_none() && self.symbol_editor.is_none();
             egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
                 self.ed.auto_wire = self.prefs.auto_wire;
                 self.ed.layers = self.prefs.layers.clone();
+                self.ed.grid_step = self.prefs.grid;
+                self.ed.ortho = self.prefs.ortho;
+                self.ed.object_snap = self.prefs.object_snap();
+                self.ed.line_weights = self.prefs.line_weights;
+                self.ed.nudge_step = self.prefs.snap;
                 canvas::show(
                     ui,
                     open,
                     &mut self.ed,
                     self.prefs.show_grid,
-                    self.prefs.snap,
+                    self.prefs.snap_step(),
                     keyboard_edits,
                 );
                 let held = open
@@ -7789,7 +8141,16 @@ impl eframe::App for App {
                 self.run(a);
             }
         }
+        // A project taken off File > Recent projects or the ribbon's list is forgotten as one
+        // removed on the start screen is (#2050).
+        if let Some(d) = self.chrome.forget_recent.take() {
+            self.prefs.forget(&d);
+            self.prefs.save();
+        }
         self.apply_page_drop();
+        if let Some(cmd) = dock::take_cmd(ctx) {
+            self.apply_dock_cmd(cmd);
+        }
         // A project picked from File > Recent projects or the ribbon's list opens as one picked
         // on the start screen does, after the panels entered a value typed in a field.
         // An Exit waiting for the typed value wins: opening the project would drop it.
@@ -7872,11 +8233,14 @@ impl eframe::App for App {
                 .windows(ctx, self.open.as_mut(), self.assistant.command_running());
             self.symbol_editor_window(ctx);
             self.find_window(ctx);
+            self.project_manager_window(ctx);
             self.strip_editor_window(ctx);
+            self.library_manager_window(ctx);
             self.layers_window(ctx);
         }
         // The import window shows the layer list itself: it takes the clicks for any other.
         self.import_window(ctx);
+        self.poll_library_syncs(ctx);
         self.sync_session(ctx);
 
         let title = match &self.open {
@@ -7983,7 +8347,10 @@ impl App {
                 | Action::DrawWire
                 | Action::TextTool
                 | Action::CommentTool
-                | Action::LineTool => false,
+                | Action::LineTool
+                // Z and P too: Pan or Zoom to area would stay on, unseen, after the editor.
+                | Action::ZoomArea
+                | Action::PanTool => false,
                 _ => true,
             })
             .collect()
@@ -7996,6 +8363,51 @@ impl App {
             return actions;
         };
         actions.into_iter().filter(|a| !symbol_editor_edit(ed, *a)).collect()
+    }
+
+    /// The project manager: opens, forgets and adds folders as its window asks.
+    fn project_manager_window(&mut self, ctx: &egui::Context) {
+        let Some(pm) = self.project_manager.as_mut() else {
+            return;
+        };
+        let folders = self.prefs.projects_folders();
+        match pm.show(ctx, &self.prefs.recent, &folders) {
+            project_manager::Outcome::None => {}
+            project_manager::Outcome::Close => self.project_manager = None,
+            project_manager::Outcome::Open(d) => {
+                // As a project picked from File > Recent projects, after the panels.
+                self.chrome.open_recent = Some(d);
+                self.project_manager = None;
+                ctx.request_repaint();
+            }
+            project_manager::Outcome::Forget(d) => {
+                self.prefs.forget(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::AddFolder(d) => match self.prefs.add_projects_folder(&d) {
+                Ok(()) => self.prefs.save(),
+                Err(e) => self.ed.message = e,
+            },
+            project_manager::Outcome::RemoveFolder(d) => {
+                self.prefs.remove_projects_folder(&d);
+                self.prefs.save();
+            }
+            project_manager::Outcome::PickFolder => {
+                let start = folders.first().map(|d| d.display().to_string()).unwrap_or_default();
+                match pick_folder("Add a projects folder", &start) {
+                    Picked::Path(d) => match self.prefs.add_projects_folder(&d) {
+                        Ok(()) => self.prefs.save(),
+                        Err(e) => self.ed.message = e,
+                    },
+                    Picked::Failed(e) | Picked::Unsure(e) => self.ed.message = e,
+                    Picked::Cancelled => {}
+                }
+            }
+            project_manager::Outcome::Run(a) => {
+                self.project_manager = None;
+                self.run(a);
+            }
+        }
     }
 
     fn find_window(&mut self, ctx: &egui::Context) {
@@ -8122,6 +8534,163 @@ impl App {
         }
     }
 
+    /// What the assistant and the docked columns draw this frame: the window's width less a
+    /// canvas of at least [`dock::MIN_CANVAS`], shared out by [`dock::fit`] (#2034).
+    fn dock_plan(&self, ctx: &egui::Context) -> DockPlan {
+        let drawn = |id: egui::Id, kept: f32| {
+            egui::containers::panel::PanelState::load(ctx, id).map_or(kept, |s| s.rect.width())
+        };
+        let mut columns: [Vec<dock::Pane>; 2] = Default::default();
+        let mut wants = [None; 3];
+        if self.prefs.show_assistant {
+            let id = dock_panel_id("assistant", self.prefs.dock.assistant_side, self.dock_gen, false);
+            let kept = self
+                .prefs
+                .dock
+                .assistant_width
+                .clamp(dock::ASSISTANT_MIN_WIDTH, dock::MAX_WIDTH);
+            wants[0] = Some(drawn(id, kept));
+        }
+        if let Some(open) = self.open.as_ref() {
+            for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+                // A column with nothing to show is left out, so the canvas takes its place.
+                columns[k] = self
+                    .prefs
+                    .dock
+                    .column(dock_side)
+                    .into_iter()
+                    .filter(|p| match p {
+                        dock::Pane::Panels => !open.project.panels.is_empty(),
+                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
+                        _ => true,
+                    })
+                    .collect();
+                if let (Some(width), false) = (self.prefs.dock.column_width(dock_side), columns[k].is_empty()) {
+                    wants[k + 1] = Some(drawn(dock_panel_id("dock", dock_side, self.dock_gen, false), width));
+                }
+            }
+        }
+        // A few points spare for the panels' borders and rounding to whole pixels.
+        let mins = [dock::ASSISTANT_MIN_WIDTH, dock::MIN_WIDTH, dock::MIN_WIDTH];
+        let asked: Vec<(Option<f32>, f32)> = wants.iter().copied().zip(mins).collect();
+        let fitted = dock::fit(ctx.available_rect().width() - 8.0, &asked);
+        let mut widths = [None; 3];
+        let mut squeezed = [false; 3];
+        for k in 0..3 {
+            widths[k] = fitted.get(k).copied().flatten();
+            squeezed[k] = widths[k] != wants[k];
+        }
+        DockPlan {
+            columns,
+            widths,
+            squeezed,
+        }
+    }
+
+    /// The docked panels, one column on each side, as `plan` lays them out (#2034).
+    fn dock_columns(&mut self, ctx: &egui::Context, plan: &DockPlan, page_actions: &mut Vec<Action>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let t = theme::Theme::of(ctx);
+        dock::publish(ctx, &self.prefs.dock);
+        for (k, dock_side) in [dock::Side::Left, dock::Side::Right].into_iter().enumerate() {
+            let Some(width) = plan.widths[k + 1] else {
+                continue;
+            };
+            let squeezed = plan.squeezed[k + 1];
+            let id = dock_panel_id("dock", dock_side, self.dock_gen, squeezed);
+            let panel = match dock_side {
+                dock::Side::Left => egui::SidePanel::left(id),
+                dock::Side::Right => egui::SidePanel::right(id),
+            }
+            .frame(
+                egui::Frame::new()
+                    .fill(t.panel)
+                    .stroke(Stroke::new(1.0_f32, t.border))
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
+            )
+            .show_separator_line(false);
+            // Squeezed by a narrow window: drawn narrower this frame only, under an id of its
+            // own, so the column opens at its kept width again once the window is wide enough.
+            let panel = if squeezed {
+                panel.exact_width(width)
+            } else {
+                panel
+                    .default_width(width)
+                    .width_range(dock::MIN_WIDTH..=dock::MAX_WIDTH)
+            };
+            let shown = panel.show(ctx, |ui| {
+                dock_column(ui, &plan.columns[k], open, &mut self.ed, &mut self.panels, page_actions);
+            });
+            let dragging = ctx.input(|i| i.pointer.any_down());
+            if self
+                .prefs
+                .dock
+                .keep_drawn(Some(dock_side), shown.response.rect.width(), squeezed, dragging)
+            {
+                self.prefs.save();
+            }
+        }
+    }
+
+    /// The user picked or added something whose editor is in the Properties panel (an item on
+    /// the sheet, a comment) while that panel is hidden: show it again, on its side and at its
+    /// width, as other CAD tools do. Only a new pick does it, so Properties can be hidden while
+    /// something stays selected.
+    fn show_hidden_editor(&mut self) {
+        let now = (self.ed.selection.clone(), self.ed.comment.clone());
+        if now == self.editing {
+            return;
+        }
+        let picked = !now.0.is_empty() || now.1.is_some();
+        self.editing = now;
+        if picked && !self.prefs.dock.properties.shown {
+            self.set_pane_shown(dock::Pane::Properties, true);
+            self.ed.message = "The Properties panel is shown again to edit what was picked.".into();
+        }
+    }
+
+    /// Show or hide side panel `p` (View > Dockable panels), kept in the preferences. A hidden
+    /// panel keeps its side and width for when it shows again.
+    fn set_pane_shown(&mut self, p: dock::Pane, shown: bool) {
+        let s = self.prefs.dock.pane_mut(p);
+        if s.shown == shown {
+            return;
+        }
+        s.shown = shown;
+        self.prefs.save();
+        self.ed.message = format!("The {} panel is {}.", p.title(), if shown { "shown" } else { "hidden" });
+    }
+
+    /// Put panel layout `l` in place (Restore or Reset panel layout) and keep it.
+    fn apply_panel_layout(&mut self, l: dock::PanelLayout) {
+        self.prefs.dock = l.dock;
+        self.prefs.show_assistant = l.assistant;
+        // The columns open at the layout's widths, not the ones they had.
+        self.dock_gen = self.dock_gen.wrapping_add(1);
+        self.prefs.save();
+        self.set_layers_open(l.layers);
+    }
+
+    /// Apply the move or hide picked in a panel header's menu this frame.
+    fn apply_dock_cmd(&mut self, cmd: dock::DockCmd) {
+        match cmd {
+            dock::DockCmd::Hide(p) => self.set_pane_shown(p, false),
+            dock::DockCmd::MoveTo(p, side) => {
+                self.prefs.dock.move_to(p, side);
+                self.dock_gen = self.dock_gen.wrapping_add(1);
+                self.prefs.save();
+                self.ed.message = format!("The {} panel is on the {} side now.", p.title(), side.name());
+            }
+            dock::DockCmd::MoveAssistant(side) => {
+                self.prefs.dock.assistant_side = side;
+                self.prefs.save();
+                self.ed.message = format!("The assistant is on the {} side now.", side.name());
+            }
+        }
+    }
+
     /// The layer list changed: save it and apply it to the editor at once, so a command run
     /// before the canvas is drawn again (Delete, Cut, Rotate…) does not act on an item that
     /// was just hidden or locked.
@@ -8152,6 +8721,80 @@ impl App {
         if !ed.show(ctx, open) {
             self.strip_editor = None;
         }
+    }
+
+    /// The Library manager, while open and its project is; a symbol it opens goes to the symbol
+    /// editor.
+    fn library_manager_window(&mut self, ctx: &egui::Context) {
+        let (Some(m), Some(open)) = (self.library_manager.as_mut(), self.open.as_mut()) else {
+            self.library_manager = None;
+            return;
+        };
+        // The window belongs to the project it was opened in, as the strip editor does.
+        if m.owner.as_deref() != Some(open.dir.as_path()) {
+            self.library_manager = None;
+            return;
+        }
+        m.shared = self.share.active();
+        let (keep, out) = m.show(ctx, open, &mut self.library_syncs);
+        if !keep {
+            self.library_manager = None;
+        }
+        match out {
+            library_manager::Outcome::Edit { id, symbol, source } => {
+                self.edit_symbol_from_manager(&id, *symbol, &source);
+            }
+            // The same file picker and import as the panel layout's Attach buttons.
+            library_manager::Outcome::Attach(kind, part) => {
+                self.queue(Pending::Attach(kind, part));
+                ctx.request_repaint();
+            }
+            library_manager::Outcome::None => {}
+        }
+    }
+
+    /// Report the library syncs that finished: in the Library manager when it is open for
+    /// their project, else on the main window's message line, so a sync whose window was
+    /// closed still says how it went. A sync that went through reads the library again.
+    fn poll_library_syncs(&mut self, ctx: &egui::Context) {
+        for done in self.library_syncs.poll() {
+            let here = self.open.as_mut().filter(|o| o.dir == done.dir);
+            if let Some(open) = here {
+                if done.ok {
+                    open.refresh_library();
+                }
+                if let Some(m) = self
+                    .library_manager
+                    .as_mut()
+                    .filter(|m| m.owner.as_deref() == Some(done.dir.as_path()))
+                {
+                    m.message = done.message;
+                    continue;
+                }
+            }
+            self.ed.message = done.message;
+        }
+        if self.library_syncs.any() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+
+    /// Open `symbol` (from library `source`) in the symbol editor, as Edit symbol does.
+    fn edit_symbol_from_manager(&mut self, id: &str, symbol: wc_core::Symbol, source: &str) {
+        let Some(open) = self.open.as_ref() else { return };
+        if self.symbol_editor.is_some() {
+            if let Some(m) = self.library_manager.as_mut() {
+                m.message = "The symbol editor is open already: close it first.".into();
+            }
+            return;
+        }
+        let targets = wc_library::Library::open(&open.dir, &open.project)
+            .map(|l| folder_targets(&l, open))
+            .unwrap_or_default();
+        let mut ed = symbol_editor::SymbolEditor::edit(id, symbol, source, targets);
+        ed.owner = Some(open.dir.clone());
+        ed.choices = open.library.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
+        self.symbol_editor = Some(ed);
     }
 
     /// Show a find hit: open its page and select the item.
@@ -8599,6 +9242,10 @@ fn welcome(
                             *start = Some(Action::Open);
                         }
                     });
+                    let pm = Action::ProjectManager.info();
+                    if ui.link(pm.label).on_hover_text(pm.tip).clicked() {
+                        *start = Some(Action::ProjectManager);
+                    }
                 });
                 if !recent.is_empty() {
                     ui.add_space(18.0);
@@ -8735,6 +9382,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: main_viewport(&Prefs::load().window),
         renderer: renderer_for(wanted.as_deref()),
+        event_loop_builder: quit_through_exit(),
         ..Default::default()
     };
     // No usable OpenGL (a remote desktop session, a virtual machine, a missing graphics driver
@@ -8770,6 +9418,23 @@ fn main() -> eframe::Result {
         restart_with_wgpu(&e.to_string(), true);
     }
     result
+}
+
+/// On macOS, leave out winit's default application menu. Its Quit item (Cmd+Q) ends the app
+/// at once, without the unsaved-changes question that File > Exit and the close button ask
+/// (#2050). Without that menu Cmd+Q reaches the app as a key press and runs File > Exit.
+#[cfg(target_os = "macos")]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    Some(Box::new(|builder| {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
+    }))
+}
+
+/// Other systems have no application menu of their own: nothing to change.
+#[cfg(not(target_os = "macos"))]
+fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
+    None
 }
 
 /// Environment variable that picks the graphics backend: `glow` (OpenGL, the default) or `wgpu`.
@@ -9965,9 +10630,12 @@ mod nudge_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -9977,6 +10645,8 @@ mod nudge_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
     }
@@ -11609,6 +12279,231 @@ mod nudge_tests {
         assert!(open.dirty, "nothing was saved without asking");
     }
 
+    /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and
+    /// grid spacing it can use, which the canvas then draws and snaps with (#2030).
+    #[test]
+    fn snap_toggle_and_parameters_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.snap_on);
+        app.run(Action::ToggleSnap);
+        assert!(!app.prefs.snap_on);
+        assert_eq!(app.prefs.snap_step(), 0.0);
+        app.run(Action::ToggleSnap);
+        assert!(app.prefs.snap_on);
+        app.run(Action::Parameters);
+        assert!(matches!(app.dialog, Some(Dialog::Parameters { .. })));
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(
+            matches!(app.dialog, Some(Dialog::Parameters { .. })),
+            "the dialog draws"
+        );
+        app.dialog = None;
+        app.set_parameters(1.0, 10.0);
+        assert_eq!((app.prefs.snap, app.prefs.grid), (1.0, 10.0));
+        app.set_parameters(0.0, 1e9);
+        assert_eq!(
+            (app.prefs.snap, app.prefs.grid),
+            (1.0, 10.0),
+            "unusable values are not taken"
+        );
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.ed.grid_step, 10.0, "the canvas draws the grid set");
+    }
+
+    /// The View actions' keys: Z zoom to area, P pan, F3 object snap, F7 grid, F8 orthomode,
+    /// F9 snap and Ctrl+G go to page (#2069).
+    #[test]
+    fn the_view_actions_have_keys() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let press = |app: &mut App, key: Key, modifiers: Modifiers| {
+            let e = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            app_frame(app, &ctx, vec![e], false);
+        };
+        let none = Modifiers::NONE;
+        press(&mut app, Key::Z, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::ZoomArea));
+        press(&mut app, Key::P, none);
+        assert_eq!(app.ed.view_tool, Some(canvas::ViewTool::Pan));
+        let before = (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on);
+        for k in [Key::F3, Key::F7, Key::F8, Key::F9] {
+            press(&mut app, k, none);
+        }
+        assert_eq!(
+            (app.prefs.osnap, app.prefs.show_grid, app.prefs.ortho, app.prefs.snap_on),
+            (!before.0, !before.1, !before.2, !before.3),
+            "each key turns its option over"
+        );
+        press(&mut app, Key::G, Modifiers::COMMAND);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        assert_eq!(app.prefs.show_grid, !before.1, "Ctrl+G does not turn the grid over");
+        for (k, a) in [
+            ("Z", Action::ZoomArea),
+            ("P", Action::PanTool),
+            ("F3", Action::ToggleObjectSnap),
+            ("F8", Action::ToggleOrtho),
+            ("F9", Action::ToggleSnap),
+            ("Ctrl+G", Action::GoToPage),
+        ] {
+            assert_eq!(a.info().shortcut, k, "the menus show the key of {a:?}");
+        }
+        // With the symbol editor open, Z and P leave the schematic behind it alone: the tool
+        // would stay on unseen after the editor closes.
+        app.dialog = None;
+        app.ed.view_tool = None;
+        let mut editor = symbol_editor::SymbolEditor::new(Vec::new());
+        editor.owner = app.open.as_ref().map(|o| o.dir.clone());
+        app.symbol_editor = Some(editor);
+        press(&mut app, Key::Z, none);
+        press(&mut app, Key::P, none);
+        assert!(app.symbol_editor.is_some(), "the editor is still open");
+        assert_eq!(app.ed.view_tool, None);
+    }
+
+    /// View > Parameters shows a valid snap step below the field's old lower end (0.1) as it is,
+    /// so OK keeps it when only something else changed (#2069).
+    #[test]
+    fn parameters_keep_a_small_valid_snap_step() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.prefs.snap = 0.05;
+        assert!(prefs::valid_snap(0.05));
+        app.run(Action::Parameters);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        let Some(Dialog::Parameters { snap, grid, .. }) = app.dialog.as_ref() else {
+            unreachable!("the Parameters dialog stays open")
+        };
+        let (snap, grid) = (*snap, *grid);
+        assert_eq!(snap, 0.05, "the dialog shows the step as it is");
+        app.dialog = None;
+        app.set_parameters(snap, grid);
+        assert_eq!(app.prefs.snap, 0.05, "OK keeps it");
+    }
+
+    /// View > Orthomode turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn orthomode_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
+        app.run(Action::ToggleOrtho);
+        assert!(app.prefs.ortho);
+        assert!(app.ed.message.contains("Orthomode is on"), "{}", app.ed.message);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.ortho, "the canvas draws in orthomode");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(kept.ortho, "kept in the preferences");
+        app.run(Action::ToggleOrtho);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.prefs.ortho && !app.ed.ortho);
+    }
+
+    /// View > Object snap turns on and off, its kinds come from the preferences (set in View >
+    /// Parameters) and both reach the canvas (#2030).
+    #[test]
+    fn object_snap_toggle_and_kinds_reach_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.osnap);
+        app.run(Action::ToggleObjectSnap);
+        assert!(!app.prefs.osnap);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.object_snap.on, "off on the canvas");
+        app.run(Action::ToggleObjectSnap);
+        app.prefs.set_object_snap_kinds(canvas::ObjectSnap {
+            on: false,
+            endpoints: false,
+            midpoints: true,
+            centres: false,
+        });
+        assert!(app.prefs.osnap, "the kinds do not turn it off");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert_eq!(kept.object_snap(), app.prefs.object_snap(), "kept in the preferences");
+        app.run(Action::Parameters);
+        let Some(Dialog::Parameters { osnap, .. }) = &app.dialog else {
+            unreachable!("the Parameters dialog opens")
+        };
+        assert!(
+            !osnap.endpoints && osnap.midpoints && !osnap.centres,
+            "it shows the kinds"
+        );
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        app.dialog = None;
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(
+            app.ed.object_snap,
+            canvas::ObjectSnap {
+                on: true,
+                endpoints: false,
+                midpoints: true,
+                centres: false,
+            }
+        );
+    }
+
+    /// View > Line weights turns on and off, is kept in the preferences and reaches the canvas
+    /// (#2030).
+    #[test]
+    fn line_weights_toggle_reaches_the_canvas() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        assert!(app.prefs.line_weights && app.ed.line_weights);
+        app.run(Action::ToggleLineWeights);
+        assert!(!app.prefs.line_weights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!app.ed.line_weights, "the canvas draws every line thin");
+        let kept = prefs::Prefs::parse(&toml::to_string_pretty(&app.prefs).unwrap_or_default());
+        assert!(!kept.line_weights, "kept in the preferences");
+        app.run(Action::ToggleLineWeights);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(app.ed.line_weights);
+    }
+
+    /// View > Go to page opens the page with the number typed, else the first one whose title
+    /// holds the text, and keeps the dialog with the reason when none does (#2030).
+    #[test]
+    fn go_to_page_finds_a_page_by_number_or_title_fragment() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        {
+            let o = app.open.as_mut().unwrap();
+            let mut extra = o.project.pages[0].clone();
+            for (i, (number, title)) in [("10", "Power supply"), ("11", "Motor feeders")]
+                .into_iter()
+                .enumerate()
+            {
+                extra.id = format!("goto-{i}");
+                extra.number = number.into();
+                extra.title = title.into();
+                o.project.pages.push(extra.clone());
+            }
+        }
+        let n = app.open.as_ref().unwrap().project.pages.len();
+        app.ed.page = 0;
+        app.run(Action::GoToPage);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        // The dialog itself draws.
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(matches!(app.dialog, Some(Dialog::GoToPage { .. })));
+        app.go_to_page("11").unwrap();
+        assert_eq!(app.ed.page, n - 1, "by number");
+        app.go_to_page("POWER").unwrap();
+        assert_eq!(app.ed.page, n - 2, "by a part of the title, ignoring case");
+        let err = app.go_to_page("no such page").unwrap_err();
+        assert!(err.contains("no such page"), "{err}");
+        assert_eq!(app.ed.page, n - 2, "a page not found changes nothing");
+        assert!(find_page(&app.open.as_ref().unwrap().project.pages, "  ").is_err());
+    }
+
     /// Page > Renumber pages numbers the pages again in their order, in one undo step, and a
     /// refused numbering changes nothing (#1886).
     #[test]
@@ -12446,6 +13341,22 @@ mod nudge_tests {
             app.open.as_ref().is_some_and(|o| o.dir == dir),
             "the other did not open"
         );
+    }
+
+    /// A project taken off File > Recent projects or the ribbon's list leaves the recent
+    /// projects, as the start screen's "Remove from recent projects" does (#2050).
+    #[test]
+    fn a_recent_project_removed_from_the_menu_is_forgotten() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let gone = PathBuf::from("wc-forget-recent-test-project");
+        let kept = PathBuf::from("wc-keep-recent-test-project");
+        app.prefs.recent = vec![gone.clone(), kept.clone()];
+        app.chrome.forget_recent = Some(gone);
+        let _ = app_frame(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(app.prefs.recent, vec![kept]);
+        assert_eq!(app.chrome.forget_recent, None, "handled once");
     }
 
     /// Save as while another file dialog waits to open is refused before it applies the black
@@ -13328,9 +14239,12 @@ mod menu_action_tests {
             share: Default::default(),
             symbol_editor: None,
             find: None,
+            project_manager: None,
             pending: None,
             pending_for: None,
             strip_editor: None,
+            library_manager: None,
+            library_syncs: Default::default(),
             show_layers: false,
             live: Default::default(),
             check_follows_live: false,
@@ -13340,6 +14254,8 @@ mod menu_action_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            dock_gen: 0,
+            editing: Default::default(),
         };
         (tmp, app, id)
     }
@@ -13362,6 +14278,91 @@ mod menu_action_tests {
                 ..Default::default()
             },
             |ctx| a.dialogs(ctx),
+        );
+    }
+
+    #[test]
+    fn the_library_manager_opens_for_the_open_project_and_closes_with_it() {
+        let (_tmp, mut a, _) = app();
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let dir = a.open.as_ref().map(|o| o.dir.clone());
+        assert!(dir.is_some());
+        assert_eq!(a.library_manager.as_ref().and_then(|m| m.owner.clone()), dir);
+        // Another project in its place closes the window.
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        if let Some(m) = a.library_manager.as_mut() {
+            m.owner = Some(std::path::PathBuf::from("elsewhere"));
+        }
+        let _ = ctx.run(egui::RawInput::default(), |ctx| a.library_manager_window(ctx));
+        assert!(a.library_manager.is_none());
+    }
+
+    /// Runs frames of the library sync polling until a sync finished (or 5 s went by).
+    fn wait_for_library_syncs(a: &mut App, ctx: &egui::Context) {
+        for _ in 0..500 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| a.poll_library_syncs(ctx));
+            if !a.library_syncs.any() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_sync_survives_the_library_manager_closing_and_its_outcome_is_reported() {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let Some(open) = a.open.as_mut() else { unreachable!() };
+        open.project.meta.libraries.push(wc_core::project::LibrarySource {
+            name: "shop".into(),
+            kind: "git".into(),
+            location: "https://example.com/shop.git".into(),
+            reference: None,
+        });
+        let dir = open.dir.clone();
+        let k = open.project.meta.libraries.len() - 1;
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        // A sync of shop runs (held until `go`), started from the window.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let started = a.library_syncs.start_with("shop", dir.clone(), move || {
+            let _ = wait.recv();
+            Err("the server said no".into())
+        });
+        assert!(started.is_ok());
+        // Closed and opened again, the window still knows it runs: Sync is refused.
+        a.library_manager = None;
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let (Some(m), Some(open)) = (a.library_manager.as_mut(), a.open.as_ref()) else {
+            unreachable!()
+        };
+        m.start_sync(open, k, &mut a.library_syncs);
+        assert!(m.message.contains("syncing already"), "{}", m.message);
+
+        // Closed while it runs: its outcome reaches the main window's message line.
+        a.library_manager = None;
+        let _ = go.send(());
+        wait_for_library_syncs(&mut a, &ctx);
+        assert_eq!(a.ed.message, "shop was not synced: the server said no");
+
+        // With the window open for the project, the outcome shows there.
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let started = a.library_syncs.start_with("shop", dir, move || {
+            let _ = wait.recv();
+            Ok("shop: updated".into())
+        });
+        assert!(started.is_ok());
+        a.ed.menu_action = Some(Action::LibraryManager);
+        a.run_menu_action();
+        let _ = go.send(());
+        wait_for_library_syncs(&mut a, &ctx);
+        assert_eq!(
+            a.library_manager.as_ref().map(|m| m.message.as_str()),
+            Some("Synced: shop: updated")
         );
     }
 
@@ -13589,6 +14590,183 @@ mod menu_action_tests {
         assert_eq!(a.open.as_ref().unwrap().project.pages[0], before);
         assert!(a.ed.message.contains("Kim has this page open"), "{}", a.ed.message);
         assert!(a.ed.menu_action.is_none());
+    }
+
+    /// The status the menus and the ribbon show for `a`: (pressed, usable).
+    fn shows(app: &App, a: Action) -> (bool, bool) {
+        use chrome::Status;
+        let status = StatusView {
+            open: app.open.as_ref(),
+            ed: &app.ed,
+            prefs: &app.prefs,
+            clipboard: &app.clipboard,
+            sharing: false,
+            share_undo: false,
+            share_redo: false,
+            show_layers: app.show_layers,
+            symbol_editor: None,
+        };
+        (status.active(a), status.enabled(a))
+    }
+
+    /// View > Dockable panels shows and hides each side panel; a hidden one keeps its side and
+    /// width, and its toggle shows whether it is shown (#2034).
+    #[test]
+    fn each_side_panel_is_shown_and_hidden_from_the_view_menu() {
+        let (_tmp, mut a, _) = app();
+        for (act, pane) in [
+            (Action::PanePages, dock::Pane::Pages),
+            (Action::PanePanels, dock::Pane::Panels),
+            (Action::PaneDevices, dock::Pane::Devices),
+            (Action::PaneSymbols, dock::Pane::Symbols),
+            (Action::PaneProperties, dock::Pane::Properties),
+            (Action::PaneComments, dock::Pane::Comments),
+        ] {
+            let before = *a.prefs.dock.pane(pane);
+            assert!(before.shown);
+            assert_eq!(shows(&a, act), (true, true), "{act:?}");
+            a.run(act);
+            assert!(!a.prefs.dock.pane(pane).shown, "{act:?}");
+            assert!(!a.prefs.dock.column(before.side).contains(&pane), "{act:?}");
+            assert_eq!(shows(&a, act), (false, true), "{act:?}");
+            a.run(act);
+            assert_eq!(*a.prefs.dock.pane(pane), before, "{act:?} keeps its side and width");
+        }
+        // The layer list and the assistant are toggled there too.
+        a.run(Action::Layers);
+        a.run(Action::Assistant);
+        assert!(a.show_layers && a.prefs.show_layers && a.prefs.show_assistant);
+    }
+
+    /// A panel header's menu moves a panel to the other side or hides it; the assistant moves
+    /// from its own (#2034).
+    #[test]
+    fn a_panel_header_moves_a_panel_to_the_other_side() {
+        let (_tmp, mut a, _) = app();
+        let before = a.dock_gen;
+        a.apply_dock_cmd(dock::DockCmd::MoveTo(dock::Pane::Symbols, dock::Side::Left));
+        assert_eq!(a.prefs.dock.symbols.side, dock::Side::Left);
+        assert!(a.prefs.dock.column(dock::Side::Left).contains(&dock::Pane::Symbols));
+        assert_ne!(a.dock_gen, before, "the columns open at their kept widths");
+        a.apply_dock_cmd(dock::DockCmd::Hide(dock::Pane::Pages));
+        assert!(!a.prefs.dock.pages.shown);
+        a.apply_dock_cmd(dock::DockCmd::MoveAssistant(dock::Side::Left));
+        assert_eq!(a.prefs.dock.assistant_side, dock::Side::Left);
+    }
+
+    /// Save panel layout keeps the layout, Restore brings it back and Reset goes back to the
+    /// built-in one (#2034).
+    #[test]
+    fn the_panel_layout_is_saved_restored_and_reset() {
+        let (_tmp, mut a, _) = app();
+        // Nothing saved yet: Restore is greyed out and changes nothing.
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, false));
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.dock, dock::Dock::default());
+        // A layout of one's own, saved.
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneDevices);
+        a.run(Action::Layers);
+        a.run(Action::SavePanelLayout);
+        let saved = a.prefs.panel_layout();
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        assert_eq!(shows(&a, Action::RestorePanelLayout), (false, true));
+        // Reset: the built-in layout, the saved one is still kept.
+        let before = a.dock_gen;
+        a.run(Action::ResetPanelLayout);
+        assert_eq!(a.prefs.panel_layout(), dock::PanelLayout::default());
+        assert!(!a.show_layers, "the layer list closes with the built-in layout");
+        assert_ne!(a.dock_gen, before);
+        assert_eq!(a.prefs.saved_layout, Some(saved));
+        // Restore: the saved one is back, widths and all.
+        a.run(Action::RestorePanelLayout);
+        assert_eq!(a.prefs.panel_layout(), saved);
+        assert_eq!(a.prefs.dock.properties.side, dock::Side::Left);
+        assert_eq!(a.prefs.dock.column_width(dock::Side::Left), Some(333.0));
+        assert!(!a.prefs.dock.devices.shown);
+        assert!(a.show_layers);
+    }
+
+    /// Picking a comment, adding one or selecting an item while the Properties panel is hidden
+    /// shows that panel again, on its side and at its width, so the pick is not lost (#2034).
+    #[test]
+    fn a_pick_shows_the_hidden_properties_panel_again() {
+        let (_tmp, mut a, id) = app();
+        a.ed.selection.clear();
+        a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
+        a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.run(Action::PaneProperties);
+        let hidden = a.prefs.dock.properties;
+        assert!(!hidden.shown);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "nothing picked: stays hidden");
+        // A comment picked in the Comments panel, or one just added.
+        a.ed.comment = Some("C1".into());
+        a.show_hidden_editor();
+        let shown = a.prefs.dock.properties;
+        assert!(shown.shown);
+        assert_eq!((shown.side, shown.width), (hidden.side, hidden.width));
+        assert!(a.ed.message.contains("Properties"), "{}", a.ed.message);
+        // Hidden again with the same comment picked: it stays hidden.
+        a.run(Action::PaneProperties);
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown);
+        // A symbol selected on the sheet.
+        a.ed.comment = None;
+        a.show_hidden_editor();
+        assert!(!a.prefs.dock.properties.shown, "a pick taken away shows nothing");
+        a.ed.selection = vec![Selection::Symbol(id)];
+        a.show_hidden_editor();
+        assert!(a.prefs.dock.properties.shown);
+    }
+
+    /// One frame of the side panels in a window `width` points wide; returns the width the
+    /// canvas is left.
+    fn dock_frame(a: &mut App, ctx: &egui::Context, width: f32) -> f32 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 700.0))),
+            ..Default::default()
+        };
+        let mut canvas = 0.0;
+        let _ = ctx.run(input, |ctx| {
+            let plan = a.dock_plan(ctx);
+            a.assistant_panel(ctx, plan.widths[0], plan.squeezed[0]);
+            let mut actions = Vec::new();
+            a.dock_columns(ctx, &plan, &mut actions);
+            canvas = ctx.available_rect().width();
+        });
+        canvas
+    }
+
+    /// A narrow window leaves the canvas room by narrowing or leaving out columns for the
+    /// frame, and never keeps the narrowed widths: a wide window draws them as kept (#2034).
+    #[test]
+    fn a_narrow_window_leaves_the_canvas_room_and_keeps_the_widths() {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        a.prefs.show_assistant = true;
+        let kept = a.prefs.dock;
+        for _ in 0..3 {
+            assert!(dock_frame(&mut a, &ctx, 1600.0) > 600.0);
+        }
+        for width in [1000.0, 800.0, 640.0, 500.0] {
+            for _ in 0..3 {
+                let canvas = dock_frame(&mut a, &ctx, width);
+                assert!(canvas >= dock::MIN_CANVAS - 1.0, "{width}: canvas {canvas}");
+            }
+            assert_eq!(a.prefs.dock, kept, "{width}: the kept widths stay");
+        }
+        // Wide again: the columns are back at their kept widths.
+        let canvas = dock_frame(&mut a, &ctx, 1600.0);
+        let _ = dock_frame(&mut a, &ctx, 1600.0);
+        assert_eq!(a.prefs.dock, kept);
+        let want = 1600.0 - kept.assistant_width - dock::LEFT_WIDTH - dock::RIGHT_WIDTH;
+        assert!(
+            (canvas - want).abs() < 2.0,
+            "{canvas}: the columns take their kept room again"
+        );
     }
 }
 

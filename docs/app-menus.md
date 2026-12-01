@@ -15,7 +15,8 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **New project**: create a new project folder, which is also a git repository.
 - **Open**: a file dialog titled "Open a WiringCraft project or another tool's project file", with the file types it opens: **All openable files** (the default), **WiringCraft project (project.toml)**, **SolidWorks Electrical archive (\*.tewzip)** and **EPLAN project (\*.elk, \*.zip)**. Picking a project's `project.toml` opens that project folder. Picking a `.tewzip`, `.elk` or `.zip` does what Open archive does (below), with the same options dialog. Any other file is refused with a message listing these types. The typed form it falls back to (when no file dialog can open) takes a project folder or any file the dialog takes, and does with a typed file what picking it does (a `project.toml` opens its project, an unknown file gets the same message). A file given on the command line is handled the same way. A project folder can also be opened from Recent projects or the start screen's recent list, or given on the command line.
 - **Open archive**: the same as picking one of these files in Open, with a file dialog that shows only them. Open a SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, or a zip of its `.edb` folder) as a new project. The import's options dialog asks as File > Import does; when Import is pressed a project folder is made next to the file, named after it without `.proj` (`Plant.proj.tewzip` gives `Plant`, then `Plant-2` when that is taken), the file is imported into it and it opens. Unsaved changes in the open project are asked about first, as for Open. When the import fails the folder is removed again and the project open before opens again. A zip without an EPLAN project's tables is refused. Starting the app with such a file as its argument does the same (with a `project.toml` as the argument it opens that project). In the ribbon it is on the **File** tab.
-- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. In the ribbon it is a drop-down on the File tab.
+- **Recent projects**: a submenu with the projects opened lately, the same list the start screen shows; pick one to open it. A folder that is gone shows muted and says why on hover. The ✕ before an entry takes it off the list (as **Remove from recent projects** does on the start screen) and leaves the list open. In the ribbon it is a drop-down on the File tab.
+- **Project manager**: a window with a table of projects: title, description, project number, customer, when each was created and last modified and by whom (from the project's git history; without one, the files' dates and no name), and the number of pages. The **Recent** tab lists the recent projects; **All** lists every project in the projects folders (each folder that is a project, and each project folder right inside one; the default projects folder until others are added with **Add** or **Browse…**, and ✕ takes one off again). The **Filter** box keeps the rows that have every typed word in some column, any case. A column heading sorts by it, a second click the other way, a third not at all. **Open** (or a double click) opens the selected project as Recent projects does; a project whose folder is gone or whose `project.toml` cannot be read shows muted with the reason in its Description column, and **Remove from recent projects** takes it off the recent list. A page count that could not be read shows as ?, and a folder that cannot be read is named under the folders with the reason; the dates are looked up in the background, so the table fills in as they come. The last projects folder cannot be taken off (add another one first), and a typed folder is read as in the other dialogs (`~` is the home folder, a bare name is in the default projects folder). **New project** and **Open archive** are there too. Also on the start screen and on the ribbon's File tab. Preview, Duplicate, Delete, Properties and Archive come later (see the issue tracker).
 - **Save**: save all changed pages.
 - **Save as**: save the project as a copy in a new folder and go on working in the copy.
 - **Close project**: close the open project and show the start screen. Unsaved changes are asked about first, as for Open. Not in a shared session.
@@ -50,7 +51,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Project properties**: edit the project's name, title-block fields, locations and revisions, and choose the reports Export PDF prints (every report that has rows unless a choice is made).
 - **Translations**: translate the project's texts into other languages (`translations.toml`).
 - ---
-- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first.
+- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first. Ctrl+Q (Cmd+Q on macOS) does the same. On macOS the app has no system application menu, so Cmd+Q is not taken by that menu's Quit, which would end the app without asking; quitting from the Dock still ends it without the question.
 
 ### Edit
 
@@ -97,9 +98,6 @@ the schematic behind it.
 - **Rename folder...**: rename the folder this page is in, on every page in it. A name another folder has merges the two (the pages go after that folder's pages) and the status line says "Merged into folder X".
 - Folder names are trimmed; a blank name, a line break or another control character, `/` or `\` (kept for folders inside folders later), and `Other sheets` (the table of contents' heading for the sheets after the pages) are refused with the reason. Letter case aside a name is the folder that has it, also for letters such as Æ/æ and Ø/ø. The cover page stays outside every folder, and a folder change (menu or drag), a Move page up / down or a merge that would move a page past the cover page, and so give the cover another number, is refused.
 - ---
-- **Previous page**: open the page before this one.
-- **Next page**: open the page after this one.
-- ---
 - **Delete page**: delete this page (asks first).
 - ---
 - **Panel layout**: add a cabinet panel layout: a 600 x 800 mm mounting plate with wire ducts and DIN rails.
@@ -108,19 +106,46 @@ the schematic behind it.
 
 ### View
 
+Navigation:
+
+- **Previous page**: open the page before this one.
+- **Next page**: open the page after this one.
+- **Go to page** (Ctrl+G): open a page by its number or a part of its title. The number is matched first (case does not matter), then the first page whose title holds the text; when none does, the dialog stays open and says so.
+- ---
+
+Zoom:
+
+- **Zoom to area** (Z): drag a rectangle round the part of the page to show; the view fits the rectangle up to where the button was let go, and the tool ends. Escape cancels it. While it is on, a click selects nothing and opens no cross-reference or comment. In the panel layout view it zooms the same way and moves no device.
+- **Fit page**: show the whole page.
 - **Zoom in**: show the page larger.
 - **Zoom out**: show the page smaller.
-- **Fit page**: show the whole page.
+- **Pan** (P): while it is on, a drag with the left button moves the view instead of drawing or selecting, and a click opens no cross-reference or comment; Escape (or picking a tool) ends it. In the panel layout view it pans the same way and moves no device. The middle and right buttons pan at any time.
 - ---
-- **Grid**: show or hide the grid.
-- **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets.
+
+Drawing options:
+
+- **Grid** (G or F7): show or hide the grid.
+- **Snap** (F9): snap clicks and drags to the snap step, or let them land where the pointer is. The arrow keys move by the snap step either way, on a page and in the panel layout view.
+- **Orthomode** (F8): while it is on, each new point of a line, polyline or dimension lines up with the point before it, horizontally or vertically (whichever way the pointer is further along). Rectangles, circles and arcs are not changed, and wires are always orthogonal. Kept in the [preferences](preferences.md).
+- **Object snap** (F3): while it is on, a click with a drawing tool (line, rectangle, circle, arc, polyline, dimension, cloud) near a pin or a graphic's endpoint, midpoint or circle or arc centre lands exactly on that point, and a small square marks the point under the pointer. Which kinds of graphic points it catches is set in Parameters; hidden drawings are not caught. Kept in the [preferences](preferences.md).
+- **Line weights**: show the lines of the page at their weights (thick frame lines, wires heavier than drawings), or draw every line thin, also the device outlines and wire routes of the panel layout view. This changes the canvas only: the PDF and other exports are drawn as before. Kept in the [preferences](preferences.md).
+- **Parameters**: set the snap step (any step above 0 up to 100 mm; a step from the preferences is shown and kept as it is) and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
+- ---
+- **Dockable panels** (a submenu; on the ribbon the View tab's Dockable panels and Panel layout groups):
+  - Show: **Pages**, **Panels**, **Devices**, **Symbols**, **Properties**, **Comments**: show or hide that side panel. A ticked entry is shown. A hidden panel keeps its side and width for when it shows again. Kept in the [preferences](preferences.md).
+  - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets (a window of its own).
+  - **Assistant**: show or hide the AI assistant: tell it what to draw or change and it works in the open project.
+  - Panel layout: **Save panel layout** keeps which panels show, their sides and widths, and whether the layer list and the assistant are shown; **Restore panel layout** brings that back (greyed out until a layout is saved); **Reset panel layout** goes back to the built-in layout (Pages, Panels and Devices on the left, Symbols, Properties and Comments on the right, the assistant and the layer list hidden). Reset keeps the saved layout.
+- ---
 - **Layout**: switch between the classic toolbars and the ribbon.
 - **Dark mode**: switch between the light and dark interface.
-- ---
-- **Assistant**: show or hide the AI assistant: tell it what to draw or change and it works in the open project.
+
+To move a side panel to the other side, or hide it, use the small **⋯** menu on its heading. The assistant's heading has the same menu to move it.
 
 ### Library
 
+- **Library manager**: manage the project's library sources (add, remove, reorder, sync) and browse, rename, recategorise and delete its symbols; see [library-manager.md](library-manager.md).
+- ---
 - **Library**: compare the project's library items with the library.
 - **Update**: take the newer library versions of the project's symbols and parts, then show the library status.
 - ---

@@ -1,0 +1,2116 @@
+//! The Library manager (#2035): one window with a tab per kind of library item, over the
+//! project's library sources and its own copies. This first part has two tabs:
+//!
+//! - **Library sources**: the project's `[[library]]` sources in order, to add (as
+//!   `wiringcraft-cli lib add` does, through [`wc_library::add_source`]), remove, move up and
+//!   down (the first source that has an item wins) and sync (git sources). The syncs run are
+//!   kept by the app ([`Syncs`]), so closing the window neither forgets nor silences one.
+//! - **Symbols**: every symbol of every source and the project's own copies, grouped by
+//!   category and searchable; a project copy can be renamed, moved to another category or
+//!   deleted (when no page uses it), and any symbol opened in the symbol editor.
+//! - **Manufacturer parts**: every part of every source and the project's own copies, grouped
+//!   by maker or by category and searchable; a part can be made in the project, a project copy
+//!   edited or deleted (when no device uses it), and a footprint drawing or 3D model attached
+//!   as the panel layout attaches them.
+//!
+//! Every change is one undo step of the project and is saved with it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use eframe::egui::{self, RichText};
+use wc_core::Symbol;
+use wc_core::lock::ItemKind;
+use wc_core::project::LibrarySource;
+
+use crate::state::Open;
+use crate::theme::Theme;
+
+/// The window's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Sources,
+    Symbols,
+    Parts,
+}
+
+/// What the order of the sources means, shown on the sources tab.
+pub const ORDER_NOTE: &str = "Sources higher in the list win: when two sources hold a symbol or part with the same id, the project takes it from the one listed first. The project's own copies (vendor/) are used before any source.";
+
+/// Why a library source's symbol cannot be changed here, shown on the symbols tab.
+pub const READ_ONLY_NOTE: &str = "Rename, Category and Delete change the project's own copies only. A library source's files are not written from here: open the symbol in the symbol editor to change it in its library.";
+
+/// Why the window changes nothing in a shared session: the session's Undo goes through its own
+/// history, which does not put back the symbol files a rename or delete removes.
+pub const SHARED_NOTE: &str =
+    "Not done: the Library manager changes nothing in a shared session. Stop sharing (or leave) first.";
+
+/// The name shown for symbols without a category.
+pub const NO_CATEGORY: &str = "(no category)";
+
+/// Where a listed symbol comes from.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// The project's own copy (`vendor/symbols`), pinned in its lock.
+    Project,
+    /// A library source, by name.
+    Source(String),
+}
+
+impl Origin {
+    /// As the list shows it.
+    pub fn label(&self) -> String {
+        match self {
+            Origin::Project => "project copy".to_owned(),
+            Origin::Source(s) => format!("library {s}"),
+        }
+    }
+}
+
+/// One symbol in the symbols tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolRow {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub origin: Origin,
+    /// The earlier source (or the project's copy) that wins for this id, when it is not this.
+    pub hidden_by: Option<String>,
+}
+
+impl SymbolRow {
+    fn of(s: &Symbol, id: &str, origin: Origin) -> Self {
+        SymbolRow {
+            id: id.to_owned(),
+            name: s.name.clone(),
+            category: s.category.trim().to_owned(),
+            description: s.description.clone(),
+            origin,
+            hidden_by: None,
+        }
+    }
+
+    /// Whether every word of `query` is in the id, name, category or description (ignoring
+    /// case); an empty query matches everything.
+    pub fn matches(&self, query: &str) -> bool {
+        let hay = format!("{} {} {} {}", self.id, self.name, self.category, self.description).to_lowercase();
+        query.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+    }
+}
+
+/// The symbols of the project's own copies, then of each library source in order. An id an
+/// earlier entry also has is marked as hidden by it.
+pub fn symbol_rows(open: &Open) -> (Vec<SymbolRow>, Option<String>) {
+    let mut rows = Vec::new();
+    for id in open.project.lock.symbols.keys() {
+        let copy = match open.symbols.get(id) {
+            Some(s) => Some(s.clone()),
+            None => wc_core::store::read_vendored_symbol(&open.dir, id).ok(),
+        };
+        if let Some(s) = copy {
+            rows.push(SymbolRow::of(&s, id, Origin::Project));
+        }
+    }
+    let mut problem = None;
+    match wc_library::Library::open(&open.dir, &open.project) {
+        Ok(lib) => {
+            for source in &lib.sources {
+                for id in source.list(ItemKind::Symbol) {
+                    if let Ok(s) = lib.symbol_in(&source.name, &id) {
+                        rows.push(SymbolRow::of(&s, &id, Origin::Source(source.name.clone())));
+                    }
+                }
+            }
+        }
+        Err(e) => problem = Some(format!("The library sources could not be read: {e}")),
+    }
+    let mut first: BTreeMap<String, String> = BTreeMap::new();
+    for row in &mut rows {
+        let winner = match &row.origin {
+            Origin::Project => "the project's copy".to_owned(),
+            Origin::Source(s) => format!("library {s}"),
+        };
+        match first.get(&row.id) {
+            Some(w) => row.hidden_by = Some(w.clone()),
+            None => {
+                first.insert(row.id.clone(), winner);
+            }
+        }
+    }
+    (rows, problem)
+}
+
+/// The rows matching `query`, by category (sorted, ignoring case), each in id order.
+pub fn grouped<'a>(rows: &'a [SymbolRow], query: &str) -> Vec<(String, Vec<&'a SymbolRow>)> {
+    let mut groups: BTreeMap<(String, String), Vec<&SymbolRow>> = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.matches(query)) {
+        let name = if row.category.is_empty() {
+            NO_CATEGORY.to_owned()
+        } else {
+            row.category.clone()
+        };
+        groups.entry((name.to_lowercase(), name)).or_default().push(row);
+    }
+    groups
+        .into_iter()
+        .map(|((_, name), mut list)| {
+            list.sort_by(|a, b| (&a.id, &a.origin).cmp(&(&b.id, &b.origin)));
+            (name, list)
+        })
+        .collect()
+}
+
+/// Why a library source's part cannot be edited here, shown on the parts tab.
+pub const PARTS_READ_ONLY_NOTE: &str = "Save changes and Delete change the project's own copies only; New part makes one. A library source's part files are not written from here, except by Attach footprint drawing and Attach 3D model, which store the file with the part in its library as the panel layout does.";
+
+/// How the parts tab groups its list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartGroup {
+    #[default]
+    Maker,
+    Category,
+}
+
+/// The name shown for parts without a maker.
+pub const NO_MAKER: &str = "(no maker)";
+
+/// One part in the parts tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartRow {
+    pub part: wc_core::Part,
+    /// Its `Category` property, else the category of the symbol it is drawn with.
+    pub category: String,
+    pub origin: Origin,
+    /// The earlier source (or the project's copy) that wins for this id, when it is not this.
+    pub hidden_by: Option<String>,
+}
+
+impl PartRow {
+    /// Whether every word of `query` is in the id, maker, order number, description or a
+    /// property's name or value (ignoring case); an empty query matches everything.
+    pub fn matches(&self, query: &str) -> bool {
+        let p = &self.part;
+        let mut hay = format!("{} {} {} {}", p.id, p.manufacturer, p.order_number, p.description);
+        for (k, v) in &p.properties {
+            hay.push_str(&format!(" {k} {v}"));
+        }
+        let hay = hay.to_lowercase();
+        query.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+    }
+}
+
+/// The category a part is listed under: its `Category` property (in any letter case), else
+/// the category of its symbol in `symbol_categories`.
+fn part_category(p: &wc_core::Part, symbol_categories: &BTreeMap<String, String>) -> String {
+    p.properties
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("category"))
+        .map(|(_, v)| v.trim().to_owned())
+        .or_else(|| p.symbol.as_ref().and_then(|s| symbol_categories.get(s).cloned()))
+        .unwrap_or_default()
+}
+
+/// The parts of the project's own copies, then of each library source in order. An id an
+/// earlier entry also has is marked as hidden by it. `symbols` gives the parts' categories.
+pub fn part_rows(open: &Open, symbols: &[SymbolRow]) -> (Vec<PartRow>, Option<String>) {
+    let mut cats: BTreeMap<String, String> = BTreeMap::new();
+    for s in symbols.iter().filter(|s| s.hidden_by.is_none()) {
+        cats.insert(s.id.clone(), s.category.clone());
+    }
+    let row = |p: wc_core::Part, origin: Origin| PartRow {
+        category: part_category(&p, &cats),
+        part: p,
+        origin,
+        hidden_by: None,
+    };
+    let mut rows = Vec::new();
+    for id in open.project.lock.parts.keys() {
+        let copy = match open.parts.get(id) {
+            Some(p) => Some(p.clone()),
+            None => open.vendored_part(id).ok(),
+        };
+        if let Some(p) = copy {
+            rows.push(row(p, Origin::Project));
+        }
+    }
+    let mut problem = None;
+    match wc_library::Library::open(&open.dir, &open.project) {
+        Ok(lib) => {
+            for source in &lib.sources {
+                for id in source.list(ItemKind::Part) {
+                    if let Ok(p) = lib.part_in(&source.name, &id) {
+                        rows.push(row(p, Origin::Source(source.name.clone())));
+                    }
+                }
+            }
+        }
+        Err(e) => problem = Some(format!("The library sources could not be read: {e}")),
+    }
+    let mut first: BTreeMap<String, String> = BTreeMap::new();
+    for r in &mut rows {
+        let winner = match &r.origin {
+            Origin::Project => "the project's copy".to_owned(),
+            Origin::Source(s) => format!("library {s}"),
+        };
+        match first.get(&r.part.id) {
+            Some(w) => r.hidden_by = Some(w.clone()),
+            None => {
+                first.insert(r.part.id.clone(), winner);
+            }
+        }
+    }
+    (rows, problem)
+}
+
+/// The part rows matching `query`, by maker or by category (sorted, ignoring case), each in
+/// order number order.
+pub fn grouped_parts<'a>(rows: &'a [PartRow], query: &str, by: PartGroup) -> Vec<(String, Vec<&'a PartRow>)> {
+    let mut groups: BTreeMap<(String, String), Vec<&PartRow>> = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.matches(query)) {
+        let (name, none) = match by {
+            PartGroup::Maker => (row.part.manufacturer.trim(), NO_MAKER),
+            PartGroup::Category => (row.category.as_str(), NO_CATEGORY),
+        };
+        let name = if name.is_empty() {
+            none.to_owned()
+        } else {
+            name.to_owned()
+        };
+        groups.entry((name.to_lowercase(), name)).or_default().push(row);
+    }
+    groups
+        .into_iter()
+        .map(|((_, name), mut list)| {
+            list.sort_by(|a, b| {
+                (&a.part.order_number, &a.part.id, &a.origin).cmp(&(&b.part.order_number, &b.part.id, &b.origin))
+            });
+            (name, list)
+        })
+        .collect()
+}
+
+/// Whether a part has a footprint drawing and a 3D model, as the parts tab shows it, so
+/// Attach is known to add or to replace.
+pub fn drawings_line(p: &wc_core::Part) -> String {
+    let len = wc_core::geom::format_length;
+    let footprint = match &p.footprint {
+        Some(f) => format!("{} x {} mm", len(f.width), len(f.height)),
+        None => "none".to_owned(),
+    };
+    let model = match &p.model {
+        Some(m) => format!("{} x {} x {} mm", len(m.width), len(m.height), len(m.depth)),
+        None => "none".to_owned(),
+    };
+    format!("Footprint drawing: {footprint}. 3D model: {model}.")
+}
+
+/// A part's properties as the form shows them: one `Name = value` a line.
+pub fn properties_text(p: &BTreeMap<String, String>) -> String {
+    p.iter().map(|(k, v)| format!("{k} = {v}\n")).collect()
+}
+
+/// The properties typed in the form, one `Name = value` a line (empty lines are skipped).
+pub fn parse_properties(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match line.split_once('=') {
+            Some((k, v)) if !k.trim().is_empty() => {
+                out.insert(k.trim().to_owned(), v.trim().to_owned());
+            }
+            _ => {
+                return Err(format!(
+                    "Property line {} is not \"Name = value\": {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The fields of the parts tab's form.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PartForm {
+    pub manufacturer: String,
+    pub order_number: String,
+    pub description: String,
+    pub symbol: String,
+    /// One `Name = value` a line.
+    pub properties: String,
+}
+
+impl PartForm {
+    /// The form filled from `p`.
+    pub fn of(p: &wc_core::Part) -> Self {
+        PartForm {
+            manufacturer: p.manufacturer.clone(),
+            order_number: p.order_number.clone(),
+            description: p.description.clone(),
+            symbol: p.symbol.clone().unwrap_or_default(),
+            properties: properties_text(&p.properties),
+        }
+    }
+
+    /// The part the form describes (its id is left empty).
+    pub fn part(&self) -> Result<wc_core::Part, String> {
+        let symbol = self.symbol.trim();
+        Ok(wc_core::Part {
+            manufacturer: self.manufacturer.trim().to_owned(),
+            order_number: self.order_number.trim().to_owned(),
+            description: self.description.trim().to_owned(),
+            symbol: (!symbol.is_empty()).then(|| symbol.to_owned()),
+            properties: parse_properties(&self.properties)?,
+            ..wc_core::Part::default()
+        })
+    }
+}
+
+/// Add a library source after the others, as one undo step: checked as `lib add` checks it,
+/// and the form's location must not be empty.
+pub fn add_source(open: &mut Open, source: LibrarySource) -> Result<(), String> {
+    if source.location.trim().is_empty() {
+        return Err(format!(
+            "source {:?} has no location: give a folder or a git URL",
+            source.name
+        ));
+    }
+    let mut sources = open.project.meta.libraries.clone();
+    wc_library::add_source(&mut sources, source)?;
+    set_sources(open, sources);
+    Ok(())
+}
+
+/// Remove source `k`, as one undo step. The project keeps its copies of the source's items.
+pub fn remove_source(open: &mut Open, k: usize) {
+    let mut sources = open.project.meta.libraries.clone();
+    if k < sources.len() {
+        sources.remove(k);
+        set_sources(open, sources);
+    }
+}
+
+/// Move source `k` one place up (earlier, so it wins over the one above) or down, as one undo
+/// step; a move past either end does nothing.
+pub fn move_source(open: &mut Open, k: usize, up: bool) {
+    let mut sources = open.project.meta.libraries.clone();
+    let other = if up { k.checked_sub(1) } else { Some(k + 1) };
+    if let Some(other) = other.filter(|o| *o < sources.len() && k < sources.len()) {
+        sources.swap(k, other);
+        set_sources(open, sources);
+    }
+}
+
+fn set_sources(open: &mut Open, sources: Vec<LibrarySource>) {
+    open.checkpoint();
+    open.project.meta.libraries = sources;
+    // The place list, the part picker and the library's check rules follow the new order.
+    open.refresh_library();
+}
+
+/// What the window asks of the app after a frame.
+#[derive(Debug, Default)]
+pub enum Outcome {
+    #[default]
+    None,
+    /// Open this symbol in the symbol editor: its id, the version shown and its library
+    /// source (for a project copy, the source it was taken from).
+    Edit {
+        id: String,
+        symbol: Box<Symbol>,
+        source: String,
+    },
+    /// Attach a footprint drawing or 3D model to this part, as the panel layout does: the app
+    /// asks for the file.
+    Attach(crate::panels::Attach, String),
+}
+
+/// A finished sync: the project folder it was started for, and what it did (or why not).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncDone {
+    pub dir: PathBuf,
+    pub message: String,
+    /// The sync went through, so the project's library is read again.
+    pub ok: bool,
+}
+
+/// The git syncs running off the window thread. Kept by the app, not the window, so closing
+/// and opening the Library manager again neither forgets one (its Sync button stays off) nor
+/// drops its outcome. Keyed by source name, ignoring ASCII case, as the cache folder is.
+#[derive(Default)]
+pub struct Syncs {
+    running: Vec<RunningSync>,
+}
+
+type SyncResult = Result<String, String>;
+
+struct RunningSync {
+    name: String,
+    dir: PathBuf,
+    done: mpsc::Receiver<SyncResult>,
+}
+
+impl Syncs {
+    /// Whether a sync of the source named `name` runs.
+    pub fn running(&self, name: &str) -> bool {
+        self.running.iter().any(|r| r.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn any(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    /// Start syncing `source` of the project in `dir` (a git clone or fetch) off the window
+    /// thread. Refused while a sync of a source with that name runs.
+    pub fn start(&mut self, dir: &Path, source: &LibrarySource) -> Result<(), String> {
+        let (dir, s) = (dir.to_path_buf(), source.clone());
+        self.start_with(&source.name, dir.clone(), move || {
+            wc_library::sync_source(&dir, &s).map_err(|e| e.to_string())
+        })
+    }
+
+    /// [`Syncs::start`] with the work given, for tests.
+    pub fn start_with(
+        &mut self,
+        name: &str,
+        dir: PathBuf,
+        job: impl FnOnce() -> SyncResult + Send + 'static,
+    ) -> Result<(), String> {
+        if self.running(name) {
+            return Err(format!(
+                "{name} is syncing already; it can be synced again once that is done."
+            ));
+        }
+        let (tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(job());
+        });
+        self.running.push(RunningSync {
+            name: name.to_owned(),
+            dir,
+            done,
+        });
+        Ok(())
+    }
+
+    /// The syncs that finished since the last call, in the order they were started.
+    pub fn poll(&mut self) -> Vec<SyncDone> {
+        let mut finished = Vec::new();
+        self.running.retain(|r| {
+            let (message, ok) = match r.done.try_recv() {
+                Ok(Ok(line)) => (format!("Synced: {line}"), true),
+                Ok(Err(e)) => (format!("{} was not synced: {e}", r.name), false),
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    (format!("{} was not synced: the sync stopped.", r.name), false)
+                }
+            };
+            finished.push(SyncDone {
+                dir: r.dir.clone(),
+                message,
+                ok,
+            });
+            false
+        });
+        finished
+    }
+}
+
+/// The window's state.
+#[derive(Default)]
+pub struct LibraryManager {
+    /// The project folder the window was opened for: another project opened since closes it.
+    pub owner: Option<PathBuf>,
+    /// A shared session is running (set by the app each frame): changes are refused.
+    pub shared: bool,
+    pub tab: Tab,
+    /// The Add source form.
+    pub new_name: String,
+    pub new_kind: String,
+    pub new_location: String,
+    pub new_reference: String,
+    /// What the last change did, or why it was refused.
+    pub message: String,
+    /// The symbols tab's search text.
+    pub query: String,
+    /// The symbols listed, and the project and library versions they were read for.
+    rows: Vec<SymbolRow>,
+    rows_problem: Option<String>,
+    rows_for: Option<(u64, u64)>,
+    /// The symbol picked in the list.
+    pub picked: Option<(Origin, String)>,
+    /// The id and category typed for the picked project copy.
+    pub rename: String,
+    pub category: String,
+    /// The parts tab's search text and grouping.
+    pub part_query: String,
+    pub part_group: PartGroup,
+    /// The parts listed, and the project and library versions they were read for.
+    part_rows: Vec<PartRow>,
+    part_rows_problem: Option<String>,
+    part_rows_for: Option<(u64, u64)>,
+    /// The part picked in the list, or `None` with [`LibraryManager::new_part`] for a new one.
+    pub picked_part: Option<(Origin, String)>,
+    /// The form describes a new part, not the picked one.
+    pub new_part: bool,
+    pub part_form: PartForm,
+}
+
+impl LibraryManager {
+    /// A window for the project open in `open`.
+    pub fn for_project(open: &Open) -> Self {
+        Self {
+            owner: Some(open.dir.clone()),
+            new_kind: "folder".into(),
+            ..Self::default()
+        }
+    }
+
+    /// The symbols listed, read again when the project or its library changed.
+    pub fn rows(&mut self, open: &Open) -> &[SymbolRow] {
+        let now = (open.revision(), open.library_load());
+        if self.rows_for != Some(now) {
+            (self.rows, self.rows_problem) = symbol_rows(open);
+            self.rows_for = Some(now);
+        }
+        &self.rows
+    }
+
+    /// The parts listed, read again when the project or its library changed.
+    pub fn part_rows(&mut self, open: &Open) -> &[PartRow] {
+        let now = (open.revision(), open.library_load());
+        if self.part_rows_for != Some(now) {
+            self.rows(open);
+            (self.part_rows, self.part_rows_problem) = part_rows(open, &self.rows);
+            self.part_rows_for = Some(now);
+        }
+        &self.part_rows
+    }
+
+    /// Show the window; returns false once it is closed, and what it asks of the app.
+    /// `syncs` are the app's running syncs (see [`Syncs`]).
+    pub fn show(&mut self, ctx: &egui::Context, open: &mut Open, syncs: &mut Syncs) -> (bool, Outcome) {
+        let mut keep = true;
+        let mut out = Outcome::None;
+        egui::Window::new("Library manager")
+            .open(&mut keep)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(620.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.tab, Tab::Sources, "Library sources");
+                    ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
+                    ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
+                });
+                ui.separator();
+                match self.tab {
+                    Tab::Sources => self.sources_tab(ui, open, syncs),
+                    Tab::Symbols => out = self.symbols_tab(ui, open),
+                    Tab::Parts => out = self.parts_tab(ui, open),
+                }
+                if !self.message.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new(&self.message).small());
+                }
+            });
+        (keep, out)
+    }
+
+    /// Start syncing source `k` (a git clone or fetch) off the window thread; the app reports
+    /// its outcome, here or on the main window's message line once this window is closed.
+    pub fn start_sync(&mut self, open: &Open, k: usize, syncs: &mut Syncs) {
+        let Some(source) = open.project.meta.libraries.get(k) else {
+            return;
+        };
+        self.message = match syncs.start(&open.dir, source) {
+            Ok(()) => format!("Syncing {}…", source.name),
+            Err(e) => e,
+        };
+    }
+
+    /// The Add source form as a source.
+    fn new_source(&self) -> LibrarySource {
+        let reference = self.new_reference.trim();
+        LibrarySource {
+            name: self.new_name.trim().to_owned(),
+            kind: self.new_kind.clone(),
+            location: self.new_location.trim().to_owned(),
+            reference: (self.new_kind == "git" && !reference.is_empty()).then(|| reference.to_owned()),
+        }
+    }
+
+    /// Add the source the form describes; the form is emptied when it is added.
+    pub fn add(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let source = self.new_source();
+        let name = source.name.clone();
+        match add_source(open, source) {
+            Ok(()) => {
+                self.message = if self.new_kind == "git" {
+                    format!("Added {name}. Sync it to fetch its items.")
+                } else {
+                    format!("Added {name}.")
+                };
+                self.new_name.clear();
+                self.new_location.clear();
+                self.new_reference.clear();
+            }
+            Err(e) => self.message = format!("Not added: {e}"),
+        }
+    }
+
+    fn sources_tab(&mut self, ui: &mut egui::Ui, open: &mut Open, syncs: &mut Syncs) {
+        let faint = Theme::of(ui.ctx()).faint;
+        ui.label(RichText::new(ORDER_NOTE).color(faint));
+        ui.add_space(4.0);
+        let sources = open.project.meta.libraries.clone();
+        let last = sources.len().saturating_sub(1);
+        let mut change: Option<(usize, &str)> = None;
+        if sources.is_empty() {
+            ui.label(RichText::new("The project has no library sources yet. Add one below.").color(faint));
+        }
+        egui::Grid::new("library sources")
+            .num_columns(6)
+            .striped(true)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                if !sources.is_empty() {
+                    for h in ["#", "Name", "Kind", "Location", "Reference", ""] {
+                        ui.label(RichText::new(h).strong());
+                    }
+                    ui.end_row();
+                }
+                for (k, s) in sources.iter().enumerate() {
+                    ui.label(format!("{}", k + 1));
+                    ui.label(&s.name);
+                    ui.label(&s.kind);
+                    ui.label(wc_library::redact_location(&s.location));
+                    ui.label(s.reference.as_deref().unwrap_or(""));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(k > 0, egui::Button::new("Up"))
+                            .on_hover_text("Move up: this source wins over the one above")
+                            .clicked()
+                        {
+                            change = Some((k, "up"));
+                        }
+                        if ui
+                            .add_enabled(k < last, egui::Button::new("Down"))
+                            .on_hover_text("Move down: the one below wins over this source")
+                            .clicked()
+                        {
+                            change = Some((k, "down"));
+                        }
+                        if s.kind == "git"
+                            && ui
+                                .add_enabled(!syncs.running(&s.name), egui::Button::new("Sync"))
+                                .on_hover_text("Clone or fetch this git source into the local cache")
+                                .clicked()
+                        {
+                            change = Some((k, "sync"));
+                        }
+                        if ui
+                            .button("Remove")
+                            .on_hover_text(
+                                "Take the source off the list; the project keeps its copies of the items it uses",
+                            )
+                            .clicked()
+                        {
+                            change = Some((k, "remove"));
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        match change {
+            Some((_, "up" | "down" | "remove")) if self.shared => self.message = SHARED_NOTE.into(),
+            Some((k, "up")) => move_source(open, k, true),
+            Some((k, "down")) => move_source(open, k, false),
+            Some((k, "sync")) => self.start_sync(open, k, syncs),
+            Some((k, "remove")) => {
+                let name = sources.get(k).map(|s| s.name.clone()).unwrap_or_default();
+                remove_source(open, k);
+                self.message = format!("Removed {name}; Undo brings it back.");
+            }
+            _ => {}
+        }
+        ui.separator();
+        ui.label(RichText::new("Add a source").strong());
+        egui::Grid::new("add library source")
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("Name");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_name)
+                        .hint_text("shop")
+                        .desired_width(260.0),
+                );
+                ui.end_row();
+                ui.label("Kind");
+                egui::ComboBox::from_id_salt("library source kind")
+                    .selected_text(self.new_kind.clone())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.new_kind, "folder".to_owned(), "folder");
+                        ui.selectable_value(&mut self.new_kind, "git".to_owned(), "git");
+                    });
+                ui.end_row();
+                ui.label("Location");
+                let hint = if self.new_kind == "git" {
+                    "https://example.com/library.git"
+                } else {
+                    "a folder, relative to the project or absolute"
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_location)
+                        .hint_text(hint)
+                        .desired_width(260.0),
+                );
+                ui.end_row();
+                if self.new_kind == "git" {
+                    ui.label("Reference");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_reference)
+                            .hint_text("branch, tag or commit (default branch when empty)")
+                            .desired_width(260.0),
+                    );
+                    ui.end_row();
+                }
+            });
+        if ui
+            .button("Add")
+            .on_hover_text("Add the source after the others, as `lib add` does")
+            .clicked()
+        {
+            self.add(open);
+        }
+    }
+
+    fn symbols_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let faint = Theme::of(ui.ctx()).faint;
+        ui.label(RichText::new(READ_ONLY_NOTE).color(faint));
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("id, name, category or description")
+                    .desired_width(300.0),
+            );
+        });
+        self.rows(open);
+        if let Some(p) = &self.rows_problem {
+            ui.label(RichText::new(p).color(Theme::of(ui.ctx()).error));
+        }
+        let mut picked = None;
+        let groups = grouped(&self.rows, &self.query);
+        if groups.is_empty() {
+            ui.label(RichText::new("No symbols match.").color(faint));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("library manager symbols")
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let searching = !self.query.trim().is_empty();
+                for (category, rows) in &groups {
+                    egui::CollapsingHeader::new(format!("{category} ({})", rows.len()))
+                        .id_salt(category)
+                        .open(searching.then_some(true))
+                        .show(ui, |ui| {
+                            for row in rows {
+                                let key = (row.origin.clone(), row.id.clone());
+                                let mut text = format!("{}  {}  [{}]", row.id, row.name, row.origin.label());
+                                if let Some(w) = &row.hidden_by {
+                                    text.push_str(&format!("  (not used: {w} wins)"));
+                                }
+                                let on = self.picked.as_ref() == Some(&key);
+                                let r = ui.selectable_label(on, text);
+                                let r = if row.description.is_empty() {
+                                    r
+                                } else {
+                                    r.on_hover_text(&row.description)
+                                };
+                                if r.clicked() {
+                                    picked = Some(key);
+                                }
+                            }
+                        });
+                }
+            });
+        if let Some(p) = picked {
+            self.pick(p);
+        }
+        ui.separator();
+        self.picked_symbol(ui, open)
+    }
+
+    /// Pick a symbol in the list: its id and category fill the fields.
+    pub fn pick(&mut self, key: (Origin, String)) {
+        if let Some(row) = self.rows.iter().find(|r| (&r.origin, &r.id) == (&key.0, &key.1)) {
+            self.rename = row.id.clone();
+            self.category = row.category.clone();
+        }
+        self.picked = Some(key);
+    }
+
+    fn picked_symbol(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let Some((origin, id)) = self.picked.clone() else {
+            ui.label(
+                RichText::new("Pick a symbol to open, rename, recategorise or delete it.")
+                    .color(Theme::of(ui.ctx()).faint),
+            );
+            return Outcome::None;
+        };
+        let mut out = Outcome::None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{id} ({})", origin.label())).strong());
+            if ui
+                .button("Open in symbol editor")
+                .on_hover_text("Change the symbol's drawing and pins, and save it into a library folder")
+                .clicked()
+            {
+                out = self.edit(open, &origin, &id);
+            }
+        });
+        let own = origin == Origin::Project;
+        ui.add_enabled_ui(own, |ui| {
+            egui::Grid::new("library manager symbol")
+                .num_columns(3)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("Id");
+                    ui.add(egui::TextEdit::singleline(&mut self.rename).desired_width(220.0));
+                    if ui
+                        .button("Rename")
+                        .on_hover_text("Give the project's copy this id; the placed symbols follow")
+                        .clicked()
+                    {
+                        self.apply(open, &id, Change::Rename);
+                    }
+                    ui.end_row();
+                    ui.label("Category");
+                    ui.add(egui::TextEdit::singleline(&mut self.category).desired_width(220.0));
+                    if ui.button("Set category").clicked() {
+                        self.apply(open, &id, Change::Category);
+                    }
+                    ui.end_row();
+                });
+            if ui
+                .button("Delete")
+                .on_hover_text("Delete the project's copy; refused while a page uses it")
+                .clicked()
+            {
+                self.apply(open, &id, Change::Delete);
+            }
+        });
+        if !own {
+            ui.label(
+                RichText::new("This is a library source's symbol: it is changed in its library, not here.")
+                    .color(Theme::of(ui.ctx()).faint),
+            );
+        }
+        out
+    }
+
+    /// Ask the app to open a symbol in the symbol editor.
+    pub fn edit(&mut self, open: &Open, origin: &Origin, id: &str) -> Outcome {
+        let found = match origin {
+            Origin::Project => open
+                .project
+                .lock
+                .symbols
+                .get(id)
+                .map(|pin| pin.source.clone())
+                .ok_or_else(|| format!("The project has no copy of {id}."))
+                .and_then(|source| {
+                    let s = match open.symbols.get(id) {
+                        Some(s) => s.clone(),
+                        None => wc_core::store::read_vendored_symbol(&open.dir, id).map_err(|e| e.to_string())?,
+                    };
+                    Ok((s, source))
+                }),
+            Origin::Source(source) => wc_library::Library::open(&open.dir, &open.project)
+                .and_then(|lib| lib.symbol_in(source, id))
+                .map(|s| (s, source.clone()))
+                .map_err(|e| e.to_string()),
+        };
+        match found {
+            Ok((symbol, source)) => Outcome::Edit {
+                id: id.to_owned(),
+                symbol: Box::new(symbol),
+                source,
+            },
+            Err(e) => {
+                self.message = format!("{id} could not be opened: {e}");
+                Outcome::None
+            }
+        }
+    }
+
+    /// Change the picked project copy `id` as the fields say; the outcome shows as the message.
+    pub fn apply(&mut self, open: &mut Open, id: &str, change: Change) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let result = match change {
+            Change::Rename => open.rename_symbol_copy(id, &self.rename).map(|()| {
+                let to = self.rename.trim().to_owned();
+                self.picked = Some((Origin::Project, to.clone()));
+                format!("Renamed {id} to {to}.")
+            }),
+            Change::Category => open
+                .set_symbol_copy_category(id, &self.category)
+                .map(|()| format!("{id} is in category {}.", self.category.trim())),
+            Change::Delete => open.delete_symbol_copy(id).map(|()| {
+                self.picked = None;
+                format!("Deleted the project's copy of {id}; Undo brings it back.")
+            }),
+        };
+        self.message = match result {
+            Ok(m) => m,
+            Err(e) => e,
+        };
+    }
+}
+
+/// A change to the picked project copy.
+#[derive(Debug, Clone, Copy)]
+pub enum Change {
+    Rename,
+    Category,
+    Delete,
+}
+
+/// A change made on the parts tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartChange {
+    /// Make the part the form describes in the project.
+    Create,
+    /// Give the picked project copy the form's fields.
+    Save,
+    /// Delete the picked project copy.
+    Delete,
+}
+
+impl LibraryManager {
+    fn parts_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(PARTS_READ_ONLY_NOTE).color(theme.faint));
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.part_query)
+                    .hint_text("maker, order number, description or property")
+                    .desired_width(260.0),
+            );
+            ui.label("Group by");
+            ui.selectable_value(&mut self.part_group, PartGroup::Maker, "Maker");
+            ui.selectable_value(&mut self.part_group, PartGroup::Category, "Category");
+            if ui
+                .button("New part")
+                .on_hover_text("Make a part of the project's own: fill in the form below, then Create")
+                .clicked()
+            {
+                self.start_new_part();
+            }
+        });
+        self.part_rows(open);
+        if let Some(p) = &self.part_rows_problem {
+            ui.label(RichText::new(p).color(theme.error));
+        }
+        let mut picked = None;
+        let groups = grouped_parts(&self.part_rows, &self.part_query, self.part_group);
+        if groups.is_empty() {
+            ui.label(RichText::new("No parts match.").color(theme.faint));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("library manager parts")
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let searching = !self.part_query.trim().is_empty();
+                for (group, rows) in &groups {
+                    egui::CollapsingHeader::new(format!("{group} ({})", rows.len()))
+                        .id_salt(("parts", group))
+                        .open(searching.then_some(true))
+                        .show(ui, |ui| {
+                            for row in rows {
+                                let p = &row.part;
+                                let key = (row.origin.clone(), p.id.clone());
+                                let mut text =
+                                    format!("{}  {}  [{}]", p.order_number, p.description, row.origin.label());
+                                if let Some(w) = &row.hidden_by {
+                                    text.push_str(&format!("  (not used: {w} wins)"));
+                                }
+                                let on = !self.new_part && self.picked_part.as_ref() == Some(&key);
+                                if ui.selectable_label(on, text).on_hover_text(&p.id).clicked() {
+                                    picked = Some(key);
+                                }
+                            }
+                        });
+                }
+            });
+        if let Some(p) = picked {
+            self.pick_part(p);
+        }
+        ui.separator();
+        self.part_form_ui(ui, open)
+    }
+
+    /// Empty the form for a new part.
+    pub fn start_new_part(&mut self) {
+        self.new_part = true;
+        self.part_form = PartForm::default();
+    }
+
+    /// Pick a part in the list: its fields fill the form.
+    pub fn pick_part(&mut self, key: (Origin, String)) {
+        if let Some(row) = self
+            .part_rows
+            .iter()
+            .find(|r| (&r.origin, &r.part.id) == (&key.0, &key.1))
+        {
+            self.part_form = PartForm::of(&row.part);
+        }
+        self.new_part = false;
+        self.picked_part = Some(key);
+    }
+
+    fn part_form_ui(&mut self, ui: &mut egui::Ui, open: &mut Open) -> Outcome {
+        let faint = Theme::of(ui.ctx()).faint;
+        let picked = self.picked_part.clone().filter(|_| !self.new_part);
+        if picked.is_none() && !self.new_part {
+            ui.label(RichText::new("Pick a part to edit it or attach its drawings, or make a New part.").color(faint));
+            return Outcome::None;
+        }
+        let mut out = Outcome::None;
+        let own = self.new_part || picked.as_ref().is_some_and(|(o, _)| *o == Origin::Project);
+        match &picked {
+            Some((origin, id)) => {
+                ui.label(RichText::new(format!("{id} ({})", origin.label())).strong());
+                if let Some(row) = self.part_rows.iter().find(|r| (&r.origin, &r.part.id) == (origin, id)) {
+                    ui.label(RichText::new(drawings_line(&row.part)).color(faint));
+                }
+            }
+            None => {
+                let id = wc_core::Part::make_id(&self.part_form.manufacturer, &self.part_form.order_number);
+                ui.label(RichText::new(format!("New part {id}")).strong());
+            }
+        }
+        ui.add_enabled_ui(own, |ui| {
+            egui::Grid::new("library manager part")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (label, field) in [
+                        ("Maker", &mut self.part_form.manufacturer),
+                        ("Order number", &mut self.part_form.order_number),
+                        ("Description", &mut self.part_form.description),
+                        ("Symbol", &mut self.part_form.symbol),
+                    ] {
+                        ui.label(label);
+                        ui.add(egui::TextEdit::singleline(field).desired_width(300.0));
+                        ui.end_row();
+                    }
+                    ui.label("Properties");
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.part_form.properties)
+                            .hint_text("Name = value, one a line")
+                            .desired_rows(4)
+                            .desired_width(300.0),
+                    );
+                    ui.end_row();
+                });
+        });
+        ui.horizontal(|ui| match &picked {
+            None => {
+                if ui
+                    .button("Create")
+                    .on_hover_text("Make this part in the project; its id is made from the maker and order number")
+                    .clicked()
+                {
+                    self.apply_part(open, PartChange::Create);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.new_part = false;
+                }
+            }
+            Some((_, id)) => {
+                if own {
+                    if ui
+                        .button("Save changes")
+                        .on_hover_text("Give the project's copy these fields")
+                        .clicked()
+                    {
+                        self.apply_part(open, PartChange::Save);
+                    }
+                    if ui
+                        .button("Delete")
+                        .on_hover_text("Delete the project's copy; refused while a device uses it")
+                        .clicked()
+                    {
+                        self.apply_part(open, PartChange::Delete);
+                    }
+                }
+                if ui
+                    .button("Attach footprint drawing")
+                    .on_hover_text("Store the maker's DXF outline with the part in its library, as the panel layout does")
+                    .clicked()
+                {
+                    out = self.attach(crate::panels::Attach::Footprint, id);
+                }
+                if ui
+                    .button("Attach 3D model")
+                    .on_hover_text("Store the size of the maker's STEP model with the part in its library, as the panel layout does")
+                    .clicked()
+                {
+                    out = self.attach(crate::panels::Attach::Model, id);
+                }
+            }
+        });
+        if let Some((Origin::Source(_), _)) = &picked {
+            ui.label(
+                RichText::new("This is a library source's part: it is changed in its library, not here.").color(faint),
+            );
+        }
+        out
+    }
+
+    /// Ask the app for the file to attach to part `id` as `kind` (refused in a shared session).
+    pub fn attach(&mut self, kind: crate::panels::Attach, id: &str) -> Outcome {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return Outcome::None;
+        }
+        Outcome::Attach(kind, id.to_owned())
+    }
+
+    /// Make, save or delete a part as the form and the picked part say; the outcome shows as
+    /// the message.
+    pub fn apply_part(&mut self, open: &mut Open, change: PartChange) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let picked = self.picked_part.clone().filter(|_| !self.new_part);
+        let result = match (change, picked) {
+            (PartChange::Create, _) => self.part_form.part().and_then(|p| open.create_part_copy(p)).map(|id| {
+                self.new_part = false;
+                self.picked_part = Some((Origin::Project, id.clone()));
+                format!("Made part {id} in the project; Undo takes it back.")
+            }),
+            (_, None) => Err("Pick a part first.".to_owned()),
+            (_, Some((Origin::Source(source), id))) => Err(format!(
+                "Part {id} is library {source}'s: the project has no copy of it to change here."
+            )),
+            (PartChange::Save, Some((Origin::Project, id))) => self
+                .part_form
+                .part()
+                .and_then(|p| open.edit_part_copy(&id, &p))
+                .map(|()| format!("Saved part {id}.")),
+            (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
+                self.picked_part = None;
+                format!("Deleted the project's copy of part {id}; Undo brings it back.")
+            }),
+        };
+        self.message = match result {
+            Ok(m) => m,
+            Err(e) => e,
+        };
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// The texts a frame of the window paints (two frames, so the layout has settled).
+    fn texts(ctx: &egui::Context, m: &mut LibraryManager, o: &mut Open) -> Vec<String> {
+        let mut syncs = Syncs::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            m.show(ctx, o, &mut syncs);
+        });
+        ctx.run(egui::RawInput::default(), |ctx| {
+            m.show(ctx, o, &mut syncs);
+        })
+        .shapes
+        .into_iter()
+        .filter_map(|s| match s.shape {
+            egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn names(o: &Open) -> Vec<String> {
+        o.project.meta.libraries.iter().map(|s| s.name.clone()).collect()
+    }
+
+    #[test]
+    fn sources_are_listed_in_order_and_added_moved_and_removed_as_undo_steps() -> Result<(), String> {
+        let (tmp, mut o) = crate::state::tests::project();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == "starter"), "{shown:?}");
+        assert!(
+            shown.iter().any(|t| t.starts_with("Sources higher in the list win")),
+            "{shown:?}"
+        );
+
+        std::fs::create_dir_all(tmp.path().join("shop").join("symbols")).map_err(|e| e.to_string())?;
+        m.new_name = "shop".into();
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        assert_eq!(names(&o), ["starter", "shop"], "{}", m.message);
+        assert!(m.new_name.is_empty(), "the form is emptied");
+        // The same name again is refused as `lib add` refuses it.
+        m.new_name = "SHOP".into();
+        m.new_location = "x".into();
+        m.add(&mut o);
+        assert!(m.message.contains("exists"), "{}", m.message);
+        assert_eq!(names(&o), ["starter", "shop"]);
+        // A git source shows its reference; the location shows without a password.
+        m.new_name = "web".into();
+        m.new_kind = "git".into();
+        m.new_location = "https://user:secret@example.com/lib.git".into();
+        m.new_reference = "v2".into();
+        m.add(&mut o);
+        assert_eq!(names(&o), ["starter", "shop", "web"]);
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == "v2"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Sync"), "{shown:?}");
+        assert!(!shown.iter().any(|t| t.contains("secret")), "{shown:?}");
+
+        move_source(&mut o, 2, true);
+        assert_eq!(names(&o), ["starter", "web", "shop"]);
+        move_source(&mut o, 0, true);
+        move_source(&mut o, 2, false);
+        assert_eq!(names(&o), ["starter", "web", "shop"], "nothing moves past an end");
+        remove_source(&mut o, 0);
+        assert_eq!(names(&o), ["web", "shop"]);
+        // Each change is its own undo step, saved with the project.
+        o.undo();
+        assert_eq!(names(&o), ["starter", "web", "shop"]);
+        o.undo();
+        assert_eq!(names(&o), ["starter", "shop", "web"]);
+        o.save()?;
+        let saved = wc_core::store::load(&o.dir).map_err(|e| e.to_string())?;
+        assert_eq!(
+            saved.meta.libraries.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["starter", "shop", "web"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn symbols_are_grouped_by_category_and_searched() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        let rows = m.rows(&o).to_vec();
+        // The project's copy comes first, the starter library's symbol of the same id is
+        // listed as not used.
+        let coil: Vec<&SymbolRow> = rows.iter().filter(|r| r.id == "wc.coil").collect();
+        assert_eq!(coil.len(), 2, "{coil:?}");
+        assert_eq!(coil[0].origin, Origin::Project);
+        assert_eq!(coil[0].hidden_by, None);
+        assert_eq!(coil[1].origin, Origin::Source("starter".into()));
+        assert!(coil[1].hidden_by.is_some());
+        let groups = grouped(&rows, "");
+        let cats: Vec<&str> = groups.iter().map(|(c, _)| c.as_str()).collect();
+        let mut sorted = cats.clone();
+        sorted.sort_by_key(|c| c.to_lowercase());
+        assert_eq!(cats, sorted);
+        assert!(groups.len() > 1, "{cats:?}");
+        let coil_cat = &coil[0].category;
+        let found = grouped(&rows, "wc.coil");
+        assert!(
+            found
+                .iter()
+                .all(|(_, list)| list.iter().all(|r| r.id.contains("wc.coil")))
+        );
+        assert!(found.iter().any(|(c, _)| c == coil_cat || coil_cat.is_empty()));
+        assert!(grouped(&rows, "no-such-symbol-anywhere").is_empty());
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        m.tab = Tab::Symbols;
+        m.query = "wc.coil".into();
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == READ_ONLY_NOTE), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .any(|t| t.starts_with("wc.coil") && t.contains("[project copy]")),
+            "{shown:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_project_copy_is_renamed_recategorised_and_deleted_as_undo_steps_and_a_library_symbol_is_not()
+    -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let placed = o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        let at = |o: &Open| -> Option<String> {
+            o.project.pages[1]
+                .symbols
+                .iter()
+                .find(|s| s.id == placed)
+                .map(|s| s.symbol.clone())
+        };
+        // A library source's symbol is not changed from here.
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.contact.no", Change::Rename);
+        assert!(m.message.contains("no copy"), "{}", m.message);
+
+        // A copy is renamed; the placed symbol follows, and the lock pins the new id.
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, "Renamed wc.coil to my.coil.");
+        assert_eq!(at(&o).as_deref(), Some("my.coil"));
+        assert!(o.project.lock.symbols.contains_key("my.coil"));
+        assert!(!o.project.lock.symbols.contains_key("wc.coil"));
+        let file = wc_core::store::read_vendored_symbol(&o.dir, "my.coil").map_err(|e| e.to_string())?;
+        assert_eq!(file.id, "my.coil");
+        // An id a library has is refused.
+        m.rename = "wc.contact.no".into();
+        m.apply(&mut o, "my.coil", Change::Rename);
+        assert!(m.message.contains("pick another id"), "{}", m.message);
+
+        m.category = "My relays".into();
+        m.apply(&mut o, "my.coil", Change::Category);
+        assert_eq!(o.symbols.get("my.coil").map(|s| s.category.as_str()), Some("My relays"));
+        assert_eq!(
+            o.project.lock.symbols.get("my.coil").map(|e| e.hash.clone()),
+            o.symbols.get("my.coil").map(|s| s.hash())
+        );
+
+        // Used on page 2: not deleted, and the page is named.
+        m.apply(&mut o, "my.coil", Change::Delete);
+        assert!(m.message.contains("used on page 2"), "{}", m.message);
+        assert!(o.project.lock.symbols.contains_key("my.coil"));
+
+        // Undo takes back the category, then the rename.
+        o.undo();
+        assert_ne!(o.symbols.get("my.coil").map(|s| s.category.as_str()), Some("My relays"));
+        o.undo();
+        assert_eq!(at(&o).as_deref(), Some("wc.coil"));
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        let back = wc_core::store::read_vendored_symbol(&o.dir, "wc.coil").map_err(|e| e.to_string())?;
+        assert_eq!(back.id, "wc.coil");
+        o.redo();
+        assert_eq!(at(&o).as_deref(), Some("my.coil"));
+
+        // Unused, the copy is deleted; Undo brings its file back.
+        o.delete_page(1)?;
+        assert!(!o.project.used_symbols().contains("my.coil"));
+        m.apply(&mut o, "my.coil", Change::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        assert!(!o.project.lock.symbols.contains_key("my.coil"));
+        o.undo();
+        assert!(o.project.lock.symbols.contains_key("my.coil"));
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_ok());
+        // The file goes with the save that no longer pins it.
+        o.redo();
+        assert!(
+            wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_ok(),
+            "kept until saved"
+        );
+        o.save()?;
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "my.coil").is_err());
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "wc.coil").is_err());
+        whole_on_disk(&o.dir)
+    }
+
+    /// The project as saved on disk opens whole: every symbol its lock pins has its file in the
+    /// pinned version, and every placed symbol is pinned.
+    fn whole_on_disk(dir: &std::path::Path) -> Result<(), String> {
+        let saved = wc_core::store::load(dir).map_err(|e| e.to_string())?;
+        for (id, pin) in &saved.lock.symbols {
+            let file = wc_core::store::read_vendored_symbol(dir, id).map_err(|e| format!("symbol {id}: {e}"))?;
+            if file.hash() != pin.hash || file.id != *id {
+                return Err(format!("symbol {id}: the file is not the pinned version"));
+            }
+        }
+        for page in &saved.pages {
+            for s in &page.symbols {
+                if !saved.lock.symbols.contains_key(&s.symbol) {
+                    return Err(format!("page {} places {}, which is not pinned", page.number, s.symbol));
+                }
+            }
+        }
+        let back = Open::load(dir)?;
+        for page in &back.project.pages {
+            for s in &page.symbols {
+                if !back.symbols.contains_key(&s.symbol) {
+                    return Err(format!("page {} places {}, which does not load", page.number, s.symbol));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The file names in the project's vendored symbol folder, as stored.
+    fn symbol_file_names(dir: &std::path::Path) -> Result<Vec<String>, String> {
+        let path = wc_core::store::vendor_path(dir, ItemKind::Symbol, "x").map_err(|e| e.to_string())?;
+        let Some(folder) = path.parent() else {
+            unreachable!("a vendored file lies in a folder")
+        };
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    #[test]
+    fn a_rename_that_only_changes_letter_case_is_refused_and_nothing_on_disk_changes() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let lock = o.project.lock.symbols.clone();
+        let files = symbol_file_names(&o.dir)?;
+        assert!(files.iter().any(|f| f == "wc.coil.json"), "{files:?}");
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "WC.Coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert!(m.message.contains("only in letter case"), "{}", m.message);
+        assert_eq!(o.project.lock.symbols, lock);
+        assert!(o.symbols.contains_key("wc.coil"));
+        o.save()?;
+        assert_eq!(symbol_file_names(&o.dir)?, files);
+        whole_on_disk(&o.dir)
+    }
+
+    #[test]
+    fn a_rename_or_delete_left_without_saving_keeps_every_pinned_symbol_file() -> Result<(), String> {
+        // Rename, then Don't save: the project as last saved still opens with its symbols.
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, "Renamed wc.coil to my.coil.");
+        let dir = o.dir.clone();
+        drop(o);
+        whole_on_disk(&dir)?;
+        let o = Open::load(&dir)?;
+        assert!(o.project.pages[1].symbols.iter().any(|s| s.symbol == "wc.coil"));
+
+        // Delete an unused pinned copy, then Don't save: still there for the saved lock.
+        let (_tmp2, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.delete_page(1)?;
+        o.save()?;
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        let mut m = LibraryManager::for_project(&o);
+        m.apply(&mut o, "wc.coil", Change::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        let dir = o.dir.clone();
+        drop(o);
+        whole_on_disk(&dir)?;
+        let saved = wc_core::store::load(&dir).map_err(|e| e.to_string())?;
+        assert!(saved.lock.symbols.contains_key("wc.coil"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_category_reaches_the_symbol_file_only_with_the_save() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        assert_eq!(o.symbols.get("wc.coil").map(|s| s.category.as_str()), Some("My relays"));
+        // Not saved yet: the file is still the version the saved lock pins.
+        assert_eq!(read(&o.dir)?, before);
+        whole_on_disk(&o.dir)?;
+        // Saved: the file and the lock both have the new version.
+        o.save()?;
+        let after = read(&o.dir)?;
+        assert_eq!(after.category, "My relays");
+        assert_eq!(
+            o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
+            Some(after.hash())
+        );
+        whole_on_disk(&o.dir)?;
+
+        // Another category, then Don't save: the project as last saved opens whole.
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
+    fn an_undone_saved_category_left_without_saving_keeps_the_saved_symbol_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        o.save()?;
+        let after = read(&o.dir)?;
+        assert_eq!(after.category, "My relays");
+        // Set category, Save, Undo: the old version is back in the project, not yet on disk.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.symbols.get("wc.coil"), Some(&before));
+        // Don't save: the file is the version the saved lock pins.
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)?;
+        // Saved after the Undo instead: the old version reaches the file with the lock.
+        let mut o = Open::load(&dir)?;
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        o.save()?;
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        o.save()?;
+        assert_eq!(read(&dir)?, after);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
+    fn a_redone_category_left_without_saving_keeps_the_saved_symbol_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save()?;
+        let read =
+            |dir: &std::path::Path| wc_core::store::read_vendored_symbol(dir, "wc.coil").map_err(|e| e.to_string());
+        let before = read(&o.dir)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "My relays".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        // Set category, Undo, Redo: the new version is in the project, not yet on disk.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.symbols.get("wc.coil").map(|s| s.category.as_str()), Some("My relays"));
+        assert_eq!(read(&o.dir)?, before);
+        // Saved, the new version reaches the file with the lock.
+        o.save()?;
+        assert_eq!(read(&o.dir)?.category, "My relays");
+        whole_on_disk(&o.dir)?;
+        // Another category, Undo, Redo, Don't save: the file is the version the saved lock pins.
+        let saved = read(&o.dir)?;
+        m.category = "Other".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(read(&dir)?, saved);
+        whole_on_disk(&dir)
+    }
+
+    #[test]
+    fn a_copy_a_library_sources_part_names_is_not_renamed_while_no_source_has_the_symbol() -> Result<(), String> {
+        let (tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        // my.coil is only the project's: no library source has a symbol with that id.
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, "Renamed wc.coil to my.coil.");
+        // A library source's part names it.
+        let lib = wc_library::Library::open(&o.dir, &o.project).map_err(|e| e.to_string())?;
+        let Some(any) = lib.index(ItemKind::Part).keys().next().cloned() else {
+            unreachable!("the starter library has parts")
+        };
+        let (mut part, _) = lib.part(&any).map_err(|e| e.to_string())?;
+        part.id = "shop.relay".into();
+        part.symbol = Some("my.coil".into());
+        let shop = tmp.path().join("shop");
+        std::fs::create_dir_all(shop.join("symbols")).map_err(|e| e.to_string())?;
+        wc_library::write_part(&shop, &part).map_err(|e| e.to_string())?;
+        m.new_name = "shop".into();
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        assert!(m.message.starts_with("Added shop"), "{}", m.message);
+
+        m.rename = "your.coil".into();
+        m.apply(&mut o, "my.coil", Change::Rename);
+        assert!(
+            m.message.contains("part shop.relay of library shop names it"),
+            "{}",
+            m.message
+        );
+        assert!(o.project.lock.symbols.contains_key("my.coil"));
+        assert!(!o.project.lock.symbols.contains_key("your.coil"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_second_sync_of_a_source_is_refused_while_one_runs() -> Result<(), String> {
+        let mut syncs = Syncs::default();
+        let (go, wait) = mpsc::channel::<()>();
+        let dir = PathBuf::from("project");
+        syncs.start_with("shop", dir.clone(), move || {
+            let _ = wait.recv();
+            Ok("shop: updated".into())
+        })?;
+        assert!(syncs.running("shop"));
+        // The same source (in any letter case, as its cache folder) does not start again.
+        let again = syncs.start_with("SHOP", dir.clone(), || Ok(String::new()));
+        assert!(again.is_err_and(|e| e.contains("syncing already")));
+        assert!(syncs.poll().is_empty());
+        let _ = go.send(());
+        let mut done = Vec::new();
+        for _ in 0..500 {
+            done = syncs.poll();
+            if !done.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            done,
+            [SyncDone {
+                dir,
+                message: "Synced: shop: updated".into(),
+                ok: true
+            }]
+        );
+        assert!(!syncs.running("shop"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_a_project_macro_names_is_not_renamed_or_deleted() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        o.save_page_macro(1, "Coil", "")?;
+        o.delete_page(1)?;
+        let mut m = LibraryManager::for_project(&o);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert!(m.message.contains("macro coil names it"), "{}", m.message);
+        m.apply(&mut o, "wc.coil", Change::Delete);
+        assert!(m.message.contains("not deleted: macro coil"), "{}", m.message);
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        assert!(wc_core::store::read_vendored_symbol(&o.dir, "wc.coil").is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_changed_in_a_shared_session_and_a_source_needs_a_location() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        let steps = o.undo_steps();
+        m.new_name = "shop".into();
+        m.add(&mut o);
+        assert!(m.message.contains("no location"), "{}", m.message);
+        m.shared = true;
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        m.rename = "my.coil".into();
+        m.apply(&mut o, "wc.coil", Change::Rename);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert_eq!(names(&o), ["starter"]);
+        assert!(o.project.lock.symbols.contains_key("wc.coil"));
+        assert_eq!(o.undo_steps(), steps);
+        Ok(())
+    }
+
+    #[test]
+    fn a_symbol_opens_in_the_symbol_editor_from_its_source_or_the_project_copy() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let mut m = LibraryManager::for_project(&o);
+        let Outcome::Edit { id, source, .. } = m.edit(&o, &Origin::Source("starter".into()), "wc.contact.no") else {
+            unreachable!("{}", m.message)
+        };
+        assert_eq!((id.as_str(), source.as_str()), ("wc.contact.no", "starter"));
+        let Outcome::Edit { symbol, source, .. } = m.edit(&o, &Origin::Project, "wc.coil") else {
+            unreachable!("{}", m.message)
+        };
+        assert_eq!((symbol.id.as_str(), source.as_str()), ("wc.coil", "starter"));
+        assert!(matches!(m.edit(&o, &Origin::Project, "nothing"), Outcome::None));
+        assert!(m.message.contains("could not be opened"), "{}", m.message);
+        Ok(())
+    }
+
+    const CONTACTOR: &str = "example.ex-ct-9-24dc";
+
+    #[test]
+    fn parts_are_grouped_by_maker_and_category_and_searched() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        let rows = m.part_rows(&o).to_vec();
+        let Some(ct) = rows.iter().find(|r| r.part.id == CONTACTOR) else {
+            unreachable!("the starter library has {CONTACTOR}: {rows:?}")
+        };
+        assert_eq!(ct.origin, Origin::Source("starter".into()));
+        // No Category property: the category of the symbol it is drawn with.
+        let coil = m
+            .rows(&o)
+            .iter()
+            .find(|r| r.id == "wc.coil")
+            .map(|r| r.category.clone());
+        assert_eq!(Some(ct.category.clone()), coil);
+        let by_maker = grouped_parts(&rows, "", PartGroup::Maker);
+        assert!(
+            by_maker
+                .iter()
+                .any(|(g, list)| g == "Example" && list.iter().any(|r| r.part.id == CONTACTOR))
+        );
+        let by_cat = grouped_parts(&rows, "", PartGroup::Category);
+        let cats: Vec<&str> = by_cat.iter().map(|(c, _)| c.as_str()).collect();
+        let mut sorted = cats.clone();
+        sorted.sort_by_key(|c| c.to_lowercase());
+        assert_eq!(cats, sorted);
+        // Search finds a property's value, the order number and the maker.
+        for q in ["24 v dc", "EX-CT-9", "example contactor"] {
+            let found = grouped_parts(&rows, q, PartGroup::Maker);
+            assert!(
+                found.iter().any(|(_, l)| l.iter().any(|r| r.part.id == CONTACTOR)),
+                "{q}"
+            );
+        }
+        assert!(grouped_parts(&rows, "no-such-part-anywhere", PartGroup::Maker).is_empty());
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        m.tab = Tab::Parts;
+        m.part_query = "EX-CT-9-24DC".into();
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == PARTS_READ_ONLY_NOTE), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .any(|t| t.starts_with("EX-CT-9-24DC") && t.contains("[library starter]")),
+            "{shown:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_part_is_made_edited_and_deleted_in_the_project_as_undo_steps() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form = PartForm {
+            manufacturer: "Acme".into(),
+            order_number: "R-1".into(),
+            description: "Relay".into(),
+            symbol: "wc.coil".into(),
+            properties: "Coil voltage = 24 V\n\nCategory = Relays\n".into(),
+        };
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part acme.r-1"), "{}", m.message);
+        let pin = o.project.lock.parts.get("acme.r-1").cloned();
+        let Some(pin) = pin else { unreachable!("pinned") };
+        assert_eq!(pin.source, crate::state::OWN_PART_SOURCE);
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_err(),
+            "written by the next save"
+        );
+        let file = o.vendored_part("acme.r-1")?;
+        assert_eq!(file.hash(), pin.hash);
+        assert_eq!(file.properties.get("Coil voltage").map(String::as_str), Some("24 V"));
+        assert_eq!(file.symbol.as_deref(), Some("wc.coil"));
+        // Listed as the project's copy under its Category, and offered in the part picker.
+        let rows = m.part_rows(&o).to_vec();
+        assert!(
+            rows.iter()
+                .any(|r| r.part.id == "acme.r-1" && r.origin == Origin::Project && r.category == "Relays")
+        );
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-1"));
+
+        // The same id in another letter case, a library's part, and no order number: refused.
+        m.start_new_part();
+        m.part_form.manufacturer = "ACME".into();
+        m.part_form.order_number = "r-1".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("already has a part acme.r-1"), "{}", m.message);
+        m.part_form.manufacturer = "Example".into();
+        m.part_form.order_number = "EX-CT-9-24DC".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("Library starter has a part"), "{}", m.message);
+        m.part_form.order_number.clear();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("needs a maker and an order number"), "{}", m.message);
+        m.part_form.order_number = "X".into();
+        m.part_form.properties = "no equals sign".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.contains("Property line 1"), "{}", m.message);
+
+        // Edited: the copy and the pin follow; Undo brings the old version back.
+        m.pick_part((Origin::Project, "acme.r-1".into()));
+        assert_eq!(m.part_form.description, "Relay");
+        m.part_form.description = "Relay 24 V".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, "Saved part acme.r-1.");
+        let file = o.vendored_part("acme.r-1")?;
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
+        o.undo();
+        let file = o.vendored_part("acme.r-1")?;
+        assert_eq!(file.description, "Relay");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
+        o.redo();
+        // The save writes the copy the lock pins.
+        o.save()?;
+        let file = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(file.hash())
+        );
+
+        // Used by a device: not deleted, and the device is named.
+        let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
+        o.set_device_part(&k1, Some("acme.r-1"))?;
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.contains("not deleted: it is used by -K1"), "{}", m.message);
+        assert!(o.project.lock.parts.contains_key("acme.r-1"));
+        o.set_device_part(&k1, None)?;
+
+        // Unused: deleted; the file stays until the save, Undo brings the pin back.
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        assert!(!o.project.lock.parts.contains_key("acme.r-1"));
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_ok(),
+            "kept until saved"
+        );
+        o.undo();
+        assert!(o.project.lock.parts.contains_key("acme.r-1"));
+        o.redo();
+        o.save()?;
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-1").is_err());
+        // Undo after the save writes the copy back from the version kept.
+        o.undo();
+        let back = wc_core::store::read_vendored_part(&o.dir, "acme.r-1").map_err(|e| e.to_string())?;
+        assert_eq!(
+            o.project.lock.parts.get("acme.r-1").map(|e| e.hash.clone()),
+            Some(back.hash())
+        );
+        assert_eq!(back.description, "Relay 24 V");
+        Ok(())
+    }
+
+    #[test]
+    fn an_undone_new_part_leaves_the_picker_and_its_file_goes_with_the_save() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-2".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-2"));
+        assert!(
+            wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_ok(),
+            "pinned: kept"
+        );
+        o.undo();
+        assert!(!o.project.lock.parts.contains_key("acme.r-2"));
+        assert!(
+            !o.part_library.iter().any(|(id, _)| id == "acme.r-2"),
+            "{:?}",
+            o.part_library
+        );
+        o.save()?;
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_err());
+        // Redo writes it back from the version kept.
+        o.redo();
+        assert!(wc_core::store::read_vendored_part(&o.dir, "acme.r-2").is_ok());
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-2"));
+        Ok(())
+    }
+
+    /// The part file and the lock as a project loaded from disk has them: the pin, and whether
+    /// the file is the version it pins (what `lib take` checks before it takes a part again).
+    fn saved_part(dir: &std::path::Path, id: &str) -> Result<(Option<String>, Option<wc_core::Part>), String> {
+        let saved = crate::state::Open::load(dir)?;
+        let pin = saved.project.lock.parts.get(id).map(|e| e.hash.clone());
+        Ok((pin, wc_core::store::read_vendored_part(dir, id).ok()))
+    }
+
+    #[test]
+    fn an_edited_part_left_without_saving_leaves_the_saved_copy_and_pin() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-3".into();
+        m.part_form.description = "Relay".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        m.pick_part((Origin::Project, "acme.r-3".into()));
+        m.part_form.description = "Relay 24 V".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, "Saved part acme.r-3.");
+        assert_eq!(o.vendored_part("acme.r-3")?.description, "Relay 24 V");
+        // "Don't save": the window goes, the project is loaded again from disk.
+        let dir = o.dir.clone();
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-3")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay", "the edit thrown away stays away");
+        assert_eq!(pin, Some(file.hash()), "no local change against the saved pin");
+        // And a device can use it again: the copy is the version the lock pins.
+        let mut again = crate::state::Open::load(&dir)?;
+        let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
+        again.set_device_part(&k1, Some("acme.r-3"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_undone_or_redone_part_edit_left_without_saving_keeps_the_saved_copy() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-5".into();
+        m.part_form.description = "Relay".into();
+        m.apply_part(&mut o, PartChange::Create);
+        o.save()?;
+        let edit = |m: &mut LibraryManager, o: &mut Open, description: &str| {
+            m.pick_part((Origin::Project, "acme.r-5".into()));
+            m.part_form.description = description.into();
+            m.apply_part(o, PartChange::Save);
+        };
+        // Edit, Save, Undo, Don't save: the file is the version the saved lock pins.
+        edit(&mut m, &mut o, "Relay 24 V");
+        o.save()?;
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.vendored_part("acme.r-5")?.description, "Relay");
+        let dir = o.dir.clone();
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-5")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(pin, Some(file.hash()));
+
+        // Edit, Undo, Redo, Don't save: the same.
+        let mut o = Open::load(&dir)?;
+        edit(&mut m, &mut o, "Relay 230 V");
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        assert!(o.redo(), "{:?}", o.take_undo_error());
+        assert_eq!(o.vendored_part("acme.r-5")?.description, "Relay 230 V");
+        drop(o);
+        let (pin, file) = saved_part(&dir, "acme.r-5")?;
+        let Some(file) = file else {
+            unreachable!("the saved copy stays")
+        };
+        assert_eq!(file.description, "Relay 24 V");
+        assert_eq!(pin, Some(file.hash()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_part_left_without_saving_leaves_no_file() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-4".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part acme.r-4"), "{}", m.message);
+        assert!(o.part_library.iter().any(|(id, _)| id == "acme.r-4"), "offered at once");
+        let dir = o.dir.clone();
+        drop(o);
+        assert_eq!(saved_part(&dir, "acme.r-4")?, (None, None), "no pin and no file");
+        Ok(())
+    }
+
+    #[test]
+    fn the_form_says_whether_a_part_has_a_footprint_and_a_model() {
+        let mut p = wc_core::Part::default();
+        assert_eq!(drawings_line(&p), "Footprint drawing: none. 3D model: none.");
+        p.model = Some(wc_core::part::ModelSize {
+            width: 45.0,
+            height: 85.0,
+            depth: 80.0,
+        });
+        assert!(
+            drawings_line(&p).contains("3D model: 45 x 85 x 80 mm"),
+            "{}",
+            drawings_line(&p)
+        );
+    }
+
+    #[test]
+    fn a_library_part_is_not_changed_and_nothing_changes_in_a_shared_session() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.part_rows(&o);
+        m.pick_part((Origin::Source("starter".into()), CONTACTOR.into()));
+        assert_eq!(m.part_form.order_number, "EX-CT-9-24DC");
+        let steps = o.undo_steps();
+        m.part_form.description = "changed".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert!(m.message.contains("no copy of it"), "{}", m.message);
+        m.apply_part(&mut o, PartChange::Delete);
+        assert!(m.message.contains("no copy of it"), "{}", m.message);
+        // Nor through the project: it has no copy of it.
+        assert!(o.edit_part_copy(CONTACTOR, &wc_core::Part::default()).is_err());
+        // The panel layout's attach is asked for, for any part.
+        let Outcome::Attach(kind, id) = m.attach(crate::panels::Attach::Footprint, CONTACTOR) else {
+            unreachable!("attach asked for")
+        };
+        assert_eq!((kind, id.as_str()), (crate::panels::Attach::Footprint, CONTACTOR));
+
+        m.shared = true;
+        m.start_new_part();
+        m.part_form.manufacturer = "Acme".into();
+        m.part_form.order_number = "R-1".into();
+        m.apply_part(&mut o, PartChange::Create);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert!(matches!(
+            m.attach(crate::panels::Attach::Model, CONTACTOR),
+            Outcome::None
+        ));
+        assert!(o.project.lock.parts.is_empty());
+        assert_eq!(o.undo_steps(), steps);
+        let lib = wc_library::Library::open(&o.dir, &o.project).map_err(|e| e.to_string())?;
+        assert_ne!(
+            lib.part(CONTACTOR).map(|(p, _)| p.description).ok().as_deref(),
+            Some("changed")
+        );
+        Ok(())
+    }
+}

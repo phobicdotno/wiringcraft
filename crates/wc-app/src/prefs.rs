@@ -26,7 +26,27 @@ pub struct Prefs {
     pub auto_wire: bool,
     /// Snap step in mm.
     pub snap: f64,
+    /// Clicks and drags snap to the snap step (View > Snap); off, they land where the pointer is.
+    pub snap_on: bool,
+    /// The grid's dot spacing in mm (View > Parameters).
+    pub grid: f64,
+    /// Lines and other graphics drawn on the canvas go horizontal or vertical (View > Orthomode).
+    pub ortho: bool,
+    /// A drawing tool's clicks catch pins and the kinds of graphic points below (View > Object
+    /// snap).
+    pub osnap: bool,
+    /// Object snap catches graphic endpoints (View > Parameters).
+    pub osnap_endpoints: bool,
+    /// Object snap catches the midpoints of graphic sides (View > Parameters).
+    pub osnap_midpoints: bool,
+    /// Object snap catches circle and arc centres (View > Parameters).
+    pub osnap_centres: bool,
+    /// Lines are drawn at their weights on the canvas (View > Line weights); off, all thin.
+    pub line_weights: bool,
     pub recent: Vec<PathBuf>,
+    /// The folders the project manager's All tab lists the projects of (each folder that is a
+    /// project, and each project right inside one). Empty: the default projects folder.
+    pub project_folders: Vec<PathBuf>,
     /// The assistant panel is shown.
     pub show_assistant: bool,
     /// The Layers window (View > Layers) is open.
@@ -39,6 +59,12 @@ pub struct Prefs {
     pub live_check: bool,
     /// The main window's size and whether it was maximized when the app was last closed.
     pub window: Window,
+    /// Which side panels show, on which side and how wide (View > Dockable panels). A file
+    /// without it opens with the built-in layout.
+    pub dock: crate::dock::Dock,
+    /// The panel layout kept with View > Save panel layout, for Restore panel layout.
+    #[serde(deserialize_with = "crate::dock::saved_layout")]
+    pub saved_layout: Option<crate::dock::PanelLayout>,
 }
 
 /// The main window as it was left, so the app opens again the way it was closed.
@@ -95,13 +121,35 @@ impl Default for Prefs {
             show_grid: true,
             auto_wire: true,
             snap: 2.5,
+            snap_on: true,
+            grid: 5.0,
+            ortho: false,
+            osnap: true,
+            osnap_endpoints: true,
+            osnap_midpoints: true,
+            osnap_centres: true,
+            line_weights: true,
             recent: Vec::new(),
+            project_folders: Vec::new(),
             show_assistant: false,
             show_layers: false,
             assistant: wc_agent::Settings::default(),
             layers: crate::layers::Layers::default(),
             live_check: true,
             window: Window::default(),
+            dock: crate::dock::Dock::default(),
+            saved_layout: None,
+        }
+    }
+}
+
+impl Prefs {
+    /// The panel layout as it is now.
+    pub fn panel_layout(&self) -> crate::dock::PanelLayout {
+        crate::dock::PanelLayout {
+            dock: self.dock,
+            layers: self.show_layers,
+            assistant: self.show_assistant,
         }
     }
 }
@@ -130,7 +178,7 @@ fn config_dir_from(
 }
 
 /// The user's home folder, as the system knows it.
-fn home_dir() -> Option<PathBuf> {
+pub(crate) fn home_dir() -> Option<PathBuf> {
     dirs::home_dir().filter(|h| h.is_absolute())
 }
 
@@ -316,8 +364,25 @@ pub fn assistant_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The largest snap step (mm) taken from prefs.toml.
-const MAX_SNAP: f64 = 100.0;
+/// The largest snap step (mm) taken from prefs.toml or the Parameters dialog.
+pub const MAX_SNAP: f64 = 100.0;
+
+/// The smallest snap step (mm) the Parameters dialog's field drags or types down to. A smaller
+/// step above 0 from prefs.toml is still valid ([`valid_snap`]) and is shown as it is.
+pub const MIN_TYPED_SNAP: f64 = 0.001;
+
+/// The smallest and largest grid spacing (mm) taken from prefs.toml or the Parameters dialog.
+pub const GRID_LIMITS: (f64, f64) = (0.5, 100.0);
+
+/// Whether a snap step (mm) can be used: above 0 and at most [`MAX_SNAP`].
+pub fn valid_snap(step: f64) -> bool {
+    step.is_finite() && step > 0.0 && step <= MAX_SNAP
+}
+
+/// Whether a grid spacing (mm) can be used: within [`GRID_LIMITS`].
+pub fn valid_grid(step: f64) -> bool {
+    step.is_finite() && step >= GRID_LIMITS.0 && step <= GRID_LIMITS.1
+}
 
 /// The preferences saved as `on_disk` with only the window replaced.
 fn with_window(on_disk: Option<&str>, window: Window) -> Prefs {
@@ -336,14 +401,39 @@ impl Prefs {
 
     /// Preferences from the text of prefs.toml, with values the app cannot use put back to
     /// their defaults. Text that is not valid gives the defaults.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut p: Self = toml::from_str(text).unwrap_or_default();
         // A snap step of 0, below 0, NaN or huge would stop the arrow keys, turn them around,
         // place things at NaN or pull everything to the page origin.
         if !(p.snap.is_finite() && p.snap > 0.0 && p.snap <= MAX_SNAP) {
             p.snap = Self::default().snap;
         }
+        if !valid_grid(p.grid) {
+            p.grid = Self::default().grid;
+        }
         p
+    }
+
+    /// What object snap catches on the canvas.
+    pub fn object_snap(&self) -> crate::canvas::ObjectSnap {
+        crate::canvas::ObjectSnap {
+            on: self.osnap,
+            endpoints: self.osnap_endpoints,
+            midpoints: self.osnap_midpoints,
+            centres: self.osnap_centres,
+        }
+    }
+
+    /// Keep the object snap kinds of `os` (not whether it is on).
+    pub fn set_object_snap_kinds(&mut self, os: crate::canvas::ObjectSnap) {
+        self.osnap_endpoints = os.endpoints;
+        self.osnap_midpoints = os.midpoints;
+        self.osnap_centres = os.centres;
+    }
+
+    /// The snap step the canvas uses: the step, or 0 (no snapping) while snap is off.
+    pub fn snap_step(&self) -> f64 {
+        if self.snap_on { self.snap } else { 0.0 }
     }
 
     pub fn save(&self) {
@@ -388,6 +478,41 @@ impl Prefs {
     /// Take `dir` out of the recent projects (the start screen's "Remove from recent projects").
     pub fn forget(&mut self, dir: &Path) {
         self.recent.retain(|d| d != dir);
+    }
+
+    /// The folders the project manager's All tab looks in: the ones named, or the default
+    /// projects folder while none is.
+    pub fn projects_folders(&self) -> Vec<PathBuf> {
+        if self.project_folders.is_empty() {
+            vec![projects_dir()]
+        } else {
+            self.project_folders.clone()
+        }
+    }
+
+    /// Add `dir` to the projects folders (made absolute; nothing when it is there already).
+    /// The default folder shown while none was named is kept as one too. A folder that cannot
+    /// be made absolute is refused with the reason, and nothing changes: kept relative, it
+    /// would name another folder when the app starts somewhere else.
+    pub fn add_projects_folder(&mut self, dir: &Path) -> Result<(), String> {
+        let dir = absolute(dir).map_err(|e| format!("{} cannot be added as a projects folder: {e}", dir.display()))?;
+        if self.project_folders.is_empty() {
+            self.project_folders = self.projects_folders();
+        }
+        if !self.project_folders.contains(&dir) {
+            self.project_folders.push(dir);
+        }
+        Ok(())
+    }
+
+    /// Take `dir` off the projects folders. The last one stays: with none named, the default
+    /// projects folder would be looked in again, so taking it off would change nothing.
+    pub fn remove_projects_folder(&mut self, dir: &Path) {
+        let mut folders = self.projects_folders();
+        folders.retain(|d| d != dir);
+        if !folders.is_empty() {
+            self.project_folders = folders;
+        }
     }
 }
 
@@ -497,6 +622,23 @@ mod tests {
         assert_eq!(config_dir_from(None, None, None), None);
     }
 
+    /// The last projects folder cannot be taken off: with none named the default one would be
+    /// looked in again, so the ✕ would do nothing (#2060 review).
+    #[test]
+    fn the_last_projects_folder_stays() {
+        let mut p = Prefs::default();
+        let default = projects_dir();
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![default.clone()], "the default stays");
+        let other = std::env::temp_dir().join("wc-more-projects");
+        p.add_projects_folder(&other).unwrap();
+        assert_eq!(p.projects_folders(), vec![default.clone(), other.clone()]);
+        p.remove_projects_folder(&default);
+        assert_eq!(p.projects_folders(), vec![other.clone()], "one of two goes");
+        p.remove_projects_folder(&other);
+        assert_eq!(p.projects_folders(), vec![other], "the last one stays");
+    }
+
     #[test]
     fn the_default_projects_folder_is_absolute() {
         assert!(projects_dir().is_absolute());
@@ -560,6 +702,26 @@ mod tests {
             assert!(!p.show_grid, "the other settings are kept: {bad}");
         }
         assert_eq!(Prefs::parse("snap = \"x\""), Prefs::default());
+    }
+
+    /// Snap on or off and the grid spacing are kept; a grid spacing the canvas cannot draw
+    /// goes back to the default, and snap off means no snapping (#2030).
+    #[test]
+    fn snap_on_off_and_the_grid_spacing_are_kept() {
+        let d = Prefs::default();
+        assert!(d.snap_on);
+        assert_eq!(d.grid, 5.0);
+        assert_eq!(d.snap_step(), 2.5);
+        let p = Prefs::parse("snap_on = false\ngrid = 10.0\nsnap = 1.0");
+        assert!(!p.snap_on);
+        assert_eq!(p.grid, 10.0);
+        assert_eq!(p.snap_step(), 0.0, "snap off: no step");
+        let back = Prefs::parse(&toml::to_string_pretty(&p).unwrap());
+        assert_eq!(back, p);
+        for bad in ["grid = 0.0", "grid = -1.0", "grid = nan", "grid = 1e9"] {
+            assert_eq!(Prefs::parse(bad).grid, 5.0, "{bad}");
+        }
+        assert!(valid_snap(0.5) && !valid_snap(0.0) && !valid_snap(f64::NAN));
     }
 
     #[test]
@@ -656,5 +818,64 @@ mod tests {
         assert!(back.show_layers);
         let old: Prefs = toml::from_str("show_grid = false\n").unwrap();
         assert!(!old.show_layers);
+    }
+
+    #[test]
+    fn the_panel_layout_is_kept_and_older_files_open_with_the_built_in_one() -> Result<(), String> {
+        use crate::dock::{Dock, Pane, Side};
+        let mut p = Prefs::default();
+        p.dock.move_to(Pane::Symbols, Side::Left);
+        p.dock.devices.shown = false;
+        p.dock.set_column_width(Side::Left, 310.0);
+        p.dock.assistant_side = Side::Left;
+        p.saved_layout = Some(p.panel_layout());
+        let text = toml::to_string_pretty(&p).map_err(|e| e.to_string())?;
+        let back: Prefs = toml::from_str(&text).map_err(|e| e.to_string())?;
+        assert_eq!(back.dock, p.dock);
+        assert_eq!(back.saved_layout, p.saved_layout);
+        assert_eq!(back.dock.symbols.side, Side::Left);
+        assert!(!back.dock.devices.shown);
+        assert_eq!(back.dock.pages.width, 310.0);
+        // A file from before the dockable panels: today's layout, nothing saved.
+        let old: Prefs = toml::from_str("show_grid = false\nshow_assistant = true\n").map_err(|e| e.to_string())?;
+        assert_eq!(old.dock, Dock::default());
+        assert_eq!(old.saved_layout, None);
+        // A file with only part of the layout fills the rest in from the built-in one.
+        let part: Prefs = toml::from_str("[dock.symbols]\nside = \"left\"\n").map_err(|e| e.to_string())?;
+        assert_eq!(part.dock.symbols.side, Side::Left);
+        assert!(part.dock.symbols.shown);
+        assert_eq!(part.dock.pages, Dock::default().pages);
+        Ok(())
+    }
+
+    /// A damaged `[dock]` or `[saved_layout]` (a file edited by hand) falls back to the built-in
+    /// layout only: the recent projects and the assistant settings stay (#2034).
+    #[test]
+    fn a_damaged_panel_layout_keeps_every_other_preference() {
+        use crate::dock::{Dock, Side};
+        let text = "recent = [\"/projects/a\", \"/projects/b\"]\nshow_grid = false\n\n\
+                    [assistant]\nmodel = \"some-model\"\n\n\
+                    [dock]\nassistant_width = \"wide\"\n\n\
+                    [dock.symbols]\nside = \"top\"\nwidth = \"wide\"\n\n\
+                    [dock.pages]\nshown = false\nwidth = 300\n\n\
+                    [dock.comments]\nshown = false\n\n\
+                    [saved_layout]\nlayers = \"yes\"\n\n\
+                    [saved_layout.dock]\nassistant_side = \"up\"\n";
+        let p = Prefs::parse(text);
+        assert_eq!(p.recent, [PathBuf::from("/projects/a"), PathBuf::from("/projects/b")]);
+        assert!(!p.show_grid);
+        assert_eq!(p.assistant.model, "some-model");
+        // The usable values are kept, each damaged one is the built-in one.
+        let d = Dock::default();
+        assert_eq!(p.dock.symbols, d.symbols);
+        assert!(!p.dock.pages.shown);
+        assert_eq!(p.dock.pages.width, 300.0);
+        assert_eq!(p.dock.assistant_width, d.assistant_width);
+        // A panel written without its side keeps its own side, not the left.
+        assert!(!p.dock.comments.shown);
+        assert_eq!(p.dock.comments.side, Side::Right);
+        assert_eq!(p.saved_layout, Some(crate::dock::PanelLayout::default()));
+        // A saved layout that is not a table at all counts as none saved.
+        assert_eq!(Prefs::parse("saved_layout = 3\nshow_grid = false\n").saved_layout, None);
     }
 }

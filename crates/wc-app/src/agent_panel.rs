@@ -270,25 +270,49 @@ impl App {
         }
     }
 
-    /// The panel on the right of the window.
-    pub(crate) fn assistant_panel(&mut self, ctx: &egui::Context) {
+    /// The assistant's column, on the side and at the width kept in the preferences (#2034):
+    /// `width` is the width the window leaves it this frame (`None`: no room), `squeezed` when
+    /// that is narrower than its own.
+    pub(crate) fn assistant_panel(&mut self, ctx: &egui::Context, width: Option<f32>, squeezed: bool) {
         if !self.prefs.show_assistant {
             return;
         }
+        let Some(width) = width else {
+            return;
+        };
         let t = Theme::of(ctx);
-        egui::SidePanel::right("assistant")
-            .frame(
-                egui::Frame::new()
-                    .fill(t.panel)
-                    .stroke(Stroke::new(1.0_f32, t.border))
-                    .inner_margin(egui::Margin::symmetric(10, 8)),
-            )
-            .show_separator_line(false)
-            .resizable(true)
-            .default_width(340.0)
-            .min_width(260.0)
-            .max_width(620.0)
-            .show(ctx, |ui| self.assistant_ui(ui, &t));
+        let side = self.prefs.dock.assistant_side;
+        let id = crate::dock_panel_id("assistant", side, self.dock_gen, squeezed);
+        let panel = match side {
+            crate::dock::Side::Left => egui::SidePanel::left(id),
+            crate::dock::Side::Right => egui::SidePanel::right(id),
+        }
+        .frame(
+            egui::Frame::new()
+                .fill(t.panel)
+                .stroke(Stroke::new(1.0_f32, t.border))
+                .inner_margin(egui::Margin::symmetric(10, 8)),
+        )
+        .show_separator_line(false)
+        .resizable(true);
+        // Squeezed by a narrow window: narrower this frame only (see `dock_columns`).
+        let panel = if squeezed {
+            panel.exact_width(width)
+        } else {
+            panel
+                .default_width(width)
+                .min_width(crate::dock::ASSISTANT_MIN_WIDTH)
+                .max_width(crate::dock::MAX_WIDTH)
+        };
+        let shown = panel.show(ctx, |ui| self.assistant_ui(ui, &t));
+        let dragging = ctx.input(|i| i.pointer.any_down());
+        if self
+            .prefs
+            .dock
+            .keep_drawn(None, shown.response.rect.width(), squeezed, dragging)
+        {
+            self.prefs.save();
+        }
     }
 
     fn assistant_ui(&mut self, ui: &mut egui::Ui, t: &Theme) {
@@ -305,6 +329,9 @@ impl App {
                     self.prefs.show_assistant = false;
                     self.prefs.save();
                 }
+                ui.menu_button("⋯", |ui| {
+                    crate::dock::assistant_move(ui, self.prefs.dock.assistant_side)
+                });
                 if ui
                     .add_enabled(!busy, egui::Button::new("New").small())
                     .on_hover_text("Start a new conversation")

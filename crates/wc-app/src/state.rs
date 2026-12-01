@@ -23,6 +23,22 @@ pub fn capital(s: &str) -> String {
     out
 }
 
+/// The library source a part made in the Library manager is pinned to: no library has it, so
+/// the project's copy is the part (a library update leaves it alone).
+pub const OWN_PART_SOURCE: &str = "project";
+
+/// The fields a part made or edited in the Library manager needs: a maker, an order number,
+/// and a symbol id that can be one when a symbol is given.
+fn check_part_fields(part: &Part) -> Result<(), String> {
+    if part.manufacturer.trim().is_empty() || part.order_number.trim().is_empty() {
+        return Err("A part needs a maker and an order number.".into());
+    }
+    if let Some(s) = &part.symbol {
+        store::check_id(s).map_err(|e| format!("{s:?} cannot be a symbol id: {e}"))?;
+    }
+    Ok(())
+}
+
 /// How a part is listed in the picker: manufacturer, order number and description.
 pub fn part_label(p: &Part) -> String {
     let head: Vec<&str> = [p.manufacturer.as_str(), p.order_number.as_str()]
@@ -683,10 +699,25 @@ pub struct Open {
     /// Every version of a vendored part this window has loaded, by content hash, so Undo and
     /// Redo can put back the version the restored lock names (#498).
     part_versions: BTreeMap<String, Part>,
-    /// Symbols whose vendored file may hold another version than the one loaded, after a
-    /// failed Undo or Redo (or a command's result) could not be put back. The next Undo, Redo
-    /// or save writes them again.
+    /// Symbols whose vendored file may hold another version than the one loaded: changed in the
+    /// Library manager, brought back by an Undo or Redo while the file holds the version the
+    /// saved lock pins (#2080), or after a failed Undo or Redo (or a command's result) could not
+    /// be put back. The next save writes them, and so does an Undo or Redo when the file does
+    /// not hold the saved version.
     stale_symbol_files: std::collections::BTreeSet<String>,
+    /// Symbols the Library manager renamed or deleted: their vendored files stay until the
+    /// next successful save, since the saved lock and pages still name them until then (a
+    /// project left without saving must still find every symbol it pins).
+    symbol_files_to_remove: std::collections::BTreeSet<String>,
+    /// Part copies the Library manager deleted: their vendored files stay until the next
+    /// successful save, as [`Open::symbol_files_to_remove`] do.
+    part_files_to_remove: std::collections::BTreeSet<String>,
+    /// Part copies the Library manager made or changed, or an Undo or Redo brought another
+    /// version of while the file holds the one the saved lock pins (#2080): their vendored
+    /// files are written by the next save (the version the lock then pins, see
+    /// [`Open::vendored_part`]), so until then each file stays the version the saved lock pins
+    /// and leaving without saving keeps the project whole.
+    pending_part_files: std::collections::BTreeSet<String>,
     /// Vendored files a failed library update could not put back, by path: they may still
     /// hold the library's new version while the lock pins the old one. The next save writes
     /// each again first, and does not go ahead while one cannot be.
@@ -809,6 +840,9 @@ impl Open {
             symbol_versions: BTreeMap::new(),
             part_versions: BTreeMap::new(),
             stale_symbol_files: Default::default(),
+            symbol_files_to_remove: Default::default(),
+            part_files_to_remove: Default::default(),
+            pending_part_files: Default::default(),
             unrestored_files: BTreeMap::new(),
             unwritten_files: BTreeMap::new(),
             unwritten_found: BTreeMap::new(),
@@ -950,7 +984,7 @@ impl Open {
             .project
             .used_parts()
             .into_iter()
-            .filter_map(|id| store::read_vendored_part(&self.dir, &id).ok().map(|p| (id, p)))
+            .filter_map(|id| self.vendored_part(&id).ok().map(|p| (id, p)))
             .collect();
         // A part file a failed update could not put back may hold another version, or none:
         // the version the lock pins stays loaded until the file is written again.
@@ -962,7 +996,22 @@ impl Open {
                 self.parts.insert(f.id.clone(), old);
             }
         }
+        self.relist_parts();
+    }
+
+    /// The part picker's list: the loaded parts, the project's other copies, then the
+    /// libraries' parts.
+    fn relist_parts(&mut self) {
         let mut parts: BTreeMap<String, String> = self.parts.iter().map(|(k, p)| (k.clone(), part_label(p))).collect();
+        // The project's own copies no device uses yet (one made in the Library manager) can
+        // be picked too.
+        for id in self.project.lock.parts.keys() {
+            if !parts.contains_key(id)
+                && let Ok(p) = self.vendored_part(id)
+            {
+                parts.insert(id.clone(), part_label(&p));
+            }
+        }
         if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project) {
             for id in lib.index(ItemKind::Part).into_keys() {
                 if !parts.contains_key(&id)
@@ -1242,6 +1291,15 @@ impl Open {
             && loaded.id == id
             && loaded.hash() == pin.hash
         {
+            return Ok(());
+        }
+        // A copy made or changed in the Library manager and not saved yet: its file is still
+        // the saved version (or none), the pinned version is the one kept in memory.
+        if let Some(pin) = &pin
+            && self.pending_part_files.contains(id)
+            && let Some(p) = self.part_versions.get(&pin.hash).filter(|p| p.id == id).cloned()
+        {
+            self.parts.insert(id.to_owned(), p);
             return Ok(());
         }
         let vendored = store::vendor_path(&self.dir, ItemKind::Part, id).map_err(|e| e.to_string())?;
@@ -2020,6 +2078,9 @@ impl Open {
             // The step may have brought back another version of a vendored symbol: list it
             // with its own name and description.
             self.relist_symbols();
+            // And a part copy the Library manager made, changed or deleted: the picker
+            // follows its pin.
+            self.relist_parts();
         }
         let missing: Vec<String> = self
             .project
@@ -2029,7 +2090,7 @@ impl Open {
             .collect();
         let mut failed = Vec::new();
         for id in missing {
-            match store::read_vendored_part(&self.dir, &id) {
+            match self.vendored_part(&id) {
                 Ok(p) => {
                     self.parts.insert(id, p);
                 }
@@ -2127,6 +2188,7 @@ impl Open {
             };
             wanted.push((version, path));
         }
+        let saved = if wanted.is_empty() { None } else { self.saved_lock() };
         let mut writes: Vec<PartWrite> = Vec::new();
         for (want, path) in wanted {
             let was = match snapshot_file(&path) {
@@ -2139,7 +2201,16 @@ impl Open {
                     ));
                 }
             };
-            if let Err(e) = self.write_part_file(&want) {
+            // A copy the Library manager made or changed since the last save is written by the
+            // next save: its file stays the saved version, only the loaded one follows. So is
+            // a file that holds the version the saved lock pins, when another one is wanted
+            // (#2080): leaving without saving then keeps the project whole.
+            let mut pending = self.pending_part_files.contains(&want.id);
+            if !pending && self.keeps_saved_file(saved.as_ref(), ItemKind::Part, &want.id, &want.hash()) {
+                self.pending_part_files.insert(want.id.clone());
+                pending = true;
+            }
+            if !pending && let Err(e) = self.write_part_file(&want) {
                 let unrestored = self.undo_part_writes(writes, left);
                 return Err(with_unrestored(
                     format!("part {} could not be put back: {e}", want.id),
@@ -2198,6 +2269,45 @@ impl Open {
         unrestored
     }
 
+    /// The project's copy of part `id` as the project now has it: for a copy the Library
+    /// manager made or changed since the last save, the version the lock pins (its file is
+    /// written by the next save); otherwise its vendored file.
+    pub(crate) fn vendored_part(&self, id: &str) -> Result<Part, String> {
+        if self.pending_part_files.contains(id)
+            && let Some(p) = self
+                .project
+                .lock
+                .parts
+                .get(id)
+                .and_then(|e| self.part_versions.get(&e.hash))
+        {
+            return Ok(p.clone());
+        }
+        store::read_vendored_part(&self.dir, id).map_err(|e| e.to_string())
+    }
+
+    /// Write the version the lock pins of every part copy the Library manager made or changed
+    /// since the last save. A copy the lock no longer pins (the change was undone, or the copy
+    /// deleted) is let go: its file is the saved version, or none. A save does not go ahead
+    /// while one cannot be written, since the saved lock would not match.
+    fn write_pending_part_files(&mut self) -> Result<(), String> {
+        for id in self.pending_part_files.clone() {
+            let want = self
+                .project
+                .lock
+                .parts
+                .get(&id)
+                .and_then(|e| self.part_versions.get(&e.hash))
+                .cloned();
+            if let Some(part) = want {
+                self.write_part_file(&part)
+                    .map_err(|e| format!("not saved: the file of part {id} cannot be written: {e}"))?;
+            }
+            self.pending_part_files.remove(&id);
+        }
+        Ok(())
+    }
+
     fn write_part_file(&mut self, part: &Part) -> Result<(), String> {
         #[cfg(test)]
         if self.fail_part_writes.pop_front() == Some(true) {
@@ -2208,9 +2318,52 @@ impl Open {
             .map_err(|e| e.to_string())
     }
 
-    /// After Undo or Redo: put back the vendored symbol versions the restored lock names, both
-    /// in memory and in the project folder, so the pages draw what the lock says. When a file
-    /// cannot be written, the files already written are put back and nothing changes.
+    /// The lock as last saved in the project folder: an empty one when there is no lock file,
+    /// `None` when it cannot be read.
+    fn saved_lock(&self) -> Option<wc_core::Lockfile> {
+        match std::fs::read_to_string(self.dir.join(store::LOCK_FILE)) {
+            Ok(text) => toml::from_str(&text).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(wc_core::Lockfile::default()),
+            Err(_) => None,
+        }
+    }
+
+    /// Whether Undo or Redo leaves the vendored file of `id` as it is and lets the next save
+    /// write version `want` (#2080): the file holds the version the saved lock pins, and `want`
+    /// is another one. Writing it now would leave the file out of step with the saved lock
+    /// when the project is then left without saving. A black box's symbol is written at once,
+    /// as its edits are.
+    fn keeps_saved_file(&self, saved: Option<&wc_core::Lockfile>, kind: ItemKind, id: &str, want: &str) -> bool {
+        let Some(saved) = saved else {
+            return false;
+        };
+        let pins = match kind {
+            ItemKind::Symbol if store::is_box_symbol(id) => return false,
+            ItemKind::Symbol => &saved.symbols,
+            ItemKind::Part => &saved.parts,
+        };
+        let Some(pin) = pins.get(id) else {
+            return false;
+        };
+        if pin.hash == want {
+            return false;
+        }
+        match kind {
+            ItemKind::Symbol => {
+                store::read_vendored_symbol(&self.dir, id).is_ok_and(|s| s.id == id && s.hash() == pin.hash)
+            }
+            ItemKind::Part => {
+                store::read_vendored_part(&self.dir, id).is_ok_and(|p| p.id == id && p.hash() == pin.hash)
+            }
+        }
+    }
+
+    /// After Undo or Redo: put back the vendored symbol versions the restored lock names, in
+    /// memory and in the project folder, so the pages draw what the lock says. A file that holds
+    /// the version the saved lock pins is not written over with another one: it is left for
+    /// the next save (see `stale_symbol_files`), so leaving without saving keeps the project
+    /// whole. When a file cannot be written, the files already written are put back and
+    /// nothing changes.
     fn sync_symbols(&mut self) -> Result<(), String> {
         let mut wanted: Vec<(String, Symbol)> = Vec::new();
         for (id, entry) in &self.project.lock.symbols {
@@ -2240,12 +2393,17 @@ impl Open {
                 }
             }
         }
-        for (n, (id, want)) in wanted.iter().enumerate() {
+        // A file still holding the saved version keeps it until the next save (#2080).
+        let saved = self.saved_lock();
+        let (later, now): (Vec<_>, Vec<_>) = wanted
+            .into_iter()
+            .partition(|(id, want)| self.keeps_saved_file(saved.as_ref(), ItemKind::Symbol, id, &want.hash()));
+        for (n, (id, want)) in now.iter().enumerate() {
             if let Err(e) = self.write_symbol_file(want) {
                 // Put back the files already written; say which could not be, and remember
                 // them so the next Undo or Redo writes them again.
                 let mut unrestored = Vec::new();
-                for (done, _) in wanted.iter().take(n) {
+                for (done, _) in now.iter().take(n) {
                     let Some(old) = self.symbols.get(done).cloned() else {
                         continue;
                     };
@@ -2264,11 +2422,14 @@ impl Open {
                 return Err(msg);
             }
         }
-        for (id, _) in &wanted {
+        for (id, _) in &now {
             self.stale_symbol_files.remove(id);
             self.symbol_file_written(id);
         }
-        for (id, want) in wanted {
+        for (id, _) in &later {
+            self.stale_symbol_files.insert(id.clone());
+        }
+        for (id, want) in now.into_iter().chain(later) {
             if let Some(old) = self.symbols.insert(id, want) {
                 self.symbol_versions.insert(old.hash(), old);
             }
@@ -2514,6 +2675,8 @@ impl Open {
         // (after a refused session update puts the old pin back) is the version on disk.
         for (kind, id) in &done {
             if *kind == ItemKind::Part {
+                // The update wrote the file: it no longer waits for the save.
+                self.pending_part_files.remove(id);
                 match store::read_vendored_part(&self.dir, id) {
                     Ok(p) => {
                         self.part_versions.insert(p.hash(), p.clone());
@@ -2911,13 +3074,380 @@ impl Open {
         Ok(())
     }
 
+    /// The project's own copy of symbol `id` (the version its lock pins), with the pin; an
+    /// error when the project has no copy of it.
+    fn symbol_copy(&self, id: &str) -> Result<(Symbol, wc_core::LockEntry), String> {
+        let pin = self
+            .project
+            .lock
+            .symbols
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("The project has no copy of symbol {id}."))?;
+        let copy = match self.symbols.get(id) {
+            Some(s) => s.clone(),
+            None => store::read_vendored_symbol(&self.dir, id).map_err(|e| e.to_string())?,
+        };
+        Ok((copy, pin))
+    }
+
+    /// What names symbol `id` besides the pages: the project's macros (its `macros` folder), its
+    /// own part copies, and, when no library source has a symbol `id` (only the project's copy
+    /// does), the library sources' parts. The Library manager does not rename or delete a symbol while one
+    /// does, since that file would go on naming the old id.
+    fn symbol_users_besides_pages(&self, id: &str) -> Vec<String> {
+        let mut users = Vec::new();
+        for (name, path) in wc_core::macros::list_macros(&self.dir) {
+            if wc_core::macros::read_macro(&path).is_ok_and(|m| m.symbols.iter().any(|s| s.symbol == id)) {
+                users.push(format!("macro {name}"));
+            }
+        }
+        for pid in self.project.lock.parts.keys() {
+            let part = match self.parts.get(pid) {
+                Some(p) => Some(p.clone()),
+                None => self.vendored_part(pid).ok(),
+            };
+            if part.is_some_and(|p| p.symbol.as_deref() == Some(id)) {
+                users.push(format!("part {pid}"));
+            }
+        }
+        // A library source's part that names a symbol only the project has would, once the
+        // copy is renamed or gone, be placed with a symbol id nothing has.
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && !lib.index(ItemKind::Symbol).contains_key(id)
+        {
+            for source in &lib.sources {
+                for pid in source.list(ItemKind::Part) {
+                    if lib
+                        .part_in(&source.name, &pid)
+                        .is_ok_and(|p| p.symbol.as_deref() == Some(id))
+                    {
+                        users.push(format!("part {pid} of library {}", source.name));
+                    }
+                }
+            }
+        }
+        users
+    }
+
+    /// Put `new` in place of the project's copy `old` of symbol `id` (pinned by `pin`), as one
+    /// undo step. A new id's file is written first, so a failure changes nothing. A new version
+    /// under the same id is written only by the next save (see `stale_symbol_files`): until
+    /// then the file stays the version the saved lock pins, so leaving without saving keeps
+    /// the project whole. Undo puts the old version back from the versions kept
+    /// ([`Open::sync_symbols`]).
+    fn replace_symbol_copy(
+        &mut self,
+        id: &str,
+        old: Symbol,
+        new: Symbol,
+        pin: wc_core::LockEntry,
+    ) -> Result<(), String> {
+        let renamed = new.id != id;
+        if renamed {
+            self.write_symbol_file(&new)?;
+        }
+        self.checkpoint();
+        if !renamed {
+            self.stale_symbol_files.insert(id.to_owned());
+        }
+        self.symbol_versions.insert(old.hash(), old);
+        self.symbol_versions.insert(new.hash(), new.clone());
+        self.project.lock.symbols.remove(id);
+        self.project.lock.symbols.insert(
+            new.id.clone(),
+            wc_core::LockEntry {
+                source: pin.source,
+                hash: new.hash(),
+            },
+        );
+        if renamed {
+            for page in &mut self.project.pages {
+                for s in page.symbols.iter_mut().filter(|s| s.symbol == id) {
+                    s.symbol = new.id.clone();
+                }
+            }
+            self.symbols.remove(id);
+            // The saved lock and pages still name the old id: its file stays until a save has
+            // written the new ones, so leaving without saving keeps the project whole.
+            self.symbol_files_to_remove.insert(id.to_owned());
+        }
+        self.symbols.insert(new.id.clone(), new);
+        self.relist_symbols();
+        Ok(())
+    }
+
+    /// Give the project's own copy of symbol `from` the id `to` (Library manager), and every
+    /// placed symbol that uses it, as one undo step. Refused for a black box's symbol, for an
+    /// id that is not valid, and for one the project or a library source already has (ignoring
+    /// case, as file names on Windows and macOS do). A library source's file is not changed.
+    pub fn rename_symbol_copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to == from {
+            return Ok(());
+        }
+        let (old, pin) = self.symbol_copy(from)?;
+        if store::is_box_symbol(from) || store::is_box_symbol(to) {
+            return Err("A black box's own symbol is named after its page and box; it is not renamed here.".into());
+        }
+        store::check_id(to).map_err(|e| format!("{to:?} cannot be a symbol id: {e}"))?;
+        // Windows and macOS see `relay.json` and `Relay.json` as one file: writing the new one
+        // would replace the old, and removing the old would then take the new with it.
+        if to.eq_ignore_ascii_case(from) {
+            return Err(format!(
+                "Symbol {from} is not renamed to {to}: ids that differ only in letter case name the same file on Windows and macOS. Pick an id that differs in more than case."
+            ));
+        }
+        let users = self.symbol_users_besides_pages(from);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {from} is not renamed: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
+            ));
+        }
+        let taken = |k: &String| k.eq_ignore_ascii_case(to) && k != from;
+        if self.project.lock.symbols.keys().any(taken) || self.symbols.keys().any(taken) {
+            return Err(format!("The project already has a symbol {to}; pick another id."));
+        }
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && let Some((id, source)) = lib.index(ItemKind::Symbol).into_iter().find(|(k, _)| taken(k))
+        {
+            return Err(format!(
+                "Library {source} has a symbol {id}; pick another id, so placing it never takes the wrong one."
+            ));
+        }
+        let mut new = old.clone();
+        new.id = to.to_owned();
+        self.replace_symbol_copy(from, old, new, pin)
+    }
+
+    /// Put the project's own copy of symbol `id` in `category` (Library manager), as one undo
+    /// step. A library source's file is not changed.
+    pub fn set_symbol_copy_category(&mut self, id: &str, category: &str) -> Result<(), String> {
+        let (old, pin) = self.symbol_copy(id)?;
+        let category = category.trim();
+        if old.category == category {
+            return Ok(());
+        }
+        let mut new = old.clone();
+        new.category = category.to_owned();
+        self.replace_symbol_copy(id, old, new, pin)
+    }
+
+    /// Delete the project's own copy of symbol `id` (Library manager), as one undo step.
+    /// Refused while a page places it, naming those pages.
+    pub fn delete_symbol_copy(&mut self, id: &str) -> Result<(), String> {
+        let (old, _) = self.symbol_copy(id)?;
+        let pages: Vec<String> = self
+            .project
+            .pages
+            .iter()
+            .filter(|p| p.symbols.iter().any(|s| s.symbol == id))
+            .map(|p| p.number.clone())
+            .collect();
+        if !pages.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: it is used on page{} {}.",
+                if pages.len() == 1 { "" } else { "s" },
+                pages.join(", ")
+            ));
+        }
+        let users = self.symbol_users_besides_pages(id);
+        if !users.is_empty() {
+            return Err(format!(
+                "Symbol {id} is not deleted: {} name{} it by its id.",
+                users.join(", "),
+                if users.len() == 1 { "s" } else { "" }
+            ));
+        }
+        self.checkpoint();
+        self.symbol_versions.insert(old.hash(), old);
+        self.project.lock.symbols.remove(id);
+        self.symbols.remove(id);
+        // Its file stays until the project is saved without it (see `symbol_files_to_remove`).
+        self.symbol_files_to_remove.insert(id.to_owned());
+        self.relist_symbols();
+        Ok(())
+    }
+
+    /// After a save: remove the vendored files of symbols renamed or deleted in the Library
+    /// manager, now that the saved lock and pages no longer name them. A file the project
+    /// names again (Undo, or the symbol taken again, in any letter case since Windows and
+    /// macOS file names ignore it) is kept. A file that cannot be removed is only left over.
+    fn remove_dropped_symbol_files(&mut self) {
+        for id in std::mem::take(&mut self.symbol_files_to_remove) {
+            let named = |k: &String| k.eq_ignore_ascii_case(&id);
+            if self.project.lock.symbols.keys().any(named) || self.symbols.keys().any(named) {
+                continue;
+            }
+            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Symbol, &id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    /// After a save: remove the vendored files of part copies deleted in the Library manager
+    /// (or made there) that the saved lock no longer pins (in any letter case). One still
+    /// pinned stays listed, since an Undo or Redo saved later can let it go. A file that cannot
+    /// be removed is only left over.
+    fn remove_dropped_part_files(&mut self) {
+        let used = self.project.used_parts();
+        for id in std::mem::take(&mut self.part_files_to_remove) {
+            let named = |k: &String| k.eq_ignore_ascii_case(&id);
+            if self.project.lock.parts.keys().any(named) || used.iter().any(named) {
+                self.part_files_to_remove.insert(id);
+                continue;
+            }
+            if let Ok(path) = store::vendor_path(&self.dir, ItemKind::Part, &id) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    /// The project's own copy of part `id` (the version its lock pins), with the pin; an error
+    /// when the project has no copy of it.
+    fn part_copy(&self, id: &str) -> Result<(Part, wc_core::LockEntry), String> {
+        let pin = self
+            .project
+            .lock
+            .parts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| format!("The project has no copy of part {id}."))?;
+        let copy = match self.parts.get(id) {
+            Some(p) => p.clone(),
+            None => self.vendored_part(id)?,
+        };
+        Ok((copy, pin))
+    }
+
+    /// What uses part `id`: the devices (as their part or an accessory) and the terminal-strip
+    /// jumpers, by tag.
+    pub fn part_users(&self, id: &str) -> Vec<String> {
+        self.project
+            .devices
+            .iter()
+            .filter(|(_, d)| d.uses_part(id))
+            .map(|(t, _)| t.to_string())
+            .chain(
+                self.project
+                    .meta
+                    .jumpers
+                    .iter()
+                    .filter(|j| j.part.as_deref() == Some(id))
+                    .map(|j| format!("{} jumper {}", j.strip, j.terminals.join("-"))),
+            )
+            .collect()
+    }
+
+    /// Make part `part` the project's own copy (Library manager), as one undo step. Its id is
+    /// made from the maker and order number ([`Part::make_id`]). Refused without a maker or an
+    /// order number, and for an id the project or a library source already has (ignoring case,
+    /// as file names on Windows and macOS do). The copy is pinned to [`OWN_PART_SOURCE`], since
+    /// no library has it. Returns the new part's id.
+    pub fn create_part_copy(&mut self, mut part: Part) -> Result<String, String> {
+        check_part_fields(&part)?;
+        let id = Part::make_id(&part.manufacturer, &part.order_number);
+        store::check_id(&id).map_err(|e| format!("{id:?} cannot be a part id: {e}"))?;
+        let taken = |k: &String| k.eq_ignore_ascii_case(&id);
+        let used = self.project.used_parts();
+        if let Some(k) = (self
+            .project
+            .lock
+            .parts
+            .keys()
+            .chain(self.parts.keys())
+            .chain(used.iter()))
+        .find(|k| taken(k))
+        {
+            return Err(format!("The project already has a part {k}; edit that one."));
+        }
+        if let Ok(lib) = wc_library::Library::open(&self.dir, &self.project)
+            && let Some((k, source)) = lib.index(ItemKind::Part).into_iter().find(|(k, _)| taken(k))
+        {
+            return Err(format!(
+                "Library {source} has a part {k}; give its device that part, or another maker or order number."
+            ));
+        }
+        part.id = id.clone();
+        self.checkpoint();
+        // Written by the next save, so leaving without saving leaves no unpinned file.
+        self.pending_part_files.insert(id.clone());
+        self.part_versions.insert(part.hash(), part.clone());
+        self.project.lock.parts.insert(
+            id.clone(),
+            wc_core::LockEntry {
+                source: OWN_PART_SOURCE.to_owned(),
+                hash: part.hash(),
+            },
+        );
+        // Undone and saved, the lock no longer pins it: its file goes with that save.
+        self.part_files_to_remove.insert(id.clone());
+        self.refresh_library();
+        Ok(id)
+    }
+
+    /// Give the project's own copy of part `id` the maker, order number, description,
+    /// properties and symbol of `fields` (Library manager), as one undo step; its id, contacts,
+    /// footprint and model stay. The file is written by the next save (see
+    /// [`Open::vendored_part`]): until then it stays the version the saved lock pins, so leaving
+    /// without saving keeps the project whole. A library source's file is not changed.
+    pub fn edit_part_copy(&mut self, id: &str, fields: &Part) -> Result<(), String> {
+        let (old, pin) = self.part_copy(id)?;
+        let mut new = old.clone();
+        new.manufacturer = fields.manufacturer.clone();
+        new.order_number = fields.order_number.clone();
+        new.description = fields.description.clone();
+        new.properties = fields.properties.clone();
+        new.symbol = fields.symbol.clone();
+        check_part_fields(&new)?;
+        if new == old {
+            return Ok(());
+        }
+        self.checkpoint();
+        self.pending_part_files.insert(id.to_owned());
+        self.part_versions.insert(old.hash(), old);
+        self.part_versions.insert(new.hash(), new.clone());
+        self.project.lock.parts.insert(
+            id.to_owned(),
+            wc_core::LockEntry {
+                source: pin.source,
+                hash: new.hash(),
+            },
+        );
+        self.refresh_library();
+        Ok(())
+    }
+
+    /// Delete the project's own copy of part `id` (Library manager), as one undo step.
+    /// Refused while a device or jumper uses it, naming them. Its file stays until the project
+    /// is saved without it.
+    pub fn delete_part_copy(&mut self, id: &str) -> Result<(), String> {
+        let (old, _) = self.part_copy(id)?;
+        let users = self.part_users(id);
+        if !users.is_empty() {
+            return Err(format!("Part {id} is not deleted: it is used by {}.", users.join(", ")));
+        }
+        self.checkpoint();
+        self.part_versions.insert(old.hash(), old);
+        self.project.lock.parts.remove(id);
+        self.parts.remove(id);
+        self.part_files_to_remove.insert(id.to_owned());
+        self.refresh_library();
+        Ok(())
+    }
+
     pub fn save(&mut self) -> Result<usize, String> {
         self.follow_terminals();
         self.put_back_unrestored_files()?;
         self.put_back_unwritten_files()?;
         self.rewrite_stale_symbol_files()?;
+        self.write_pending_part_files()?;
         let n = store::save(&self.dir, &self.project).map_err(|e| e.to_string())?.len();
         self.dirty = false;
+        self.remove_dropped_symbol_files();
+        self.remove_dropped_part_files();
         Ok(n)
     }
 
@@ -3091,6 +3621,7 @@ impl Open {
         );
         // The save in the copy repairs stale symbol files there; the original still needs them.
         let old_stale = self.stale_symbol_files.clone();
+        let old_pending_parts = self.pending_part_files.clone();
         // Files a failed update could not put back are written again in the copy, under the
         // copy's folder; the original's records stay as they were when the copy fails.
         let old_unrestored = self.unrestored_files.clone();
@@ -3113,6 +3644,7 @@ impl Open {
             self.project.meta.libraries = old_libraries;
             self.dirty = old_dirty;
             self.stale_symbol_files = old_stale;
+            self.pending_part_files = old_pending_parts;
             self.unrestored_files = old_unrestored;
             self.unwritten_files = old_unwritten;
             self.unwritten_found = old_found;
@@ -9148,13 +9680,20 @@ pub(crate) mod tests {
         store::save(&o.dir, &p).unwrap();
         assert!(o.adopt_saved().unwrap());
         assert!(o.undo(), "{:?}", o.take_undo_error());
-        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), old);
+        assert_eq!(o.vendored_part(pid).unwrap(), old);
+        // The import's lock is on disk: its file stays until the next save (#2080).
+        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), new);
         // Redo puts the imported version back, also when no device uses the part, so it was
         // never loaded.
         assert!(!o.project.used_parts().contains(pid));
         assert!(o.redo(), "{:?}", o.take_undo_error());
         assert_eq!(o.project.lock.parts[pid].hash, new.hash());
+        assert_eq!(o.vendored_part(pid).unwrap(), new);
         assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), new);
+        // Undone and saved: the file follows the lock.
+        assert!(o.undo(), "{:?}", o.take_undo_error());
+        o.save().unwrap();
+        assert_eq!(store::read_vendored_part(&o.dir, pid).unwrap(), old);
     }
 
     #[test]
@@ -9199,8 +9738,9 @@ pub(crate) mod tests {
         let coil = o.symbols["wc.coil"].clone();
         let lib = library_first(&mut o, tmp.path(), &coil);
         o.update_library(&lib, None).unwrap();
-        o.save().unwrap();
-        assert!(!o.dirty);
+        // Not saved: the saved lock does not pin the parts, so Undo writes their files at
+        // once (a saved pin would leave them for the next save, #2080).
+        o.dirty = false;
         let lock = o.project.lock.clone();
         // Undo writes the first part, fails on the second, and cannot put the first back.
         o.fail_part_writes = [false, true, true].into();
