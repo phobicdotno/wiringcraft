@@ -225,7 +225,8 @@ pub fn check_with_unreadable(
     // or one terminal number of a strip on two terminals of any symbol. Terminals tagged with
     // only their strip (`-X1`) are numbered one by one, so each is its own terminal. Contacts
     // may repeat (a relay has several). An overview page (line diagram) shows devices again on
-    // purpose, so its symbols do not count here.
+    // purpose, so its symbols do not count here, and neither do standalone symbols without
+    // connection points (outlines and pin-less black boxes).
     let terminals = wc_core::project::terminal_numbers(p, role);
     // What a tag is drawn as: its coil, a numbered terminal (the tag is the strip with the
     // number), or a symbol, by id. Kept apart so that no symbol id can pass for the others.
@@ -264,6 +265,13 @@ pub fn check_with_unreadable(
                     seen.entry(key).or_default().push((page, &s.id));
                 }
                 Some(SymbolRole::Standalone) if !page.overview => {
+                    // A symbol without connection points (a pin-less black box or outline) is a
+                    // picture of its device, not a use of it, so it may be drawn any number of
+                    // times (#2025). A role is only known for a symbol in the library, so one
+                    // missing from it never gets here (it has its own error).
+                    if i.symbols.get(&s.symbol).is_some_and(|sym| sym.pins.is_empty()) {
+                        continue;
+                    }
                     seen.entry((tag.clone(), DrawnAs::Symbol(s.symbol.clone())))
                         .or_default()
                         .push((page, &s.id));
@@ -391,12 +399,32 @@ pub fn check_with_unreadable(
                     out.push(at(page, &s.id, Severity::Warning, format!("contact {tag} has no coil")))
                 }
                 (Some(SymbolRole::Interruption), Some(tag)) if !partnered(page, tag) => {
-                    out.push(at(
-                        page,
-                        &s.id,
-                        Severity::Warning,
-                        format!("interruption point {tag} has no partner"),
-                    ));
+                    // A schematic point whose only copies are on overview pages says where they
+                    // are: an imported link arrow may point from a schematic to a line diagram.
+                    let elsewhere: Vec<&str> = if page.overview {
+                        Vec::new()
+                    } else {
+                        let mut numbers: Vec<&str> = Vec::new();
+                        for pg in p.pages.iter().filter(|pg| pg.overview) {
+                            let has = pg.symbols.iter().any(|o| {
+                                o.tag.as_ref() == Some(tag) && role(&o.symbol) == Some(SymbolRole::Interruption)
+                            });
+                            if has && !numbers.contains(&pg.number.as_str()) {
+                                numbers.push(&pg.number);
+                            }
+                        }
+                        numbers
+                    };
+                    let message = if elsewhere.is_empty() {
+                        format!("interruption point {tag} has no partner")
+                    } else {
+                        let word = if elsewhere.len() == 1 { "page" } else { "pages" };
+                        format!(
+                            "interruption point {tag} has no partner on a schematic page, only on overview {word} {}",
+                            elsewhere.join(", ")
+                        )
+                    };
+                    out.push(at(page, &s.id, Severity::Warning, message));
                 }
                 (Some(SymbolRole::Interruption), None) => out.push(at(
                     page,
