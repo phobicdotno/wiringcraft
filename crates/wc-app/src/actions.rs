@@ -68,6 +68,10 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomFit,
+    /// View > Zoom to area: drag a rectangle, and the view fits it.
+    ZoomArea,
+    /// View > Pan: the primary button pans until Escape.
+    PanTool,
     ToggleGrid,
     Layers,
     ToggleAutoWire,
@@ -219,6 +223,8 @@ impl Action {
         Action::ZoomIn,
         Action::ZoomOut,
         Action::ZoomFit,
+        Action::ZoomArea,
+        Action::PanTool,
         Action::ToggleGrid,
         Action::Layers,
         Action::ToggleAutoWire,
@@ -568,6 +574,18 @@ impl Action {
             Action::ZoomIn => i("Zoom in", "Show the page larger", Icon::ZoomIn, "+"),
             Action::ZoomOut => i("Zoom out", "Show the page smaller", Icon::ZoomOut, "-"),
             Action::ZoomFit => i("Fit page", "Show the whole page", Icon::ZoomFit, "F"),
+            Action::ZoomArea => i(
+                "Zoom to area",
+                "Drag a rectangle round the part of the page to show; the view fits it (Esc cancels)",
+                Icon::ZoomIn,
+                "",
+            ),
+            Action::PanTool => i(
+                "Pan",
+                "Drag with the left button to move the view, until Esc (the middle and right buttons always pan)",
+                Icon::Select,
+                "",
+            ),
             Action::ToggleGrid => i("Grid", "Show or hide the grid", Icon::Grid, "G"),
             Action::Layers => i(
                 "Layers",
@@ -968,7 +986,16 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
         "View",
         &[
             ("Navigation", &[Action::PrevPage, Action::NextPage, Action::GoToPage]),
-            ("Zoom", &[Action::ZoomFit, Action::ZoomIn, Action::ZoomOut]),
+            (
+                "Zoom",
+                &[
+                    Action::ZoomArea,
+                    Action::ZoomFit,
+                    Action::ZoomIn,
+                    Action::ZoomOut,
+                    Action::PanTool,
+                ],
+            ),
             ("Show", &[Action::ToggleGrid, Action::Layers]),
             ("Appearance", &[Action::ToggleChrome, Action::ToggleTheme]),
             ("Assistant", &[Action::Assistant]),

@@ -506,6 +506,8 @@ fn allowed_while_importing(a: Action) -> bool {
         Action::ZoomIn
             | Action::ZoomOut
             | Action::ZoomFit
+            | Action::ZoomArea
+            | Action::PanTool
             | Action::ToggleGrid
             | Action::ToggleTheme
             | Action::ToggleChrome
@@ -772,6 +774,8 @@ impl chrome::Status for StatusView<'_> {
             Action::RevisionTableTool => self.ed.tool == Tool::RevisionTable,
             Action::BlackBoxTool => self.ed.tool == Tool::BlackBox,
             Action::ToggleGrid => self.prefs.show_grid,
+            Action::ZoomArea => self.ed.view_tool == Some(canvas::ViewTool::ZoomArea),
+            Action::PanTool => self.ed.view_tool == Some(canvas::ViewTool::Pan),
             Action::Layers => self.show_layers,
             Action::ToggleAutoWire => self.prefs.auto_wire,
             Action::LiveCheck => self.prefs.live_check,
@@ -2348,6 +2352,19 @@ impl App {
             Action::ZoomIn => self.zoom(1.25),
             Action::ZoomOut => self.zoom(0.8),
             Action::ZoomFit => self.ed.view.fit = true,
+            Action::ZoomArea | Action::PanTool => {
+                let (vt, hint) = if a == Action::ZoomArea {
+                    (
+                        canvas::ViewTool::ZoomArea,
+                        "Drag a rectangle round the part to show (Esc cancels).",
+                    )
+                } else {
+                    (canvas::ViewTool::Pan, "Drag to move the view; Esc ends panning.")
+                };
+                self.ed.view_tool = Some(vt);
+                self.ed.zoom_area = None;
+                self.ed.message = hint.into();
+            }
             // Undoing in a shared session takes back only this person's own change: the whole
             // project is not swapped, so other people's work stays.
             Action::Undo | Action::Redo if self.share.active() => {

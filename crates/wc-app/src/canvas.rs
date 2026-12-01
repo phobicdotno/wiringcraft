@@ -41,7 +41,32 @@ impl Default for View {
 /// The schematic canvas' zoom limits, in screen points per millimetre.
 pub const ZOOM_LIMITS: (f32, f32) = (0.3, 60.0);
 
+/// A view tool over the drawing tool (View > Zoom to area, View > Pan): while one is on, the
+/// primary button zooms or pans instead of drawing or selecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewTool {
+    /// Drag a rectangle; the view then fits it, and the tool ends.
+    ZoomArea,
+    /// A primary-button drag pans, until Escape or another tool.
+    Pan,
+}
+
+/// The smallest zoom-to-area rectangle side, in screen points: a smaller drag is a slip.
+const ZOOM_AREA_MIN_PX: f32 = 4.0;
+
 impl View {
+    /// Zoom and pan so the page area between `a` and `b` (mm) fills the canvas of `size`
+    /// points, centred, within `limits`.
+    pub fn fit_area(&mut self, a: Point, b: Point, size: Vec2, (min, max): (f32, f32)) {
+        let w = (a.x - b.x).abs().max(1e-6) as f32;
+        let h = (a.y - b.y).abs().max(1e-6) as f32;
+        let zoom = (size.x / w).min(size.y / h).clamp(min, max);
+        let centre = Vec2::new(((a.x + b.x) / 2.0) as f32, ((a.y + b.y) / 2.0) as f32);
+        self.zoom = zoom;
+        self.offset = size / 2.0 - centre * zoom;
+        self.fit = false;
+    }
+
     /// Zoom by `factor` about `anchor` (relative to the canvas' top-left corner), so the page
     /// point under it stays put, within `limits`. Zooming out never zooms in, nor the other way.
     pub fn zoom_about(&mut self, anchor: Vec2, factor: f32, (min, max): (f32, f32)) {
@@ -143,6 +168,11 @@ pub struct Editor {
     /// A command picked in the canvas right-click menu (Rotate, Mirror, Copy, Cut, Delete):
     /// the app runs it like the toolbar button.
     pub menu_action: Option<crate::actions::Action>,
+    /// Zoom to area or the pan tool, on over the drawing tool; `None` for neither.
+    pub view_tool: Option<ViewTool>,
+    /// The zoom-to-area rectangle being dragged: where it started and where the pointer is
+    /// (page mm).
+    pub zoom_area: Option<(Point, Point)>,
 }
 
 impl Default for Editor {
@@ -185,6 +215,8 @@ impl Default for Editor {
             live: Vec::new(),
             waiting_graphics: None,
             menu_action: None,
+            view_tool: None,
+            zoom_area: None,
         }
     }
 }
@@ -240,6 +272,8 @@ impl Editor {
     /// any other tool sets it back.
     pub fn set_tool(&mut self, tool: Tool) {
         self.tool = tool;
+        self.view_tool = None;
+        self.zoom_area = None;
         if tool != Tool::Place {
             self.reset_place_turn();
         }
@@ -268,7 +302,11 @@ impl Editor {
     /// Select tool's selection (#736). Returns true when there was nothing to drop, and Escape
     /// goes back to the Select tool.
     pub fn escape(&mut self) -> bool {
-        if self.select_dragging() {
+        if self.view_tool.is_some() {
+            self.view_tool = None;
+            self.zoom_area = None;
+            self.message = "Back to the drawing tool.".into();
+        } else if self.select_dragging() {
             self.cancel_drag = true;
         } else if self.tool == Tool::BlackBox && self.black_box.is_some() {
             self.black_box = None;
@@ -1004,7 +1042,8 @@ pub fn show(
             ed.view.zoom_about(hp - rect.min, (scroll / 300.0).exp(), ZOOM_LIMITS);
         }
     }
-    if resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
+    let pan_tool = ed.view_tool == Some(ViewTool::Pan) && resp.dragged_by(egui::PointerButton::Primary);
+    if pan_tool || resp.dragged_by(egui::PointerButton::Middle) || resp.dragged_by(egui::PointerButton::Secondary) {
         ed.view.offset += resp.drag_delta();
     }
 
@@ -1377,6 +1416,12 @@ pub fn show(
     let tol = (6.0 / f64::from(xf.zoom)).max(0.8);
 
     end_drag_off_select(ed);
+    if let Some(vt) = ed.view_tool {
+        if vt == ViewTool::ZoomArea {
+            zoom_area_tool(&painter, &resp, ed, &shown, rect.size(), &t);
+        }
+        return;
+    }
     match ed.tool {
         Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, tol, snap_step, held),
         Tool::Place => place_tool(&painter, &resp, open, ed, &xf, &t),
@@ -1417,6 +1462,45 @@ pub fn show(
             }
         }
         Tool::BlackBox => black_box_tool(&painter, &resp, ed, &page, &xf, &shown, &t, finish, tol, snap_step),
+    }
+}
+
+/// View > Zoom to area: a primary-button drag draws a rectangle; on release the view fits it
+/// and the tool ends. A drag smaller than a few points changes nothing.
+fn zoom_area_tool(
+    painter: &egui::Painter,
+    resp: &egui::Response,
+    ed: &mut Editor,
+    shown: &Xf,
+    size: Vec2,
+    t: &theme::Theme,
+) {
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(from) = resp.ctx.input(|i| i.pointer.press_origin())
+    {
+        let at = shown.mm(from);
+        ed.zoom_area = Some((at, at));
+    }
+    if let Some((from, _)) = ed.zoom_area
+        && let Some(now) = resp.interact_pointer_pos().or(resp.hover_pos())
+    {
+        ed.zoom_area = Some((from, shown.mm(now)));
+    }
+    if resp.drag_stopped_by(egui::PointerButton::Primary) {
+        if let Some((a, b)) = ed.zoom_area.take()
+            && shown.len((a.x - b.x).abs()) >= ZOOM_AREA_MIN_PX
+            && shown.len((a.y - b.y).abs()) >= ZOOM_AREA_MIN_PX
+        {
+            ed.view.fit_area(a, b, size, ZOOM_LIMITS);
+            ed.view_tool = None;
+            ed.message.clear();
+        }
+        return;
+    }
+    if let Some((a, b)) = ed.zoom_area {
+        let r = Rect::from_two_pos(shown.s(a), shown.s(b));
+        painter.rect_filled(r, 0.0, t.selection.gamma_multiply(0.08));
+        painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Middle);
     }
 }
 
@@ -4861,6 +4945,101 @@ mod tests {
         painted(ctx, o, ed, t, vec![egui::Event::PointerMoved(pos)]);
         painted(ctx, o, ed, t + 0.01, vec![button(true)]);
         painted(ctx, o, ed, t + 0.02, vec![button(false)]);
+    }
+
+    /// Press the primary button at `from`, drag to `to` over a few frames and release there.
+    fn drag_from_to(ctx: &egui::Context, o: &mut Open, ed: &mut Editor, from: egui::Pos2, to: egui::Pos2, t: f64) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        painted(ctx, o, ed, t, vec![egui::Event::PointerMoved(from)]);
+        painted(ctx, o, ed, t + 0.01, vec![button(from, true)]);
+        for k in 1..=4 {
+            let at = from + (to - from) * (k as f32 / 4.0);
+            painted(
+                ctx,
+                o,
+                ed,
+                t + 0.02 * f64::from(k + 1),
+                vec![egui::Event::PointerMoved(at)],
+            );
+        }
+        painted(ctx, o, ed, t + 0.2, vec![button(to, false)]);
+        painted(ctx, o, ed, t + 0.3, vec![]);
+    }
+
+    /// View > Zoom to area: the dragged rectangle fills the canvas, centred, and the tool ends;
+    /// nothing on the page is selected or moved by the drag (#2030).
+    #[test]
+    fn zoom_to_area_fits_the_dragged_rectangle() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        let before = o.project.pages[0].clone();
+        // One point per mm, so the pointer's page spot (snapped to 1 mm) is near exact.
+        ed.view = View {
+            zoom: 1.0,
+            offset: Vec2::ZERO,
+            fit: false,
+            ..ed.view
+        };
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(400.0, 260.0));
+        let spot = |o: &mut Open, ed: &mut Editor, at| {
+            painted(&ctx, o, ed, 0.6, vec![egui::Event::PointerMoved(at)]);
+            ed.cursor
+                .unwrap_or_else(|| unreachable!("the pointer is on the canvas"))
+        };
+        let (pa, pb) = (spot(&mut o, &mut ed, a), spot(&mut o, &mut ed, b));
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 1.0);
+        assert_eq!(ed.view_tool, None, "one zoom, then the tool ends");
+        assert!(ed.view.zoom > 4.0, "{}", ed.view.zoom);
+        // The canvas centre shows the rectangle's centre.
+        let shown = (ed.view.size / 2.0 - ed.view.offset) / ed.view.zoom;
+        let want = Vec2::new(((pa.x + pb.x) / 2.0) as f32, ((pa.y + pb.y) / 2.0) as f32);
+        assert!((shown - want).length() < 1.0, "{shown:?} vs {want:?}");
+        assert!(ed.selection.is_empty());
+        assert_eq!(o.project.pages[0], before);
+
+        // A slip of a drag changes nothing and keeps the tool.
+        ed.view_tool = Some(ViewTool::ZoomArea);
+        let view = (ed.view.zoom, ed.view.offset);
+        drag_from_to(&ctx, &mut o, &mut ed, a, a + Vec2::new(1.0, 1.0), 2.0);
+        assert_eq!((ed.view.zoom, ed.view.offset), view);
+        assert_eq!(ed.view_tool, Some(ViewTool::ZoomArea));
+        assert!(!ed.escape(), "Escape leaves the tool and stays on the drawing tool");
+        assert_eq!(ed.view_tool, None);
+    }
+
+    /// View > Pan: a left-button drag moves the view by as much, selects nothing, and Escape
+    /// ends the tool (#2030).
+    #[test]
+    fn the_pan_tool_pans_with_the_left_button_until_escape() {
+        let (_tmp, mut o) = project();
+        let mut ed = Editor::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut o, &mut ed, 0.5, vec![]);
+        ed.view_tool = Some(ViewTool::Pan);
+        let offset = ed.view.offset;
+        let (a, b) = (egui::pos2(300.0, 200.0), egui::pos2(380.0, 250.0));
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 1.0);
+        let moved = ed.view.offset - offset;
+        assert!((moved - (b - a)).length() < 12.0, "{moved:?}");
+        assert!(moved.length() > 60.0, "{moved:?}");
+        assert!(ed.selection.is_empty(), "no selection box");
+        assert_eq!(ed.view_tool, Some(ViewTool::Pan), "it stays on");
+        assert!(!ed.escape());
+        assert_eq!(ed.view_tool, None);
+        // Without the tool, the same drag does not pan.
+        let offset = ed.view.offset;
+        drag_from_to(&ctx, &mut o, &mut ed, a, b, 2.0);
+        assert_eq!(ed.view.offset, offset);
     }
 
     #[test]
