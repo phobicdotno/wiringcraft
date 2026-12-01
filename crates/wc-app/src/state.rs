@@ -1043,6 +1043,7 @@ impl Open {
         let (w, h) = (footprint.width, footprint.height);
         let msg = self.store_in_library_part(
             id,
+            "footprint",
             |part| part.footprint = Some(footprint),
             |a, b| a.footprint == b.footprint,
             |path| {
@@ -1068,6 +1069,7 @@ impl Open {
             .map_err(|e| format!("{}: {e}", step.display()))?;
         let msg = self.store_in_library_part(
             id,
+            "3D model size",
             |part| part.model = Some(size),
             |a, b| a.model == b.model,
             |path| {
@@ -1086,19 +1088,23 @@ impl Open {
     /// Change part `id` with `change` in the library source the project takes it from and write
     /// it back; then the project's pinned copy follows through the same update as Library →
     /// Update (one undo step, a copy changed in the project is not overwritten). `same` tells
-    /// whether the project's copy holds the change; `done` says what was stored where.
+    /// whether the project's copy holds the change; `done` says what was stored where. A part
+    /// from a git source is refused: `what` names the change in that message.
     fn store_in_library_part(
         &mut self,
         id: &str,
+        what: &str,
         change: impl FnOnce(&mut Part),
         same: impl Fn(&Part, &Part) -> bool,
         done: impl FnOnce(&Path) -> String,
     ) -> Result<String, String> {
         let lib = wc_library::Library::open(&self.dir, &self.project).map_err(|e| e.to_string())?;
-        let path = lib
+        let found = lib
             .locate(ItemKind::Part, id)
-            .ok_or_else(|| format!("part {id} is in none of the project's libraries"))?
-            .path;
+            .ok_or_else(|| format!("part {id} is in none of the project's libraries"))?;
+        // A git source's clone is reset on the next sync, which would drop the change (#2081).
+        wc_library::refuse_git_clone_write(Some(&self.project), Some(&found.source), id, &found.path, what)?;
+        let path = found.path;
         let mut part: Part = store::read_json(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if part.id != id {
             return Err(format!("{} holds part {:?}, not {id:?}", path.display(), part.id));

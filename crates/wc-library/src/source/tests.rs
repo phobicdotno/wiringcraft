@@ -499,3 +499,36 @@ fn credential_forms_of_a_user_name_alone() {
     assert_eq!(forms.first().map(String::as_str), Some("u:p*"));
     assert!(forms.iter().skip(5).all(|f| f == "u"), "{forms:?}");
 }
+
+#[test]
+fn a_path_in_a_git_sources_clone_names_that_source() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(io)?;
+    let cache = tmp.path().join("cache");
+    let part = cache
+        .join("git")
+        .join("vendor-lib")
+        .join("parts")
+        .join("maker.relay.json");
+    std::fs::create_dir_all(part.parent().unwrap_or(tmp.path())).map_err(io)?;
+    std::fs::write(&part, "{}").map_err(io)?;
+    assert_eq!(git_cache_source_in(&part, Some(&cache)).as_deref(), Some("vendor-lib"));
+    // The clone's folder itself, and a path reached through `..`, name it too.
+    let clone = cache.join("git").join("vendor-lib");
+    assert_eq!(git_cache_source_in(&clone, Some(&cache)).as_deref(), Some("vendor-lib"));
+    let around = clone.join("parts").join("..").join("parts").join("maker.relay.json");
+    assert_eq!(
+        git_cache_source_in(&around, Some(&cache)).as_deref(),
+        Some("vendor-lib")
+    );
+    // A folder source, the cache's own `git` folder, a missing file and no cache name none.
+    let folder = tmp.path().join("lib").join("parts");
+    std::fs::create_dir_all(&folder).map_err(io)?;
+    assert_eq!(git_cache_source_in(&folder, Some(&cache)), None);
+    assert_eq!(git_cache_source_in(&cache.join("git"), Some(&cache)), None);
+    assert_eq!(
+        git_cache_source_in(&clone.join("parts").join("gone.json"), Some(&cache)),
+        None
+    );
+    assert_eq!(git_cache_source_in(&part, None), None);
+    Ok(())
+}

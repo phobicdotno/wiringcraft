@@ -79,6 +79,22 @@ fn cache_root_from(wc_cache: Option<OsString>, xdg_cache: Option<OsString>, home
     Some(PathBuf::from(home?).join(".cache").join("wiringcraft"))
 }
 
+/// The git source whose local clone holds `path`: the name of the folder under `<cache>/git`
+/// ([`cache_root`]) that `path` is in, or `None` when it is in no git source's clone (or does not
+/// exist). `lib sync` brings that clone back to the remote with `git reset --hard`, so nothing
+/// may be written there that should last (#2081).
+pub fn git_cache_source(path: &Path) -> Option<String> {
+    git_cache_source_in(path, cache_root().as_deref())
+}
+
+/// [`git_cache_source`] with the cache folder given instead of read from the environment.
+fn git_cache_source_in(path: &Path, cache: Option<&Path>) -> Option<String> {
+    let clones = cache?.join("git").canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    let rest = path.strip_prefix(&clones).ok()?;
+    rest.components().next()?.as_os_str().to_str().map(str::to_owned)
+}
+
 fn git_cache_dir(name: &str, cache: Option<&Path>) -> Result<PathBuf> {
     wc_core::store::check_id(name).map_err(|e| Error::Source {
         name: name.into(),

@@ -1131,3 +1131,39 @@ fn one_folder_source_is_synced_on_its_own() -> Result<()> {
     assert!(line.starts_with("own: folder"), "{line}");
     Ok(())
 }
+
+/// A part found in a git source is refused (its clone is reset on the next sync); one in a
+/// folder source, or found outside any project, is not (#2081).
+#[test]
+fn changing_a_part_in_a_git_sources_clone_is_refused() {
+    let mut project = Project::new("T");
+    project.meta.libraries = vec![
+        LibrarySource {
+            name: "shared".into(),
+            kind: "git".into(),
+            location: "https://example.invalid/parts.git".into(),
+            reference: None,
+        },
+        LibrarySource {
+            name: "local".into(),
+            kind: "folder".into(),
+            location: "lib".into(),
+            reference: None,
+        },
+    ];
+    let path = Path::new("no-such-folder/parts/maker.relay.json");
+    let Err(why) = refuse_git_clone_write(Some(&project), Some("shared"), "maker.relay", path, "footprint") else {
+        unreachable!("a git source's part was not refused");
+    };
+    assert!(why.contains("git library source \"shared\""), "{why}");
+    assert!(why.contains("next sync"), "{why}");
+    assert!(why.contains("footprint"), "{why}");
+    assert_eq!(
+        refuse_git_clone_write(Some(&project), Some("local"), "maker.relay", path, "footprint"),
+        Ok(())
+    );
+    assert_eq!(
+        refuse_git_clone_write(None, None, "maker.relay", path, "3D model size"),
+        Ok(())
+    );
+}
