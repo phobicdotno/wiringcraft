@@ -324,6 +324,17 @@ enum Leave {
     CloseProject,
 }
 
+impl Leave {
+    /// How a message starts when what was asked for did not go on.
+    fn not_done(&self) -> &'static str {
+        match self {
+            Leave::Open(_) | Leave::ImportAsNew(_) => "The project was not opened",
+            Leave::Close => "The window was not closed",
+            Leave::CloseProject => "The project was not closed",
+        }
+    }
+}
+
 /// Why a window close was called off while a dialog holds work of its own (#1019).
 const DIALOG_HOLDS_CLOSE: &str = "The window was not closed: finish or close the open dialog first.";
 
@@ -1077,6 +1088,10 @@ impl App {
     /// Open the project in `dir` in place of the open one. With unsaved changes in the open
     /// project the person is asked first whether to save them (#1019); it opens once answered.
     fn open_dir(&mut self, dir: &std::path::Path, prefs: &mut Prefs) {
+        if self.held_by_symbol_edits(Leave::Open(PathBuf::new()).not_done()) {
+            self.after_open = None;
+            return;
+        }
         // A black box form changed and not applied (or refused) is not in the project yet either.
         let unsaved = self.unsaved();
         if self.importing.is_none() && unsaved {
@@ -1517,6 +1532,9 @@ impl App {
             self.dialog = Some(Dialog::Message(why.to_owned()));
             return;
         }
+        if self.held_by_symbol_edits(Leave::Open(PathBuf::new()).not_done()) {
+            return;
+        }
         if self.unsaved() {
             self.ask_unsaved(Leave::ImportAsNew(Box::new(ImportAsNew {
                 kind,
@@ -1825,6 +1843,11 @@ impl App {
             }
             Closing::No | Closing::Go => {}
         }
+        if self.held_by_symbol_edits(Leave::Close.not_done()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = Closing::No;
+            return;
+        }
         let Some(open) = self.open.as_ref() else { return };
         if ctx.memory(|m| m.focused()).is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1859,7 +1882,9 @@ impl App {
     /// The frame after a close waited for a typed value, once the panels entered it: ask about
     /// unsaved changes, or close.
     fn close_or_ask(&mut self) {
-        if self.unsaved() {
+        if self.held_by_symbol_edits(Leave::Close.not_done()) {
+            self.closing = Closing::No;
+        } else if self.unsaved() {
             self.closing = Closing::No;
             self.ask_unsaved(Leave::Close);
         } else if self.dialog_holds_work() {
@@ -1870,14 +1895,25 @@ impl App {
         }
     }
 
+    /// True, with a message saying why `what` stops, while the symbol editor holds changes not
+    /// saved to the library: leaving the project closes the editor, which would drop them
+    /// unasked. They are saved, or the editor closed, first.
+    fn held_by_symbol_edits(&mut self, what: &str) -> bool {
+        let Some(ed) = self.symbol_editor.as_mut().filter(|e| e.unsaved()) else {
+            return false;
+        };
+        ed.message =
+            "This symbol has unsaved changes: save it to the library, or close the editor to drop them.".into();
+        self.ed.message = format!(
+            "{what}: the symbol editor has unsaved changes. Save the symbol to the library, or close the symbol editor, first."
+        );
+        true
+    }
+
     /// Ask whether to save the open project's unsaved changes before `leave` drops them. Not
     /// over a dialog that holds work of its own: that is finished or closed first.
     fn ask_unsaved(&mut self, leave: Leave) {
-        let what = match leave {
-            Leave::Open(_) | Leave::ImportAsNew(_) => "The project was not opened",
-            Leave::Close => "The window was not closed",
-            Leave::CloseProject => "The project was not closed",
-        };
+        let what = leave.not_done();
         if self
             .dialog
             .as_ref()
@@ -1901,6 +1937,11 @@ impl App {
 
     /// Don't save: carry out what was asked, dropping the unsaved changes.
     fn leave(&mut self, leave: Leave) {
+        // Symbol edits made while the question was open are not dropped with the project.
+        if self.held_by_symbol_edits(leave.not_done()) {
+            self.after_open = None;
+            return;
+        }
         match leave {
             Leave::Open(dir) => {
                 let mut prefs = std::mem::take(&mut self.prefs);
@@ -1931,6 +1972,9 @@ impl App {
     fn ask_close_project(&mut self) {
         if let Some(why) = self.close_project_refused() {
             self.ed.message = why.into();
+            return;
+        }
+        if self.held_by_symbol_edits(Leave::CloseProject.not_done()) {
             return;
         }
         if self.unsaved() {
@@ -2118,6 +2162,13 @@ impl App {
                 return;
             }
             _ => {}
+        }
+        // Each would replace or close the project, and with it the symbol editor: stopped
+        // before a picker or form is shown for it.
+        if matches!(a, Action::Open | Action::OpenArchive | Action::NewProject)
+            && self.held_by_symbol_edits(&format!("{} was not done", a.info().label))
+        {
+            return;
         }
         match a {
             Action::Open => self.pending = Some(Pending::Open),
@@ -5463,6 +5514,10 @@ impl App {
     /// repository is fetched on a thread of its own ([`App::fetch`]), with a note and Cancel,
     /// and the project opens once it is there.
     fn start_new_project(&mut self, dir: &std::path::Path, name: &str, base: Option<&str>) {
+        // Checked before the project is made: it would open in place of this one.
+        if self.held_by_symbol_edits("The project was not made") {
+            return;
+        }
         let Some(source) = base.filter(|b| wc_vcs::base::is_url(b)) else {
             self.new_project(dir, name, base);
             return;
@@ -10372,6 +10427,79 @@ mod nudge_tests {
         let sent = app_frame(&mut clean, &ctx, ctrl_q(), false);
         assert!(sent.contains(&Close), "nothing unsaved: closes at once");
         assert!(clean.dialog.is_none());
+    }
+
+    /// Unsaved changes in the symbol editor are not dropped with the project: Close project,
+    /// Exit, Open, Open archive, New project and opening another project stop with a message
+    /// until the symbol is saved or the editor closed (#2029).
+    #[test]
+    fn unsaved_symbol_edits_stop_leaving_the_project() {
+        use egui::ViewportCommand::Close;
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.open.as_mut().unwrap().save().unwrap();
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let mut ed = symbol_editor::SymbolEditor::new(Vec::new());
+        ed.owner = Some(dir.clone());
+        ed.set_tool(symbol_editor::Tool::Line);
+        ed.click(Point::new(0.0, 0.0));
+        ed.click(Point::new(10.0, 0.0));
+        assert!(ed.unsaved(), "a line was drawn");
+        app.symbol_editor = Some(ed);
+        let held = |app: &App| {
+            app.open.as_ref().is_some_and(|o| o.dir == dir)
+                && app.symbol_editor.as_ref().is_some_and(|e| e.unsaved())
+                && app.ed.message.contains("symbol editor has unsaved changes")
+        };
+
+        app_frame(&mut app, &ctx, vec![key(Key::W, Modifiers::COMMAND)], false);
+        app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(held(&app), "Close project: {}", app.ed.message);
+
+        app.ed.message.clear();
+        let sent = app_frame(&mut app, &ctx, vec![key(Key::Q, Modifiers::COMMAND)], false);
+        let sent2 = app_frame(&mut app, &ctx, Vec::new(), false);
+        assert!(!sent.contains(&Close) && !sent2.contains(&Close), "Exit");
+        assert!(held(&app), "Exit: {}", app.ed.message);
+
+        for a in [Action::Open, Action::OpenArchive, Action::NewProject] {
+            app.ed.message.clear();
+            app.run(a);
+            assert!(app.pending.is_none() && app.dialog.is_none(), "{a:?}");
+            assert!(held(&app), "{a:?}: {}", app.ed.message);
+        }
+
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let mut prefs = std::mem::take(&mut app.prefs);
+        app.ed.message.clear();
+        app.open_dir(&other.dir, &mut prefs);
+        assert!(held(&app), "a recent project: {}", app.ed.message);
+        // Answered Don't save to the project's question after the symbol was changed.
+        app.ed.message.clear();
+        app.leave(Leave::CloseProject);
+        assert!(held(&app), "Don't save: {}", app.ed.message);
+
+        // Once the editor is closed (dropping its changes on purpose), the project closes.
+        app.symbol_editor = None;
+        app_frame(&mut app, &ctx, vec![key(Key::W, Modifiers::COMMAND)], false);
+        assert!(app.open.is_none(), "closed");
+
+        // An editor without changes does not hold anything up.
+        let (_tmp, mut app, ctx) = app_with_editor_unchanged();
+        app_frame(&mut app, &ctx, vec![key(Key::W, Modifiers::COMMAND)], false);
+        assert!(app.open.is_none(), "closed with an unchanged symbol editor open");
+        app.prefs = prefs;
+    }
+
+    fn app_with_editor_unchanged() -> (tempfile::TempDir, App, egui::Context) {
+        let (tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.open.as_mut().unwrap().save().unwrap();
+        let mut ed = symbol_editor::SymbolEditor::new(Vec::new());
+        ed.owner = app.open.as_ref().map(|o| o.dir.clone());
+        app.symbol_editor = Some(ed);
+        (tmp, app, ctx)
     }
 
     /// File > Recent projects lists the start screen's recent projects and opens the one picked

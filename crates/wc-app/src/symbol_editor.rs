@@ -100,6 +100,9 @@ pub type Target = (String, PathBuf);
 
 pub struct SymbolEditor {
     pub symbol: Symbol,
+    /// The symbol as it was opened or last saved: a symbol that differs from it has unsaved
+    /// changes ([`SymbolEditor::unsaved`]).
+    saved: Symbol,
     pub tool: Tool,
     /// The clicks so far of a shape being drawn.
     clicks: Vec<Point>,
@@ -324,6 +327,7 @@ impl SymbolEditor {
     pub fn new(targets: Vec<Target>) -> Self {
         Self {
             symbol: blank(),
+            saved: blank(),
             tool: Tool::Line,
             clicks: Vec::new(),
             closed_at: None,
@@ -361,6 +365,7 @@ impl SymbolEditor {
         }
         e.opened_as = Some(file_id.to_owned());
         e.pin_name = symbol.pins.last().map_or_else(|| "1".into(), |p| next_name(&p.name));
+        e.saved = symbol.clone();
         e.symbol = symbol;
         e.tool = Tool::Select;
         e
@@ -378,6 +383,12 @@ impl SymbolEditor {
         if self.undo.len() > 100 {
             self.undo.remove(0);
         }
+    }
+
+    /// Whether the symbol has changes not saved to the library: closing the editor would drop
+    /// them. A new symbol counts once something was drawn or typed into it.
+    pub fn unsaved(&self) -> bool {
+        self.symbol != self.saved
     }
 
     pub fn can_undo(&self) -> bool {
@@ -889,6 +900,7 @@ impl SymbolEditor {
         let path = wc_library::write_symbol(&root, &self.symbol).map_err(|e| e.to_string())?;
         self.opened_as = Some(id.clone());
         self.opened_from = Some(root.clone());
+        self.saved = self.symbol.clone();
         self.message = format!("Saved {id} into library {source}.");
         Ok(Saved {
             id,
@@ -1426,6 +1438,29 @@ mod tests {
         e.symbol.name = "Test coil".into();
         e.symbol.letter_code = "K".into();
         e.symbol.role = SymbolRole::Main;
+    }
+
+    /// Unsaved changes: none in a new or just opened symbol, some once it is changed, none
+    /// again once saved, or once the change is undone (#2029).
+    #[test]
+    fn unsaved_follows_changes_saves_and_undo() -> TestResult {
+        let tmp = tempfile::tempdir()?;
+        let lib = tmp.path().join("lib");
+        let mut e = SymbolEditor::new(vec![("mine".into(), lib.clone())]);
+        assert!(!e.unsaved(), "new and empty");
+        draw_coil(&mut e);
+        assert!(e.unsaved(), "drawn");
+        let saved = e.save()?;
+        assert!(!e.unsaved(), "saved");
+        let mut again = SymbolEditor::edit(&saved.id, saved.symbol, &saved.source, vec![("mine".into(), lib)]);
+        assert!(!again.unsaved(), "just opened");
+        again.set_tool(Tool::Line);
+        again.click(Point::new(-5.0, 0.0));
+        again.click(Point::new(5.0, 0.0));
+        assert!(again.unsaved(), "a line added");
+        again.undo();
+        assert!(!again.unsaved(), "the line taken back");
+        Ok(())
     }
 
     #[test]

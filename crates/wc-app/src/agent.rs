@@ -2406,6 +2406,10 @@ impl App {
                 if a == Action::Exit {
                     return Err("That would close WiringCraft; only the user does that.".into());
                 }
+                // The assistant works in the open project: it does not close it under itself.
+                if a == Action::CloseProject {
+                    return Err("That would close the project the assistant works in; only the user does that.".into());
+                }
                 // The toolbar's own hold check (which page an action edits, with or without a
                 // panel shown): its refusal is an error here, as for the editing tools.
                 if let Some(name) = self
@@ -5656,6 +5660,14 @@ mod tests {
             "Check: checking",
             "no counts of the first project"
         );
+    }
+
+    #[test]
+    fn the_assistant_does_not_close_the_project_it_works_in() {
+        let (_tmp, mut a) = app(vec![]);
+        let r = call(&mut a, "run_action", json!({"action": Action::CloseProject.name()}));
+        assert!(r.as_ref().is_err_and(|e| e.contains("only the user")), "{r:?}");
+        assert!(a.open.is_some(), "the project stays open");
     }
 
     #[test]
