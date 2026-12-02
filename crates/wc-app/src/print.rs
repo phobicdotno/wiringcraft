@@ -35,6 +35,18 @@ impl Sheet {
         }
     }
 
+    /// The media name CUPS takes for this sheet (`lp -o media=...`); `None` for
+    /// [`Sheet::AsDrawn`], which leaves the queue's own setting.
+    pub fn cups_media(self) -> Option<&'static str> {
+        match self {
+            Sheet::AsDrawn => None,
+            Sheet::A4 => Some("A4"),
+            Sheet::A3 => Some("A3"),
+            Sheet::Letter => Some("Letter"),
+            Sheet::Legal => Some("Legal"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Sheet::AsDrawn => "As drawn (each page's own size)",
@@ -130,8 +142,10 @@ impl PrintSetup {
     }
 }
 
-/// The command that prints the PDF `file` on `printer` (empty: the default one).
-pub fn command(file: &Path, printer: &str) -> Command {
+/// The command that prints the PDF `file` on `printer` (empty: the default one). With CUPS a
+/// chosen `sheet` is asked for as the job's media, so a queue set to another size still prints
+/// on it; the Windows reader prints on its own setting.
+pub fn command(file: &Path, printer: &str, sheet: Sheet) -> Command {
     let printer = printer.trim();
     if cfg!(windows) {
         // The PDF reader's Print (default printer) or PrintTo verb. Single quotes in a
@@ -157,14 +171,17 @@ pub fn command(file: &Path, printer: &str) -> Command {
         if !printer.is_empty() {
             c.arg("-d").arg(printer);
         }
+        if let Some(media) = sheet.cups_media() {
+            c.arg("-o").arg(format!("media={media}"));
+        }
         c.arg("--").arg(file);
         c
     }
 }
 
-/// The printers the system knows, for Print setup to offer; empty when it cannot tell (the
-/// name can still be typed).
-pub fn printers() -> Vec<String> {
+/// The printers the system knows, for Print setup to offer, or why the system could not be
+/// asked (the name can still be typed either way).
+pub fn printers() -> Result<Vec<String>, String> {
     let out = if cfg!(windows) {
         Command::new("powershell")
             .args([
@@ -177,9 +194,18 @@ pub fn printers() -> Vec<String> {
     } else {
         Command::new("lpstat").arg("-e").output()
     };
+    let program = if cfg!(windows) { "Get-Printer" } else { "lpstat" };
     match out {
-        Ok(o) if o.status.success() => printer_names(&String::from_utf8_lossy(&o.stdout)),
-        _ => Vec::new(),
+        Ok(o) if o.status.success() => Ok(printer_names(&String::from_utf8_lossy(&o.stdout))),
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+            Err(if err.is_empty() {
+                format!("{program} ended with {}", o.status)
+            } else {
+                format!("{program}: {err}")
+            })
+        }
+        Err(e) => Err(format!("{program} could not be started: {e}")),
     }
 }
 
@@ -205,6 +231,21 @@ pub fn spool_file(stem: &str) -> PathBuf {
         .collect();
     let stem = if stem.is_empty() { "project".to_owned() } else { stem };
     std::env::temp_dir().join(format!("wiringcraft-print-{}-{n}-{stem}.pdf", std::process::id()))
+}
+
+/// Write a print's PDF to its spool file, made new: an existing file or a link at that name
+/// (the temporary folder is shared) is refused rather than written through, and on Unix only
+/// this user can read it.
+pub fn write_spool(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(file)?.write_all(bytes)
 }
 
 /// Run `cmd` and say whether the print went to the system: the command's own error output
@@ -275,8 +316,8 @@ mod tests {
     fn the_print_command_names_the_printer_only_when_one_is_chosen() {
         let file = Path::new("/tmp/x y.pdf");
         let args = |c: &Command| -> Vec<String> { c.get_args().map(|a| a.to_string_lossy().into_owned()).collect() };
-        let plain = command(file, " ");
-        let named = command(file, "Office 2");
+        let plain = command(file, " ", Sheet::AsDrawn);
+        let named = command(file, "Office 2", Sheet::AsDrawn);
         if cfg!(windows) {
             assert_eq!(plain.get_program(), "powershell");
             assert!(
@@ -293,6 +334,9 @@ mod tests {
             assert_eq!(plain.get_program(), "lp");
             assert_eq!(args(&plain), ["--", "/tmp/x y.pdf"]);
             assert_eq!(args(&named), ["-d", "Office 2", "--", "/tmp/x y.pdf"]);
+            // A chosen sheet is asked for, whatever size the queue is set to.
+            let a3 = command(file, "Office 2", Sheet::A3);
+            assert_eq!(args(&a3), ["-d", "Office 2", "-o", "media=A3", "--", "/tmp/x y.pdf"]);
         }
         assert_eq!(PrintSetup::default().shown(), "the default printer");
         assert_eq!(
@@ -320,6 +364,30 @@ mod tests {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         assert!(name.ends_with("My_plant.pdf"), "{name}");
+    }
+
+    #[test]
+    fn the_spool_file_is_made_new_and_private() {
+        let file = spool_file("spool test");
+        assert!(write_spool(&file, b"%PDF").is_ok());
+        assert!(
+            write_spool(&file, b"again").is_err(),
+            "an existing file is not written over"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).map(|m| m.permissions().mode()).unwrap_or(0);
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+            // A link put at the name is not followed.
+            let link = spool_file("spool link");
+            let target = spool_file("spool target");
+            assert!(std::os::unix::fs::symlink(&target, &link).is_ok());
+            assert!(write_spool(&link, b"%PDF").is_err());
+            assert!(!target.exists());
+            let _ = std::fs::remove_file(&link);
+        }
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

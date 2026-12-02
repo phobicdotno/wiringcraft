@@ -221,6 +221,8 @@ enum Dialog {
     PrintSetup {
         printer: String,
         found: Vec<String>,
+        /// Why the system could not list its printers, when it could not.
+        error: Option<String>,
     },
     /// Project check findings.
     Check(Vec<wc_report::Finding>),
@@ -2920,9 +2922,14 @@ impl App {
             }
             Action::PageSetup => self.dialog = Some(Dialog::PageSetup(self.prefs.page_setup)),
             Action::PrintSetup => {
+                let (found, error) = match print::printers() {
+                    Ok(found) => (found, None),
+                    Err(why) => (Vec::new(), Some(why)),
+                };
                 self.dialog = Some(Dialog::PrintSetup {
                     printer: self.prefs.print_setup.printer.clone(),
-                    found: print::printers(),
+                    found,
+                    error,
                 });
             }
             Action::Layers => self.set_layers_open(!self.show_layers),
@@ -4539,7 +4546,16 @@ impl App {
                 }
                 Dialog::Print { current } => {
                     ui.radio_value(current, false, "All pages and the reports");
-                    ui.radio_value(current, true, "The page shown");
+                    // A panel layout is not a page: the option would print the schematic page
+                    // behind it, not what is shown.
+                    let on_page = self.ed.panel.is_none();
+                    if !on_page {
+                        *current = false;
+                    }
+                    ui.add_enabled_ui(on_page, |ui| {
+                        ui.radio_value(current, true, "The page shown")
+                            .on_disabled_hover_text("A panel layout is shown; it prints with all pages.");
+                    });
                     ui.label(
                         RichText::new(format!(
                             "To {}, {}. Change them in Print setup and Page setup.",
@@ -4607,10 +4623,15 @@ impl App {
                         }
                     });
                 }
-                Dialog::PrintSetup { printer, found } => {
+                Dialog::PrintSetup { printer, found, error } => {
                     ui.label("Printer (empty for the system's default printer)");
                     ui.add(egui::TextEdit::singleline(printer).desired_width(280.0));
-                    if found.is_empty() {
+                    if let Some(why) = error {
+                        ui.label(
+                            RichText::new(format!("The printers could not be listed ({why}); a name can still be typed."))
+                                .color(theme::Theme::of(ui.ctx()).muted),
+                        );
+                    } else if found.is_empty() {
                         ui.label(
                             RichText::new("The system lists no printers; a name can still be typed.")
                                 .color(theme::Theme::of(ui.ctx()).muted),
@@ -8037,11 +8058,20 @@ fn pdf_document(
         Vec::new()
     };
     let pictures = wc_pdf::read_pictures(&open.dir, project);
-    // Chosen pages print alone: no reports, panel layouts or topology sheets after them.
+    // Chosen pages print alone: no reports, panel layouts or topology sheets after them. A
+    // chosen report page keeps its own report table.
     let whole = pages.is_empty();
+    let reports = if whole {
+        reports
+    } else {
+        reports
+            .into_iter()
+            .filter(|t| t.at_page.as_ref().is_some_and(|at| pages.contains(at)))
+            .collect()
+    };
     let options = wc_pdf::Options {
         pages,
-        reports: if whole { reports } else { Vec::new() },
+        reports,
         underlays: pictures.files,
         unreadable: pictures.unreadable,
         panels: if whole { project.panels.clone() } else { Vec::new() },
@@ -8089,10 +8119,10 @@ fn print_pdf(
         Err(why) => return format!("Print failed: {why}"),
     };
     let file = print::spool_file(&open.project.meta.name);
-    if let Err(e) = write_creating(&file, bytes) {
+    if let Err(e) = print::write_spool(&file, &bytes) {
         return format!("Print failed: cannot write {}: {e}", file.display());
     }
-    match send(print::command(&file, &printer.printer)) {
+    match send(print::command(&file, &printer.printer, setup.sheet)) {
         Ok(()) => {
             let mut m = format!("Sent {n} pages to {} ({}).", printer.shown(), setup.summary());
             if !warnings.is_empty() {
@@ -13518,6 +13548,7 @@ mod nudge_tests {
                 .unwrap_or_default()
         } else {
             assert_eq!(args.get(..2), Some(&["-d".to_owned(), "Office".to_owned()][..]));
+            assert!(args.contains(&"media=A4".to_owned()), "{args:?}");
             args.last().map(std::path::PathBuf::from).unwrap_or_default()
         };
         let pdf = std::fs::read(&file).unwrap_or_default();
