@@ -548,9 +548,17 @@ enum ZipDone {
 impl Zipping {
     /// Run `work` on a worker thread.
     fn start(work: ZipWork, project: Option<PathBuf>) -> Zipping {
+        Zipping::start_with(work, project, Default::default())
+    }
+
+    /// [`Zipping::start`] with the flag Cancel sets.
+    fn start_with(
+        work: ZipWork,
+        project: Option<PathBuf>,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Zipping {
         let (tx, done) = std::sync::mpsc::channel();
         let job = work.clone();
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cancelled = cancel.clone();
         std::thread::spawn(move || {
             let stop = || cancelled.load(std::sync::atomic::Ordering::Relaxed);
@@ -14387,6 +14395,50 @@ mod nudge_tests {
         app.ed.message.clear();
         app.run(Action::ArchiveProject);
         assert!(!app.ed.message.contains(ZIP_RUNNING), "{}", app.ed.message);
+    }
+
+    /// Cancel in the status bar reaches the worker (#2108): the flag [`App::cancel_zip`] sets is
+    /// the one the archive worker asks, so a real archive ends cancelled, leaving the zip
+    /// already at the target as it was and no temporary file.
+    #[test]
+    fn cancel_zip_reaches_the_archive_worker() {
+        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let out = tmp.path().join("archives");
+        std::fs::create_dir_all(&out).unwrap();
+        let zip = out.join("Plant.zip");
+        std::fs::write(&zip, "old").unwrap();
+        let work = ZipWork::Archive {
+            file: zip.clone(),
+            note: String::new(),
+            unsaved: false,
+        };
+        // Cancel is pressed on the running archive, then its worker asks the flag.
+        let (_tx, done) = std::sync::mpsc::channel();
+        app.zipping = Some(Zipping {
+            work: work.clone(),
+            done,
+            cancel: Default::default(),
+        });
+        app.cancel_zip();
+        let Some(flag) = app.zipping.as_ref().map(|z| z.cancel.clone()) else {
+            unreachable!("it runs")
+        };
+        app.zipping = Some(Zipping::start_with(work, Some(dir), flag));
+        let Some(z) = app.zipping.as_ref() else { unreachable!() };
+        let done = z.done.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        let ZipDone::Archived(r) = &done else {
+            unreachable!("an archive")
+        };
+        assert_eq!(r.as_ref().err().map(String::as_str), Some(project_zip::CANCELLED));
+        let Some(z) = app.zipping.take() else { unreachable!() };
+        app.end_zip(z.work, done);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "The project was not archived: it was cancelled.");
+        assert_eq!(std::fs::read_to_string(&zip).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "no temporary file is left");
     }
 
     /// A real Unarchive cancelled before its worker reads the zip removes the folder it made

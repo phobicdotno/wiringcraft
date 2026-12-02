@@ -69,6 +69,9 @@ pub fn archive(dir: &Path, to: &Path, stop: Stop) -> Result<Archived, String> {
     let target = parent.join(file_name);
     let (tmp, file) = temp_file(&parent, file_name)?;
     let written = write_zip(&dir, &name, file, &[&target, &tmp], stop);
+    // A Cancel pressed while the last entry was copied is seen here, before the zip replaces
+    // the one at `to`.
+    let written = written.and_then(|a| if stop() { Err(CANCELLED.into()) } else { Ok(a) });
     let done = written.and_then(|a| {
         fs::rename(&tmp, &target)
             .map(|()| a)
@@ -292,6 +295,10 @@ fn unpack<R: Read + std::io::Seek>(
         }
         left -= copied;
     }
+    // A Cancel pressed while the last entry was copied: the folder is removed all the same.
+    if stop() {
+        return Err(CANCELLED.into());
+    }
     Ok(())
 }
 
@@ -441,6 +448,46 @@ mod tests {
         assert!(!t.path().join("Plant").exists(), "the folder it was writing is gone");
         let Ok(rd) = fs::read_dir(t.path()) else { unreachable!() };
         assert_eq!(rd.count(), 2, "only the source and the zip are left");
+    }
+
+    /// How many times a run that is not cancelled asks `stop`.
+    fn questions(run: impl FnOnce(Stop)) -> usize {
+        let asked = std::cell::Cell::new(0);
+        run(&|| {
+            asked.set(asked.get() + 1);
+            false
+        });
+        asked.get()
+    }
+
+    /// Cancel pressed while the last entry is copied (#2108): the archive still says so and
+    /// leaves the old zip at the target, and the unpacking still removes its folder.
+    #[test]
+    fn a_cancel_during_the_last_entry_is_not_lost() {
+        let Ok(t) = tempfile::tempdir() else { unreachable!() };
+        let dir = t.path().join("src").join("Plant");
+        project(&dir);
+        let out = t.path().join("out");
+        let zip = out.join("Plant.zip");
+        let n = questions(|stop| assert!(archive(&dir, &zip, stop).is_ok()));
+        assert!(fs::write(&zip, "old").is_ok());
+        let stop = stop_after(n - 1);
+        assert_eq!(archive(&dir, &zip, &stop).err().as_deref(), Some(CANCELLED));
+        assert_eq!(fs::read_to_string(&zip).ok().as_deref(), Some("old"));
+        let Ok(rd) = fs::read_dir(&out) else { unreachable!() };
+        assert_eq!(rd.count(), 1, "only the old zip is left");
+
+        let packed = t.path().join("Packed.zip");
+        assert!(archive(&dir, &packed, &|| false).is_ok());
+        let n = questions(|stop| {
+            let Ok(into) = unarchive(&packed, stop) else {
+                unreachable!("it unpacks")
+            };
+            assert!(fs::remove_dir_all(into).is_ok());
+        });
+        let stop = stop_after(n - 1);
+        assert_eq!(unarchive(&packed, &stop).err().as_deref(), Some(CANCELLED));
+        assert!(!t.path().join("Packed").exists(), "the folder it was writing is gone");
     }
 
     fn write_zip_with(file: &Path, entries: &[(&str, &str)]) {
