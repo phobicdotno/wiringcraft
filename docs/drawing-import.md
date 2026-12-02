@@ -52,7 +52,7 @@ From the `ENTITIES` and `BLOCKS` sections:
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
   dark mode; PDF and SVG fill it white. Placed library symbols are drawn over the page's
   graphics, so a mask drawn after a symbol in the file (one whose outline holds the symbol's
-  insertion point) is marked to be drawn over the symbols (`over = true`): from the first such
+  insertion point; a mask inside a block counts where the block reference places it) is marked to be drawn over the symbols (`over = true`): from the first such
   mask on, the page's graphics are drawn after the symbols, in their order, so the mask hides
   the symbol on screen and in PDF, SVG and DXF export as in the drawing, and what the file
   draws after the mask stays over it. When a mask from there on also covers a symbol the file
