@@ -4200,7 +4200,12 @@ impl App {
                                 then = Some(Box::new(move |app: &mut App| {
                                     if let Some(open) = app.open.as_mut() {
                                         if keep_outside {
-                                            open.keep_outside_version(&path);
+                                            // A file the project cannot take in is not kept:
+                                            // say why, and Save is not tried again.
+                                            if let Err(e) = open.keep_outside_version(&path) {
+                                                app.dialog = Some(Dialog::Message(e));
+                                                return;
+                                            }
                                         } else {
                                             open.write_over_outside_version(&path);
                                         }

@@ -3036,8 +3036,9 @@ impl Open {
     }
 
     /// Keep the version of `path` changed outside WiringCraft: what was waiting to be written
-    /// to it is dropped, and the next save leaves the file as it is.
-    pub fn keep_outside_version(&mut self, path: &Path) {
+    /// to it is dropped, and the next save leaves the file as it is. An error (why) when a part
+    /// file holds no part the project can take in: it keeps waiting, and nothing is changed.
+    pub fn keep_outside_version(&mut self, path: &Path) -> Result<(), String> {
         let rel = path.strip_prefix(&self.dir).unwrap_or(path).to_path_buf();
         // A symbol file kept that way is not written with the loaded version either. The
         // project takes that version in and the lock pins it, so the saved lock names what the
@@ -3061,17 +3062,26 @@ impl Open {
         // part of that id cannot be taken in: it keeps waiting, so the save still refuses and
         // asks again, and the lock never names a version the file does not hold.
         if let Some(id) = self.part_repairs.get(&rel).cloned() {
-            match store::read_vendored_part(&self.dir, &id) {
-                Ok(outside) if outside.id == id => {
-                    if let Some(entry) = self.project.lock.parts.get_mut(&id) {
-                        entry.hash = outside.hash();
-                    }
-                    self.parts.insert(id, outside);
-                }
-                _ => return,
+            let outside = store::read_vendored_part(&self.dir, &id).map_err(|e| {
+                format!(
+                    "{} was not kept: it holds no part WiringCraft can read ({e}).",
+                    path.display()
+                )
+            })?;
+            if outside.id != id {
+                return Err(format!(
+                    "{} was not kept: it holds part {}, not {id}.",
+                    path.display(),
+                    outside.id
+                ));
             }
+            if let Some(entry) = self.project.lock.parts.get_mut(&id) {
+                entry.hash = outside.hash();
+            }
+            self.parts.insert(id, outside);
         }
         self.drop_unwritten(&rel);
+        Ok(())
     }
 
     /// Write what the project needs over the version of `path` changed outside WiringCraft on
@@ -7071,7 +7081,7 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
 
         // Keep the outside version: the save goes through and leaves it.
-        o.keep_outside_version(&path);
+        o.keep_outside_version(&path).unwrap();
         assert_eq!(o.changed_outside(), None);
         o.save().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
@@ -7118,7 +7128,7 @@ pub(crate) mod tests {
         assert!(left.is_empty(), "nothing left beside it: {left:?}");
 
         // Keeping it lets the save through with that version.
-        o.keep_outside_version(&path);
+        o.keep_outside_version(&path).unwrap();
         o.save().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
     }
@@ -7299,7 +7309,7 @@ pub(crate) mod tests {
         assert_eq!(o.changed_outside(), Some(b.clone()));
         assert!(o.save().is_err());
         std::fs::write(&a, "a2").unwrap();
-        o.keep_outside_version(&b);
+        o.keep_outside_version(&b).unwrap();
         assert_eq!(o.changed_outside(), Some(a.clone()), "the new edit is asked about");
         assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "a2");
@@ -8885,7 +8895,7 @@ pub(crate) mod tests {
         let (_tmp, mut o, symbol_id, outside, _) = box_held_then_changed_outside();
         assert!(o.save().is_err());
         let path = o.changed_outside().unwrap();
-        o.keep_outside_version(&path);
+        o.keep_outside_version(&path).unwrap();
         o.save().unwrap();
         assert_eq!(
             store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(),
@@ -9205,7 +9215,7 @@ pub(crate) mod tests {
         assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), other);
         // Keeping that version leaves it in its file.
         let path = o.changed_outside().unwrap();
-        o.keep_outside_version(&path);
+        o.keep_outside_version(&path).unwrap();
         o.save().unwrap();
         assert_eq!(store::read_vendored_symbol(&o.dir, &symbol_id).unwrap(), other);
     }
@@ -10576,7 +10586,7 @@ pub(crate) mod tests {
         std::fs::write(&symbol_file, &outside_bytes).unwrap();
         assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
         // Kept: the file stays, and the project takes that version in and pins it.
-        o.keep_outside_version(&symbol_file);
+        o.keep_outside_version(&symbol_file).unwrap();
         o.save().unwrap();
         assert_eq!(std::fs::read(&symbol_file).unwrap(), outside_bytes);
         assert_eq!(o.symbols["wc.coil"], outside);
@@ -10631,7 +10641,7 @@ pub(crate) mod tests {
         std::fs::write(&part_file, &outside_bytes).unwrap();
         assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
         // Kept: the file stays, and the project takes that version in and pins it.
-        o.keep_outside_version(&part_file);
+        o.keep_outside_version(&part_file).unwrap();
         o.save().unwrap();
         assert_eq!(std::fs::read(&part_file).unwrap(), outside_bytes);
         assert_eq!(o.parts[pid], outside);
@@ -10661,7 +10671,8 @@ pub(crate) mod tests {
             std::fs::write(&part_file, &bytes).unwrap();
             assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
             // Kept, it cannot be taken in: the save still refuses, and nothing is pinned.
-            o.keep_outside_version(&part_file);
+            let err = o.keep_outside_version(&part_file).unwrap_err();
+            assert!(err.contains("was not kept"), "{err}");
             assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
             assert_eq!(o.project.lock.parts[pid].hash, pin);
             assert_eq!(o.parts[pid], old);
