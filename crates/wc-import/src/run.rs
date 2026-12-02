@@ -780,13 +780,9 @@ fn take_pictures(
     graphics: &mut Vec<wc_core::geom::Shape>,
 ) -> (Vec<PathBuf>, Vec<String>) {
     use wc_core::geom::Shape;
-    let folder = dir.join(wc_core::Logo::DIR);
-    let listed = || -> std::collections::BTreeSet<PathBuf> {
-        std::fs::read_dir(&folder)
-            .map(|rd| rd.filter_map(|en| en.ok().map(|en| en.path())).collect())
-            .unwrap_or_default()
-    };
-    let had = listed();
+    // Only the files a copy says it wrote are ours to remove again: one with the same bytes
+    // that was there before stays.
+    let mut made: Vec<PathBuf> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut not_pictures: Vec<String> = Vec::new();
     let mut warnings = Vec::new();
@@ -807,8 +803,13 @@ fn take_pictures(
                     not_pictures.push(shown);
                     None
                 }
-                Ok(_) => match wc_core::Logo::copy_into(dir, &src) {
-                    Ok(copied) => Some(copied),
+                Ok(_) => match wc_core::Logo::copy_into_made(dir, &src) {
+                    Ok((copied, wrote)) => {
+                        if wrote {
+                            made.push(dir.join(&copied));
+                        }
+                        Some(copied)
+                    }
                     Err(why) => {
                         warnings.push(format!("IMAGE {shown} not drawn: {}", crate::printable(&why)));
                         None
@@ -854,7 +855,6 @@ fn take_pictures(
             list(&not_pictures)
         ));
     }
-    let made = listed().difference(&had).cloned().collect();
     (made, warnings)
 }
 
@@ -873,14 +873,20 @@ fn picture_beside(beside: &Path, named: &str) -> Option<PathBuf> {
     if inside && !norm.is_empty() {
         tries.push(beside.join(rel));
     }
+    // A name with a drive letter (`C:logo.png`) would be read from that drive on Windows.
     if let Some(name) = norm
         .rsplit('/')
         .next()
-        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.contains(':'))
     {
         tries.push(beside.join(name));
     }
-    tries.into_iter().find(|p| p.is_file())
+    // A link inside the folder can lead out of it: where the file really is must be inside too.
+    let folder = beside.canonicalize().ok()?;
+    tries.into_iter().find(|p| {
+        p.canonicalize()
+            .is_ok_and(|real| real.is_file() && real.starts_with(&folder))
+    })
 }
 
 /// A value as one tab-separated field: backslash, tab and line breaks written as `\\`, `\t`,
@@ -3505,6 +3511,22 @@ mod tests {
         assert!(std::fs::write(beside.join("sub/a.png"), b"x").is_ok());
         assert_eq!(picture_beside(&beside, "sub\\a.png"), Some(beside.join("sub/a.png")));
         assert_eq!(picture_beside(&beside, ""), None);
+        assert_eq!(picture_beside(&beside, "C:secret.png"), None);
+    }
+
+    /// A link next to the drawing that leads out of its folder is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_behind_a_link_out_of_the_folder_is_not_taken() {
+        let t = tmp();
+        let beside = t.path().join("d");
+        let away = t.path().join("away");
+        assert!(std::fs::create_dir_all(&beside).is_ok() && std::fs::create_dir_all(&away).is_ok());
+        assert!(std::fs::write(away.join("private.png"), b"x").is_ok());
+        assert!(std::os::unix::fs::symlink(&away, beside.join("link")).is_ok());
+        assert_eq!(picture_beside(&beside, "link/private.png"), None);
+        assert!(std::os::unix::fs::symlink(away.join("private.png"), beside.join("p.png")).is_ok());
+        assert_eq!(picture_beside(&beside, "p.png"), None);
     }
 
     #[test]

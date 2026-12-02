@@ -174,6 +174,14 @@ impl Logo {
     /// copy gets a new name (`logo-2.png`), so an undo can still show the old logo. The copy
     /// always lands inside the project, even when the folder is a link.
     pub fn copy_into(dir: &std::path::Path, src: &std::path::Path) -> Result<String, String> {
+        Logo::copy_into_made(dir, src).map(|(file, _)| file)
+    }
+
+    /// [`Logo::copy_into`], also saying whether this call wrote a new file (`false` when a file
+    /// with the same bytes was already there), so an importer that fails later can remove only
+    /// the files it made. A copy that fails part way is removed again; a file that was there
+    /// before is never touched.
+    pub fn copy_into_made(dir: &std::path::Path, src: &std::path::Path) -> Result<(String, bool), String> {
         use std::path::Path;
         let bytes = std::fs::read(src).map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
         let ext = Logo::picture_kind(&bytes).ok_or("The logo must be a PNG or JPEG picture.")?;
@@ -209,6 +217,7 @@ impl Logo {
             ));
         }
         let mut n = 1;
+        let mut wrote = false;
         let file = loop {
             let name = if n == 1 {
                 format!("{stem}.{ext}")
@@ -221,13 +230,22 @@ impl Logo {
                 Ok(_) => n += 1,
                 // Only a name nobody uses is written, and never over a file made meanwhile.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let made = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)
-                        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes));
-                    match made {
-                        Ok(()) => break name,
+                    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                        Ok(mut f) => match std::io::Write::write_all(&mut f, &bytes) {
+                            Ok(()) => {
+                                wrote = true;
+                                break name;
+                            }
+                            Err(e) => {
+                                // This call made the file: a part-written copy is not left behind.
+                                drop(f);
+                                let gone = std::fs::remove_file(&path)
+                                    .err()
+                                    .map(|x| format!("; the part-written copy could not be removed: {x}"))
+                                    .unwrap_or_default();
+                                return Err(format!("Cannot write {}: {e}{gone}", path.display()));
+                            }
+                        },
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
                         Err(e) => return Err(format!("Cannot write {}: {e}", path.display())),
                     }
@@ -235,7 +253,7 @@ impl Logo {
                 Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
             }
         };
-        Ok(format!("{}/{file}", Logo::DIR))
+        Ok((format!("{}/{file}", Logo::DIR), wrote))
     }
 }
 
@@ -3891,9 +3909,15 @@ mod tests {
         let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2].to_vec();
         let src = tmp.path().join("My logo!.png");
         std::fs::write(&src, &png)?;
-        assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_.png");
+        assert_eq!(
+            Logo::copy_into_made(&dir, &src)?,
+            ("pictures/My_logo_.png".to_owned(), true)
+        );
         // The same picture again is used as it is; another one of that name gets a new name.
-        assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_.png");
+        assert_eq!(
+            Logo::copy_into_made(&dir, &src)?,
+            ("pictures/My_logo_.png".to_owned(), false)
+        );
         std::fs::write(&src, b"\x89PNG\r\n\x1a\nsecond")?;
         assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_-2.png");
         assert_eq!(std::fs::read(dir.join("pictures/My_logo_.png"))?, png);

@@ -797,11 +797,28 @@ fn shapes(
                             let min = Point::new(fold(f64::min, |p| p.x), fold(f64::min, |p| p.y));
                             let max = Point::new(fold(f64::max, |p| p.x), fold(f64::max, |p| p.y));
                             // A page picture stays upright: a turned or slanted one is placed over
-                            // the rectangle around it, and said.
-                            let upright = c.iter().all(|p| {
+                            // the rectangle around it, and said. Its corners alone do not tell a
+                            // quarter or half turn (or a mirrored one) from an upright picture, so
+                            // its sides must also run the way the drawing's own x and y run.
+                            let boxed = c.iter().all(|p| {
                                 ((p.x - min.x).abs() < 1e-6 || (p.x - max.x).abs() < 1e-6)
                                     && ((p.y - min.y).abs() < 1e-6 || (p.y - max.y).abs() < 1e-6)
                             });
+                            let (ix, iy) = (e.f(10), e.f(20));
+                            let o = q(ix, iy);
+                            let along = |side: Option<&Point>, to: Point| {
+                                let Some(side) = side else {
+                                    return true;
+                                };
+                                let (a, b) = ((side.x - o.x, side.y - o.y), (to.x - o.x, to.y - o.y));
+                                let (la, lb) = (a.0.hypot(a.1), b.0.hypot(b.1));
+                                // A side of no length (or a place too far out to tell) has no way.
+                                if !(la > 0.0 && lb > 0.0 && la.is_finite() && lb.is_finite()) {
+                                    return true;
+                                }
+                                a.0 * b.0 + a.1 * b.1 > 0.0 && (a.0 * b.1 - a.1 * b.0).abs() <= 1e-6 * la * lb
+                            };
+                            let upright = boxed && along(c.get(1), q(ix + 1.0, iy)) && along(c.get(3), q(ix, iy + 1.0));
                             if !upright {
                                 *skipped.entry(IMAGE_TURNED.to_owned()).or_default() += 1;
                             }
@@ -5004,7 +5021,9 @@ mod tests {
     fn an_image_becomes_a_picture_named_by_its_definition() -> Result<()> {
         let ents = "0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.25\n13\n60\n23\n40\n340\n2a\n\
             0\nIMAGE\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n5\n23\n5\n340\nFF\n\
-            0\nIMAGE\n10\n0\n20\n0\n11\n0.7071\n21\n0.7071\n12\n-0.7071\n22\n0.7071\n13\n10\n23\n10\n340\n2A\n";
+            0\nIMAGE\n10\n0\n20\n0\n11\n0.7071\n21\n0.7071\n12\n-0.7071\n22\n0.7071\n13\n10\n23\n10\n340\n2A\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n0\n21\n1\n12\n-1\n22\n0\n13\n20\n23\n10\n340\n2A\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n-1\n21\n0\n12\n0\n22\n-1\n13\n20\n23\n10\n340\n2A\n";
         let objects = "0\nDICTIONARY\n5\nC\n0\nIMAGEDEF\n5\n2A\n1\nC:\\Drawings\\logo.png\n10\n60\n20\n40\n";
         let d = parse(&dxf_with_images(ents, objects))?;
         assert_eq!(d.images.get("2A").map(String::as_str), Some("C:\\Drawings\\logo.png"));
@@ -5024,7 +5043,7 @@ mod tests {
             &mut budget,
         );
         let g: Vec<Shape> = raw.into_iter().map(|(_, s)| s).collect();
-        assert_eq!(g.len(), 2, "{g:?}");
+        assert_eq!(g.len(), 4, "{g:?}");
         let close = |a: Point, b: Point| a.distance(b) < 1e-3;
         let Some(Shape::Picture { min, max, file }) = g.first() else {
             unreachable!("not a picture: {g:?}")
@@ -5042,13 +5061,14 @@ mod tests {
             "{g:?}"
         );
         assert_eq!(skipped.get("IMAGE"), Some(&1), "{skipped:?}");
-        assert_eq!(skipped.get(IMAGE_TURNED), Some(&1), "{skipped:?}");
+        // The 45-degree one, the quarter turn and the half turn; the upright one is not said.
+        assert_eq!(skipped.get(IMAGE_TURNED), Some(&3), "{skipped:?}");
         let warnings = skipped_warnings(skipped);
         assert!(warnings.contains(&"1 IMAGE entity not read".to_owned()), "{warnings:?}");
         assert!(
             warnings
                 .iter()
-                .any(|w| w.starts_with("1 IMAGE at an angle placed upright")),
+                .any(|w| w.starts_with("3 IMAGEs at an angle placed upright")),
             "{warnings:?}"
         );
         // A symbol holds no pictures: there the IMAGE is not read.
