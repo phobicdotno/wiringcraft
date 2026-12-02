@@ -143,6 +143,18 @@ folder, such as a `macros` folder that is a link, is left out). Then:
   (such as `../library`), and `new` stops with an error. Absolute folders and git sources are
   fine there. Start from a local copy of it, or point those sources at absolute folders or git.
 
+In the app, File > Save as template saves the open project as a named template in the
+templates folder (`templates` in WiringCraft's settings folder), copied by the same rules, with
+one more: the generated `export/` folder (drawings, cut lists and other exports) is left out of a
+saved template, since each project makes its own. A base project given as a folder to `new
+--template` keeps its `export/`, in case its exports are wanted. A name taken by a symbolic link
+in the templates folder is refused, also with Replace, and so is replacing a template whose
+folder holds the open project (renaming or deleting that template is refused too). New project lists the saved templates by
+name under Template, where they can also be renamed and deleted (a templates folder that cannot
+be read is told there, with its path), and `wiringcraft-cli new <dir> --template <name>` starts
+from one by name. That name is looked up among the saved templates unless a folder (not an
+ordinary file) or a URL has it.
+
 ## Page template and title block
 
 The page template is the frame and title block that every page of a project is drawn on, in the

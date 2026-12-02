@@ -26,7 +26,8 @@ p0001      1      Cover (0 symbols, 0 wires), cover
 
 The folder is also a git repository with one version, "New project". It starts with a cover page.
 
-In the app: New project (Ctrl+N). File > Open opens an existing project: its file dialog lists
+In the app: New project (Ctrl+N). Its Template list starts a project from a template saved with
+File > Save as template, or from Blank. File > Open opens an existing project: its file dialog lists
 the types it opens, a WiringCraft project (pick the `project.toml` in the project folder), a
 SolidWorks Electrical archive (`.tewzip`) or an EPLAN project (`.elk`, `.zip`).
 

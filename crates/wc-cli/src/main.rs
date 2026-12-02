@@ -181,8 +181,9 @@ enum Cmd {
         /// it is copied except its review comments, its history and symbolic links: pages,
         /// settings, title block, library sources, pictures, macros (`macros/`), device data
         /// (`devices.json`) and the vendored library items (`vendor/`). `{name}` and `{date}` in its title block and
-        /// page titles become the new project's name and today's date.
-        #[arg(long, value_name = "FOLDER_OR_URL")]
+        /// page titles become the new project's name and today's date. A name that is neither
+        /// a folder nor a URL names a template saved with the app's File > Save as template.
+        #[arg(long, value_name = "FOLDER_URL_OR_NAME")]
         template: Option<String>,
     },
     /// Pages.
@@ -3356,6 +3357,7 @@ fn run(mut cli: Cli) -> Res<()> {
             });
             match template {
                 Some(t) => {
+                    let t = saved_template(&t).unwrap_or(t);
                     // A template a box-edit run stopped half way in, local or cloned, is refused
                     // by `create_from` (#653).
                     wc_vcs::base::create_from_base(&t, &new_dir, &name, &wc_core::base::today()).map_err(e)?;
@@ -7579,6 +7581,24 @@ fn is_link(path: &Path) -> Result<bool, String> {
         Err(x) if x.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(x) => Err(format!("{}: {x}", escape_field(&path.display().to_string()))),
     }
+}
+
+/// `new --template NAME`: the folder of the template saved as NAME with the app's File > Save
+/// as template, when NAME is neither a git URL nor an existing folder (an ordinary file of
+/// that name does not hide the template).
+fn saved_template(name: &str) -> Option<String> {
+    if wc_vcs::base::is_url(name) || Path::new(name).is_dir() {
+        return None;
+    }
+    // The app's settings folder: `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, each only
+    // when it is an absolute path, then `wiringcraft`.
+    let absolute = |v: Option<std::ffi::OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    let config = absolute(std::env::var_os("XDG_CONFIG_HOME"))
+        .or_else(|| absolute(std::env::var_os("APPDATA")))
+        .or_else(|| absolute(std::env::var_os("HOME")).map(|h| h.join(".config")))?
+        .join("wiringcraft");
+    let dir = wc_core::base::find_template(&wc_core::base::templates_dir(&config), name)?;
+    Some(dir.to_string_lossy().into_owned())
 }
 
 fn main() -> ExitCode {
