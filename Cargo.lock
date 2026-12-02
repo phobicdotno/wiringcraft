@@ -3939,6 +3939,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "quick-xml 0.37.5",
  "tempfile",
+ "ttf-parser",
  "wc-core",
  "wc-report",
 ]

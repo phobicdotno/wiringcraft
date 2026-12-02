@@ -14,6 +14,7 @@ image.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 quick-xml.workspace = true
+ttf-parser.workspace = true
 
 [lints]
 workspace = true
