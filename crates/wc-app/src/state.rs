@@ -5333,6 +5333,15 @@ impl Open {
             .and_then(|s| s.to_str())
             .ok_or_else(|| format!("{} is not a macro file.", path.display()))?;
         let m = wc_core::macros::read_macro(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // A `macros` folder that is a link would put the copy outside the project.
+        let macros = self.dir.join(wc_core::macros::MACROS_DIR);
+        if std::fs::symlink_metadata(&macros).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "Macro {id} is not copied: the project's macros folder {} is a link out of the project, so the copy \
+                 would not be the project's own.",
+                macros.display()
+            ));
+        }
         let to = Self::free_macro_path(&self.dir, id)?;
         let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
         self.written_on_purpose(&to);
@@ -8240,6 +8249,16 @@ pub(crate) mod tests {
             assert!(
                 elsewhere.join("macros").join("motor.json").is_file(),
                 "the linked file stays"
+            );
+            // Nor is a library macro copied through the link.
+            let lib = tmp.path().join("lib").join(wc_core::macros::MACROS_DIR);
+            std::fs::create_dir_all(&lib).unwrap();
+            std::fs::copy(elsewhere.join("macros").join("motor.json"), lib.join("lamp.json")).unwrap();
+            let e = o.copy_macro_to_project(&lib.join("lamp.json")).unwrap_err();
+            assert!(e.contains("link"), "{e}");
+            assert!(
+                !elsewhere.join("macros").join("lamp.json").exists(),
+                "nothing is written through the link"
             );
         }
         #[cfg(not(unix))]
