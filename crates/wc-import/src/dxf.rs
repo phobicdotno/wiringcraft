@@ -995,6 +995,50 @@ fn wipeout_outline(e: &Entity) -> Option<Vec<(f64, f64)>> {
         .collect()
 }
 
+/// How many steps [`covers_a_placed_symbol`] may take over a whole drawing: one per symbol
+/// looked at and one per outline edge tested. A drawing of many symbols and many masks would
+/// otherwise test every symbol against every mask; once this runs out, later masks are not
+/// checked, the warning counts only the masks found before, and the import says the check
+/// stopped.
+const MASK_COVER_WORK: usize = 10_000_000;
+
+/// Whether a WIPEOUT covers the insertion point of a symbol placed before it in the file
+/// (#2085). A placed symbol is drawn over all graphics on the canvas and in the exports, so
+/// such a mask, which hides the symbol in the source drawing, ends up below it: the import says
+/// so. The insertion point stands for the symbol, whose drawing is not known here. The outline
+/// is mirrored as it is drawn when the WIPEOUT's extrusion points down (code 230 = -1). `work`
+/// is the steps left (see [`MASK_COVER_WORK`]); `None` when they run out before the answer is
+/// known, so the check is incomplete.
+fn covers_a_placed_symbol(e: &Entity, placed: &[(f64, f64)], work: &mut usize) -> Option<bool> {
+    if placed.is_empty() {
+        return Some(false);
+    }
+    let Some(mut outline) = wipeout_outline(e).filter(|o| o.len() >= 3) else {
+        return Some(false);
+    };
+    if e.f_or(230, 1.0) < 0.0 {
+        for p in &mut outline {
+            p.0 = -p.0;
+        }
+    }
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for &(x, y) in &outline {
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    for &(x, y) in placed {
+        *work = work.checked_sub(1)?;
+        if !((lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y)) {
+            continue;
+        }
+        *work = work.checked_sub(outline.len())?;
+        if inside((x, y), &outline) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// A polyline of at least two points, or nothing.
 fn polyline(points: Vec<Point>, closed: bool, filled: bool) -> Option<Shape> {
     (points.len() >= 2).then_some(Shape::Polyline { points, closed, filled })
@@ -2581,6 +2625,12 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     // Placed symbols take from the same budget as the drawn entities.
     let mut budget = MAX_DRAWN;
+    // Where the symbols placed so far stand, in the file's coordinates, and how many WIPEOUTs
+    // drawn after them cover one (#2085): see [`covers_a_placed_symbol`].
+    let mut placed: Vec<(f64, f64)> = Vec::new();
+    let mut masks_under = 0usize;
+    let mut mask_work = MASK_COVER_WORK;
+    let mut cover_stopped = false;
     // Attributes follow their INSERT in the entity list.
     let mut i = 0;
     while i < d.entities.len() {
@@ -2663,6 +2713,7 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                         }
                     }
                     let (x, y) = cells.at(cell, (ix, iy));
+                    placed.push((x, y));
                     out.symbols.push(PlacedSymbol {
                         id: String::new(),
                         symbol: (*id).clone(),
@@ -2675,11 +2726,36 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                 }
             }
             None => {
+                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 && !cover_stopped {
+                    match covers_a_placed_symbol(e, &placed, &mut mask_work) {
+                        Some(true) => masks_under += 1,
+                        Some(false) => {}
+                        None => cover_stopped = true,
+                    }
+                }
                 plain.push(e.clone());
                 plain.extend(attribs.iter().map(|a| (*a).clone()));
             }
         }
         i = j;
+    }
+    if masks_under > 0 {
+        let (s, they) = if masks_under == 1 {
+            ("", "it does")
+        } else {
+            ("s", "they do")
+        };
+        tag_warnings.push(format!(
+            "{masks_under} mask{s} (WIPEOUT) drawn over a library symbol in the file placed below it: \
+             symbols are drawn over all graphics, so {they} not hide the symbol"
+        ));
+    }
+    if cover_stopped {
+        tag_warnings.push(
+            "too many symbols and masks (WIPEOUT) to check them all: the masks after the check stopped \
+             were not checked for symbols they cover"
+                .to_owned(),
+        );
     }
     for (id, (count, first, out_of_range)) in odd_angles {
         let mut said = Vec::new();
@@ -3313,7 +3389,114 @@ mod tests {
         Ok(())
     }
 
+    /// A WIPEOUT drawn after a symbol INSERT it covers cannot hide the symbol (symbols are
+    /// drawn over all graphics), so the import says so; one drawn before the symbol, or one
+    /// beside it, is not mentioned (#2085). Both keep their mask and the symbol.
+    #[test]
+    fn a_mask_drawn_over_a_symbol_is_said_to_be_placed_below_it() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
+        let insert = "0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n";
+        // A 30 x 15 mask from (10, 20) to (40, 35): covers the insertion point (20, 25).
+        let over = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        // The same mask moved to (100, 20): beside the symbol.
+        let beside = over.replacen("10\n10\n", "10\n100\n", 1);
+        let said = |p: &ImportedPage| {
+            p.warnings
+                .iter()
+                .filter(|w| w.contains("WIPEOUT"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let masks = |p: &ImportedPage| p.graphics.iter().filter(|g| matches!(g, Shape::Mask { .. })).count();
+
+        let after = page(&dxf(&format!("{insert}{over}"), ""), 1.0, &known)?;
+        assert_eq!(after.symbols.len(), 1, "{after:?}");
+        assert_eq!(masks(&after), 1, "{after:?}");
+        assert_eq!(
+            said(&after),
+            vec![
+                "1 mask (WIPEOUT) drawn over a library symbol in the file placed below it: symbols are drawn \
+                 over all graphics, so it does not hide the symbol"
+                    .to_owned()
+            ]
+        );
+
+        let before = page(&dxf(&format!("{over}{insert}"), ""), 1.0, &known)?;
+        assert_eq!((before.symbols.len(), masks(&before)), (1, 1), "{before:?}");
+        assert!(said(&before).is_empty(), "{:?}", before.warnings);
+
+        let aside = page(&dxf(&format!("{insert}{beside}"), ""), 1.0, &known)?;
+        assert!(said(&aside).is_empty(), "{:?}", aside.warnings);
+
+        let two = page(&dxf(&format!("{insert}{over}{over}"), ""), 1.0, &known)?;
+        assert!(
+            said(&two)
+                .first()
+                .is_some_and(|w| w.starts_with("2 masks ") && w.contains("they do not")),
+            "{:?}",
+            two.warnings
+        );
+        Ok(())
+    }
+
+    /// The cover check stops once its work runs out, instead of testing every symbol against
+    /// every edge of every mask (#2085).
+    #[test]
+    fn the_mask_cover_check_is_bounded() -> Result<()> {
+        let ents = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        let d = parse(&dxf(ents, ""))?;
+        let Some(e) = d.entities.first() else {
+            unreachable!("no entity read")
+        };
+        // One step for the symbol and four for the edges.
+        let mut work = 4;
+        assert_eq!(
+            covers_a_placed_symbol(e, &[(20.0, 25.0)], &mut work),
+            None,
+            "5 steps, 4 left"
+        );
+        // A check that takes exactly the steps left is complete.
+        let mut work = 5;
+        assert_eq!(covers_a_placed_symbol(e, &[(20.0, 25.0)], &mut work), Some(true));
+        assert_eq!(work, 0);
+        // Symbols outside the mask's box cost a step each, too (#2100 review).
+        let far = vec![(500.0, 500.0); 10];
+        let mut work = 10;
+        assert_eq!(covers_a_placed_symbol(e, &far, &mut work), Some(false));
+        assert_eq!(work, 0);
+        let mut work = 9;
+        assert_eq!(covers_a_placed_symbol(e, &far, &mut work), None);
+        Ok(())
+    }
+
+    /// A WIPEOUT whose extrusion points down (230 = -1) is drawn mirrored, and is checked
+    /// against the symbols where it is drawn (#2100 review).
+    #[test]
+    fn a_mirrored_mask_is_checked_where_it_is_drawn() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
+        // The mask of the test above, from (10, 20) to (40, 35), mirrored to (-40, 20)..(-10, 35).
+        let over = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n230\n-1\n";
+        let warned = |p: &ImportedPage| p.warnings.iter().any(|w| w.contains("WIPEOUT) drawn over"));
+        let mirrored = page(
+            &dxf(&format!("0\nINSERT\n2\nWC.COIL\n10\n-20\n20\n25\n{over}"), ""),
+            1.0,
+            &known,
+        )?;
+        assert!(warned(&mirrored), "{:?}", mirrored.warnings);
+        let unmirrored = page(
+            &dxf(&format!("0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n{over}"), ""),
+            1.0,
+            &known,
+        )?;
+        assert!(!warned(&unmirrored), "{:?}", unmirrored.warnings);
+        Ok(())
+    }
+
     /// Right angles are placed as they are, without a warning.
+
     #[test]
     fn a_symbol_at_a_right_angle_is_not_warned_about() -> Result<()> {
         let known: BTreeSet<String> = ["wc.coil".to_string()].into();
