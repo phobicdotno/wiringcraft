@@ -76,6 +76,8 @@ layers; a browser just draws them. A layer appears only when the sheet has somet
   convex and has more than 512 points, stays a closed outline. A mask (an imported WIPEOUT) is
   white `SOLID`s in colour 255, white on any background, drawn after what it hides (R12 has no
   WIPEOUT), as is the white box of a panel layout's device. DXF has no pictures: the logo and underlays are left out, with a warning.
+- Pictures placed among a page's drawings (`picture` shapes) are left out of both SVG and DXF
+  for now, with a warning; the PDF export shows them.
 
 ## From the command line
 

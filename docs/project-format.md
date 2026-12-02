@@ -181,6 +181,22 @@ its file name is refused. Deleting a page removes its file.
 
 (Shortened here; the real file puts each key on its own line.)
 
+A page's free drawings are in `graphics`, a list of shapes as symbols draw them (see the shape
+table in [library-format.md](library-format.md)), in the order they are drawn: what comes later
+covers what came before. Besides the underlay (`underlay`, one scanned sheet under the whole
+page), a page can place pictures among its drawings as `picture` shapes:
+
+```json
+{ "kind": "picture", "min": { "x": 20.0, "y": 30.0 }, "max": { "x": 80.0, "y": 70.0 }, "file": "pictures/photo.png" }
+```
+
+`file` is a PNG or JPEG file in the project folder, a relative path with `/` separators; a path
+that leads out of the project folder (`..`, an absolute path, or a link to a file outside it)
+is refused when the picture is read, and the PDF export warns instead of drawing it. The
+picture is stretched over the rectangle from `min` (top-left) to `max` (bottom-right) and stays
+upright. The canvas and the PDF export show placed pictures; SVG and DXF leave them out with a
+warning (#2091).
+
 A page in a folder (book) of the Pages panel has a `folder` field with the folder's name, such
 as `"folder": "Power"`. The field is written only when the page has a folder, so a project
 without folders writes byte for byte as before. A folder only groups pages: the page order is

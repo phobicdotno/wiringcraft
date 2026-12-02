@@ -88,6 +88,7 @@ Each shape in `graphics` has a `kind`:
 | `text` | `at`, `text`; optional `height` (default 2.5), `align` (`left` default, `center`, `right`), `angle` (degrees, counter-clockwise on paper) |
 | `dimension` | `a`, `b`; optional `offset` and `height` |
 | `mask` | `points`: a closed outline filled with the paper's colour and no line, hiding what is drawn before it (an imported DWG/DXF WIPEOUT) |
+| `picture` | `min`, `max`, `file`: a PNG or JPEG file in the project folder stretched over the rectangle. Pages only (see [project-format.md](project-format.md)); a symbol shows just its frame |
 
 Points are `{"x": ..., "y": ...}`. The starter symbols are drawn on a 5 mm grid with the origin
 at the top pin. Here is `library/symbols/wc.contact.no.json`, with two of its five shapes left

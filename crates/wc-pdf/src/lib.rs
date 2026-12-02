@@ -39,7 +39,7 @@ pub struct Options {
     /// Report tables appended after the schematic pages, each starting on a new page.
     pub reports: Vec<wc_report::Table>,
     /// Picture files by path (see [`read_pictures`]): underlays, drawn under their pages on
-    /// a layer of their own, and the project logo.
+    /// a layer of their own, pictures placed among a page's graphics, and the project logo.
     pub underlays: BTreeMap<String, Vec<u8>>,
     /// Why pictures that exist could not be read, by path (see [`Pictures::unreadable`]).
     pub unreadable: BTreeMap<String, String>,
@@ -131,6 +131,7 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
                 image: img.clone(),
                 min: (min.x, min.y),
                 max: (max.x, max.y),
+                inline: false,
             });
         }
     };

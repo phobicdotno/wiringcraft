@@ -1037,6 +1037,33 @@ mod tests {
         Ok(())
     }
 
+    /// A picture placed among a page's graphics (#2091) is saved in the page file and loads back
+    /// in its place.
+    #[test]
+    fn a_placed_picture_round_trips_in_the_page_file() -> Result<()> {
+        let dir = tempfile::tempdir().map_err(|e| Error::io("tmp", e))?;
+        let mut p = sample()?;
+        let Some(page) = p.pages.iter_mut().find(|pg| pg.id == "p0002") else {
+            unreachable!("the sample has page p0002");
+        };
+        page.graphics.push(crate::geom::Shape::Picture {
+            min: Point::new(20.0, 30.0),
+            max: Point::new(80.0, 70.0),
+            file: "pictures/photo.png".into(),
+        });
+        page.graphics.push(crate::geom::Shape::Line {
+            a: Point::new(0.0, 0.0),
+            b: Point::new(10.0, 10.0),
+        });
+        save(dir.path(), &p)?;
+        let file = dir.path().join(PAGES_DIR).join(format!("p0002{PAGE_SUFFIX}"));
+        let text = fs::read_to_string(&file).map_err(|e| Error::io(&file, e))?;
+        assert!(text.contains("\"file\": \"pictures/photo.png\""), "{text}");
+        let back = load(dir.path())?;
+        assert_eq!(back, p);
+        Ok(())
+    }
+
     /// A page file with a field this version does not know still loads (no field is denied), so
     /// an older WiringCraft opens a page that has a folder.
     #[test]

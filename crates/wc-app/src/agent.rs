@@ -5112,7 +5112,11 @@ mod tests {
             note: String::new(),
             unsaved: false,
         };
-        a.zipping = Some(crate::Zipping { work, done });
+        a.zipping = Some(crate::Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
         let refused = a.agent_start("add_page", &json!({}));
         assert!(matches!(&refused, Started::Done(Err(e)) if e.contains(crate::ZIP_RUNNING)));
         assert_eq!(a.open.as_ref().unwrap().project.pages.len(), pages);

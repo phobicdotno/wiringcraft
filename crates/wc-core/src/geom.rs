@@ -147,6 +147,16 @@ pub enum Shape {
     Mask {
         points: Vec<Point>,
     },
+    /// A raster picture (a PNG or JPEG file in the project folder) stretched over the rectangle
+    /// from `min` (top-left) to `max` (bottom-right), drawn in the graphics' order. It stays
+    /// upright: a rotated placement turns its rectangle, not the picture in it.
+    Picture {
+        min: Point,
+        max: Point,
+        /// Path relative to the project folder, with `/` separators, e.g. `pictures/logo.png`
+        /// (see [`crate::project::relative_file_is_safe`]).
+        file: String,
+    },
 }
 
 fn default_text_height() -> f64 {
@@ -245,6 +255,14 @@ impl Shape {
             Shape::Mask { points } => Shape::Mask {
                 points: points.iter().map(|p| t(*p)).collect(),
             },
+            Shape::Picture { min, max, file } => {
+                let (a, b) = (t(*min), t(*max));
+                Shape::Picture {
+                    min: Point::new(a.x.min(b.x), a.y.min(b.y)),
+                    max: Point::new(a.x.max(b.x), a.y.max(b.y)),
+                    file: file.clone(),
+                }
+            }
         }
     }
 
@@ -253,7 +271,7 @@ impl Shape {
         let pts: Vec<Point> = match self {
             Shape::Line { a, b } => vec![*a, *b],
             Shape::Polyline { points, .. } | Shape::Mask { points } => points.clone(),
-            Shape::Rect { min, max } => vec![*min, *max],
+            Shape::Rect { min, max } | Shape::Picture { min, max, .. } => vec![*min, *max],
             Shape::Circle { center, radius, .. } | Shape::Arc { center, radius, .. } => vec![
                 Point::new(center.x - radius, center.y - radius),
                 Point::new(center.x + radius, center.y + radius),
@@ -403,6 +421,11 @@ impl Shape {
             },
             Shape::Mask { points } => Shape::Mask {
                 points: points.iter().map(p).collect(),
+            },
+            Shape::Picture { min, max, file } => Shape::Picture {
+                min: p(min),
+                max: p(max),
+                file: file.clone(),
             },
         }
     }
