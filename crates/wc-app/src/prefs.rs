@@ -183,6 +183,68 @@ fn config_dir_from(
     Some(base.join("wiringcraft"))
 }
 
+/// Where Save as template keeps the templates: `templates` in the settings folder. Tests use
+/// the folder a test sets with [`TEMPLATES_DIR`], and none when it sets none, so they never
+/// read or write the templates of the person running them.
+pub fn templates_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return TEMPLATES_DIR.with(|d| d.borrow().clone());
+    #[cfg(not(test))]
+    config_dir().map(|d| d.join("templates"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the templates folder.
+    pub static TEMPLATES_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The saved templates by name (their folder's name), with their folders, in name order: the
+/// folders in [`templates_dir`] that hold a project.
+pub fn templates() -> Vec<(String, PathBuf)> {
+    let Some(dir) = templates_dir() else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.path().join(wc_core::store::PROJECT_FILE).is_file())
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .collect();
+    found.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    found
+}
+
+/// The folder a template named `name` goes in, in `templates`: the name must be usable as a
+/// folder name on any system, and no template may have it yet (in any letter case).
+pub fn template_dir_for(templates: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Type a name for the template.".into());
+    }
+    if name
+        .chars()
+        .any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+        || name.ends_with('.')
+        || name.starts_with('.')
+    {
+        return Err(format!(
+            "\"{name}\" cannot be a folder name: leave out / \\ : * ? \" < > | and a dot at the start or end."
+        ));
+    }
+    let taken = std::fs::read_dir(templates)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase());
+    if taken {
+        return Err(format!(
+            "A template named \"{name}\" is there already; pick another name."
+        ));
+    }
+    Ok(templates.join(name))
+}
+
 /// The user's home folder, as the system knows it.
 pub(crate) fn home_dir() -> Option<PathBuf> {
     dirs::home_dir().filter(|h| h.is_absolute())

@@ -28,6 +28,30 @@ const SKIPPED: &[&str] = &[".git", COMMENTS_DIR];
 /// staging folder next to `dir` and moved into place only once it is complete, so a failure
 /// leaves nothing behind and can simply be tried again.
 pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Project> {
+    build(base, dir, SKIPPED, |project| fill(project, name, date))
+}
+
+/// Folders of a project that a template made from it leaves out: its history, its review
+/// comments and its build output (the exports).
+const TEMPLATE_SKIPPED: &[&str] = &[".git", COMMENTS_DIR, EXPORT_DIR];
+
+/// The folder in a project that the exports write into by default.
+pub const EXPORT_DIR: &str = "export";
+
+/// Save the project in `project` as a template in `dir`: a base project for
+/// [`create_from`]. The template holds everything the project holds except its review
+/// comments, history and exports; its name, dates and `{name}` and `{date}` placeholders stay
+/// as they are, to be filled in when a project is made from it. `dir` must not exist yet or be
+/// an empty folder, and must lie outside the project. As in [`create_from`], a failure leaves
+/// nothing behind, and library folders the project names relative to itself from outside it
+/// are written as the absolute folders they are.
+pub fn create_template(project: &Path, dir: &Path) -> Result<Project> {
+    build(project, dir, TEMPLATE_SKIPPED, |p| p.comments.clear())
+}
+
+/// [`create_from`] and [`create_template`]: copy `base` into `dir` but for the top folders
+/// `skipped`, with the project as `prepare` leaves it.
+fn build(base: &Path, dir: &Path, skipped: &[&str], prepare: impl FnOnce(&mut Project)) -> Result<Project> {
     if !base.join(PROJECT_FILE).is_file() {
         return Err(Error::Invalid(format!(
             "{} holds no project to start from",
@@ -67,7 +91,7 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
         }
     }
     let mut project = store::load(base)?;
-    fill(&mut project, name, date);
+    prepare(&mut project);
     keep_libraries(&mut project, &base_full)?;
 
     let parent = target
@@ -82,7 +106,7 @@ pub fn create_from(base: &Path, dir: &Path, name: &str, date: &str) -> Result<Pr
             return Err(Error::io(&staging, e));
         }
     }
-    let built = copy_tree(base, &staging, true)
+    let built = copy_tree(base, &staging, Some(skipped))
         .and_then(|()| fail_for_test())
         .and_then(|()| store::save(&staging, &project).map(|_| ()));
     let placed = built.and_then(|()| {
@@ -284,19 +308,19 @@ fn staging_dir(target: &Path) -> Result<PathBuf> {
 
 /// Copy the files and folders of `from` into `to`. Links are not followed or copied, so
 /// nothing from outside the base project comes along.
-fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<()> {
+fn copy_tree(from: &Path, to: &Path, skipped: Option<&[&str]>) -> Result<()> {
     fs::create_dir_all(to).map_err(|e| Error::io(to, e))?;
     let entries = fs::read_dir(from).map_err(|e| Error::io(from, e))?;
     for entry in entries {
         let entry = entry.map_err(|e| Error::io(from, e))?;
         let name = entry.file_name();
-        if top && SKIPPED.iter().any(|s| name == *s) {
+        if skipped.is_some_and(|skipped| skipped.iter().any(|s| name == *s)) {
             continue;
         }
         let kind = entry.file_type().map_err(|e| Error::io(entry.path(), e))?;
         let target = to.join(&name);
         if kind.is_dir() {
-            copy_tree(&entry.path(), &target, false)?;
+            copy_tree(&entry.path(), &target, None)?;
         } else if kind.is_file() {
             fs::copy(entry.path(), &target).map_err(|e| Error::io(&target, e))?;
         }
@@ -382,6 +406,39 @@ mod tests {
         assert!(!new.exists());
         fs::remove_file(b.join(store::BOX_EDIT_JOURNAL)).unwrap();
         create_from(&b, &new, "New", "2024-05-06").unwrap();
+    }
+
+    #[test]
+    fn a_template_keeps_the_placeholders_and_leaves_out_comments_history_and_exports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, template, new) = (
+            tmp.path().join("base"),
+            tmp.path().join("templates/ACME"),
+            tmp.path().join("Pump station"),
+        );
+        base(&b);
+        fs::create_dir_all(b.join(EXPORT_DIR)).unwrap();
+        fs::write(b.join(EXPORT_DIR).join("ACME base.pdf"), b"%PDF").unwrap();
+        create_template(&b, &template).unwrap();
+        let read = store::load(&template).unwrap();
+        assert_eq!(read.meta.name, "ACME base");
+        assert_eq!(read.meta.title_block["project_title"], "{name} ({date})");
+        assert_eq!(read.meta.title_block["date"], "2020-01-01");
+        assert_eq!(read.pages[1].title, "Legend for {name}");
+        assert_eq!(read.pages[1].title_block["date"], "2020-02-02");
+        assert!(read.comments.is_empty());
+        for left_out in [COMMENTS_DIR, ".git", EXPORT_DIR] {
+            assert!(!template.join(left_out).exists(), "{left_out}");
+        }
+        assert!(template.join("pictures/logo.png").is_file());
+        assert!(store::load(&b).unwrap().comments.len() == 1, "the project is untouched");
+        // The template is a base project: a project made from it fills the placeholders.
+        let made = create_from(&template, &new, "Pump station", "2026-12-02").unwrap();
+        assert_eq!(made.meta.title_block["project_title"], "Pump station (2026-12-02)");
+        // A second template in the same folder is refused, and the first one stays.
+        let err = create_template(&b, &template).unwrap_err();
+        assert!(err.to_string().contains("not empty"), "{err}");
+        assert_eq!(store::load(&template).unwrap(), read);
     }
 
     #[test]
