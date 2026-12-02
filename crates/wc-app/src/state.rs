@@ -5242,6 +5242,8 @@ impl Open {
                 self.unwritten_files
                     .insert(rel.clone(), before.map(|t| t.as_bytes().to_vec()));
                 self.unwritten_found.insert(rel, found);
+                // Owed to the next save, so Save is offered and closing asks first.
+                self.dirty = true;
                 format!(
                     "{why}; {} could not be put back as it was ({e}): the next save puts it back.",
                     to.display()
@@ -8255,6 +8257,8 @@ pub(crate) mod tests {
         // save to put back.
         let stuck = o.dir.join(wc_core::macros::MACROS_DIR).join("stuck.json");
         std::fs::create_dir_all(&stuck).unwrap();
+        o.save().unwrap();
+        assert!(!o.dirty);
         let e = o.take_back_macro_write(&stuck, Some("earlier"), "not read back".into());
         assert!(
             e.starts_with("not read back; ") && e.contains("the next save puts it back"),
@@ -8263,6 +8267,7 @@ pub(crate) mod tests {
         let rel = stuck.strip_prefix(&o.dir).unwrap().to_path_buf();
         assert_eq!(o.unwritten_files.get(&rel), Some(&Some(b"earlier".to_vec())));
         assert!(o.unwritten_found.contains_key(&rel));
+        assert!(o.dirty, "the repair is owed to a save, which closing asks about");
         o.unwritten_files.remove(&rel);
         o.unwritten_found.remove(&rel);
         std::fs::remove_dir(&stuck).unwrap();
