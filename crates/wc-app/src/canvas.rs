@@ -5046,6 +5046,53 @@ mod tests {
     }
 
     /// Drag the selection by `d` the way the select tool does: one checkpoint, then the move.
+    /// A text drawn over a mask is picked where it is, not the mask; a line under the mask is
+    /// hidden, so a click on it picks the mask; inside the mask away from both picks the mask
+    /// (#2083).
+    #[test]
+    fn a_click_on_a_text_drawn_over_a_mask_picks_the_text() {
+        let (_tmp, mut o) = project();
+        let g = &mut o.project.pages[0].graphics;
+        g.push(Shape::Line {
+            a: Point::new(50.0, 70.0),
+            b: Point::new(150.0, 70.0),
+        });
+        g.push(Shape::Mask {
+            points: vec![
+                Point::new(40.0, 40.0),
+                Point::new(160.0, 40.0),
+                Point::new(160.0, 90.0),
+                Point::new(40.0, 90.0),
+            ],
+        });
+        g.push(Shape::Text {
+            at: Point::new(60.0, 50.0),
+            text: "TITLE".into(),
+            height: 5.0,
+            align: Align::Left,
+            angle: 0.0,
+        });
+        let page = o.project.pages[0].clone();
+        let text_at = (0..100)
+            .map(|k| Point::new(60.0 + f64::from(k) * 0.2, 50.0))
+            .chain((0..100).map(|k| Point::new(62.0, 50.0 - f64::from(k) * 0.05)))
+            .find(|p| crate::edit::graphic_hit(&page.graphics[2], *p, 0.5));
+        let Some(text_at) = text_at else {
+            unreachable!("the text is hit somewhere near where it is written")
+        };
+        assert_eq!(o.hit(&page, text_at, 0.5), Some(Selection::Graphic(2)), "the text");
+        assert_eq!(
+            o.hit(&page, Point::new(100.0, 70.0), 0.5),
+            Some(Selection::Graphic(1)),
+            "the line is hidden"
+        );
+        assert_eq!(
+            o.hit(&page, Point::new(100.0, 85.0), 0.5),
+            Some(Selection::Graphic(1)),
+            "the mask"
+        );
+    }
+
     #[test]
     fn a_drag_on_a_page_someone_else_holds_moves_nothing() {
         let (_tmp, mut o) = project();
