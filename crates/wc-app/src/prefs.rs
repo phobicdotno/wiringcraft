@@ -184,7 +184,7 @@ fn config_dir_from(
 }
 
 /// Where Save as template keeps the templates: `templates` in the settings folder. Tests use
-/// the folder a test sets with [`TEMPLATES_DIR`], and none when it sets none, so they never
+/// the folder a test sets with `TEMPLATES_DIR`, and none when it sets none, so they never
 /// read or write the templates of the person running them.
 pub fn templates_dir() -> Option<PathBuf> {
     #[cfg(test)]
