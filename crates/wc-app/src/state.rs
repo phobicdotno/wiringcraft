@@ -5222,16 +5222,31 @@ impl Open {
     }
 
     /// Take back a macro file this window just wrote at `to`, after a later step failed: the
-    /// earlier text `before` goes back, or the new file goes when there was none. Returns
-    /// `why` with what could not be taken back.
-    fn take_back_macro_write(to: &Path, before: Option<&str>, why: String) -> String {
+    /// earlier text `before` goes back (written whole, never left half written), or the new
+    /// file goes when there was none. When that fails too, the earlier state is kept as a
+    /// repair the next save puts back (asking first, as the file's content is not known), so
+    /// it is not lost. Returns `why` with what could not be taken back.
+    fn take_back_macro_write(&mut self, to: &Path, before: Option<&str>, why: String) -> String {
         let undone = match before {
-            Some(text) => std::fs::write(to, text),
-            None => std::fs::remove_file(to),
+            Some(text) => store::write_if_changed(to, text).map(|_| ()).map_err(|e| e.to_string()),
+            None => std::fs::remove_file(to).map_err(|e| e.to_string()),
         };
         match undone {
             Ok(()) => why,
-            Err(e) => format!("{why}; {} could not be put back as it was: {e}", to.display()),
+            Err(e) => {
+                let rel = to.strip_prefix(&self.dir).unwrap_or(to).to_path_buf();
+                let found = match snapshot_file(to) {
+                    Ok(bytes) => Found::Bytes(bytes),
+                    Err(e) => Found::Unread(e),
+                };
+                self.unwritten_files
+                    .insert(rel.clone(), before.map(|t| t.as_bytes().to_vec()));
+                self.unwritten_found.insert(rel, found);
+                format!(
+                    "{why}; {} could not be put back as it was ({e}): the next save puts it back.",
+                    to.display()
+                )
+            }
         }
     }
 
@@ -5275,7 +5290,7 @@ impl Open {
             Ok(text) => text,
             Err(e) => {
                 let why = format!("{}: {e}", to.display());
-                return Err(Self::take_back_macro_write(&to, same.then_some(before.as_str()), why));
+                return Err(self.take_back_macro_write(&to, same.then_some(before.as_str()), why));
             }
         };
         let dir = self.dir.clone();
@@ -5347,7 +5362,7 @@ impl Open {
         self.written_on_purpose(&to);
         let after = match std::fs::read_to_string(&to) {
             Ok(text) => text,
-            Err(e) => return Err(Self::take_back_macro_write(&to, None, format!("{}: {e}", to.display()))),
+            Err(e) => return Err(self.take_back_macro_write(&to, None, format!("{}: {e}", to.display()))),
         };
         self.record_file_edit(FileEdit {
             path: to.strip_prefix(&self.dir).unwrap_or(&to).to_path_buf(),
@@ -8234,6 +8249,29 @@ pub(crate) mod tests {
             intended,
             "Undo writes the intended text"
         );
+
+        // A write taken back after a failed step: when even that fails (here the file is a
+        // folder, which cannot be written as a file), the earlier text is kept for the next
+        // save to put back.
+        let stuck = o.dir.join(wc_core::macros::MACROS_DIR).join("stuck.json");
+        std::fs::create_dir_all(&stuck).unwrap();
+        let e = o.take_back_macro_write(&stuck, Some("earlier"), "not read back".into());
+        assert!(
+            e.starts_with("not read back; ") && e.contains("the next save puts it back"),
+            "{e}"
+        );
+        let rel = stuck.strip_prefix(&o.dir).unwrap().to_path_buf();
+        assert_eq!(o.unwritten_files.get(&rel), Some(&Some(b"earlier".to_vec())));
+        assert!(o.unwritten_found.contains_key(&rel));
+        o.unwritten_files.remove(&rel);
+        o.unwritten_found.remove(&rel);
+        std::fs::remove_dir(&stuck).unwrap();
+        // When it can be taken back, only the reason is told and nothing is kept.
+        std::fs::write(&stuck, "later").unwrap();
+        assert_eq!(o.take_back_macro_write(&stuck, Some("earlier"), "x".into()), "x");
+        assert_eq!(std::fs::read_to_string(&stuck).unwrap(), "earlier");
+        assert_eq!(o.take_back_macro_write(&stuck, None, "y".into()), "y");
+        assert!(!stuck.exists() && !o.unwritten_files.contains_key(&rel));
 
         #[cfg(unix)]
         {
