@@ -751,6 +751,33 @@ fn fill_outline(p: &egui::Painter, points: &[Point], pts: Vec<Pos2>, colour: Col
     }
 }
 
+/// A picture graphic: its file stretched over its rectangle, or, when the file cannot be shown,
+/// the rectangle with the reason, as a missing underlay shows.
+fn paint_picture(
+    p: &egui::Painter,
+    xf: &Xf,
+    open: &mut Open,
+    ctx: &egui::Context,
+    rect: (Point, Point),
+    file: &str,
+    faint: Color32,
+) {
+    let area = Rect::from_two_pos(xf.s(rect.0), xf.s(rect.1));
+    if let Some(tex) = open.picture_texture(ctx, file) {
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        p.image(tex.id(), area, uv, Color32::WHITE);
+    } else {
+        p.rect_stroke(area, 0.0, Stroke::new(1.0_f32, faint), egui::StrokeKind::Inside);
+        p.text(
+            area.center(),
+            Align2::CENTER_CENTER,
+            format!("Picture {file} cannot be shown"),
+            FontId::proportional(13.0),
+            faint,
+        );
+    }
+}
+
 pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke) {
     match s {
         Shape::Dimension { .. } => {
@@ -779,7 +806,9 @@ pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke)
                 p.add(EShape::line(pts, stroke));
             }
         }
-        Shape::Rect { min, max } => {
+        // Without its file a picture shows as its frame; a page's pictures are painted with
+        // their files by `paint_picture`.
+        Shape::Rect { min, max } | Shape::Picture { min, max, .. } => {
             p.rect_stroke(
                 Rect::from_two_pos(xf.s(*min), xf.s(*max)),
                 0.0,
@@ -1229,7 +1258,11 @@ pub fn show(
     {
         let selected = ed.is_selected(&Selection::Graphic(i));
         let c = if selected { t.selection } else { t.ink };
-        paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
+        if let Shape::Picture { min, max, file } = g {
+            paint_picture(&painter, &xf, open, ui.ctx(), (*min, *max), file, t.faint);
+        } else {
+            paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
+        }
         if selected {
             let (a, b) = crate::edit::graphic_bounds(g);
             let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
@@ -2823,7 +2856,7 @@ pub(crate) fn graphic_snap_points(g: &Shape, os: ObjectSnap, out: &mut Vec<Point
         Shape::Polyline { points, closed, .. } => sides(points, *closed, out),
         // A mask's outline is closed, like a filled polyline's.
         Shape::Mask { points } => sides(points, true, out),
-        Shape::Rect { min, max } => {
+        Shape::Rect { min, max } | Shape::Picture { min, max, .. } => {
             let corners = [*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y)];
             sides(&corners, true, out);
         }

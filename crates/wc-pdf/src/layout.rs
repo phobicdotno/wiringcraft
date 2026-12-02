@@ -246,6 +246,8 @@ pub(crate) fn draw_shape(pen: &mut Pen, s: &Shape) {
             let pts: Vec<(f64, f64)> = points.iter().map(|p| tuple(*p)).collect();
             pen.mask(&pts);
         }
+        // A picture needs its file: `draw_page` places the pictures among a page's graphics.
+        Shape::Picture { .. } => {}
         Shape::Rect { min, max } => pen.rect(tuple(*min), tuple(*max)),
         Shape::Circle { center, radius, filled } => pen.circle(tuple(*center), *radius, *filled),
         Shape::Arc {
@@ -841,8 +843,30 @@ pub fn draw_page(
     pen.width(0.25);
     if !page.graphics.is_empty() {
         pen.begin_layer(Layer::Drawings);
+        // Each picture file is decoded once per page, however often the page shows it.
+        let mut decoded: BTreeMap<&str, Option<std::sync::Arc<crate::writer::PageImage>>> = BTreeMap::new();
         for g in &page.graphics {
-            draw_shape(&mut pen, g);
+            let Shape::Picture { min, max, file } = g else {
+                draw_shape(&mut pen, g);
+                continue;
+            };
+            let img = decoded.entry(file.as_str()).or_insert_with(|| {
+                let found = match options.underlays.get(file) {
+                    Some(bytes) => crate::picture::decode(bytes).map_err(|why| format!("picture {file}: {why}")),
+                    None => Err(match options.unreadable.get(file) {
+                        Some(why) => format!("picture {file} cannot be read: {why}"),
+                        None => format!("picture {file} is missing"),
+                    }),
+                };
+                found
+                    .map_err(|w| warnings.push(format!("page {}: {w}", page.number)))
+                    .ok()
+                    .map(std::sync::Arc::new)
+            });
+            if let Some(img) = img {
+                let (a, b) = (tuple(*min), tuple(*max));
+                pen.picture(img.clone(), (a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+            }
         }
         pen.end_layer();
     }
@@ -1057,7 +1081,7 @@ pub fn draw_page(
         prims: pen.prims,
         layers: pen.layers,
         underlay: None,
-        pictures: Vec::new(),
+        pictures: pen.pictures,
     }
 }
 

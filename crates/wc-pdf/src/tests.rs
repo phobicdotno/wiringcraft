@@ -5672,3 +5672,137 @@ fn a_mask_that_is_not_convex_is_white_solids_in_dxf() {
         );
     }
 }
+
+/// A picture placed among a page's graphics (#2091): drawn in the graphics' order, stored once
+/// however many pages show it, and a missing or unsafe file is a warning.
+#[test]
+fn placed_pictures_are_drawn_in_the_graphics_order_and_stored_once() {
+    let mut png = Vec::new();
+    let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([10, 200, 30])));
+    assert!(
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .is_ok()
+    );
+    let picture = |file: &str, min: (f64, f64), max: (f64, f64)| Shape::Picture {
+        min: Point::new(min.0, min.1),
+        max: Point::new(max.0, max.1),
+        file: file.into(),
+    };
+    let mut project = Project::new("x");
+    let mut p1 = Page::new("p1", "1", "Photo");
+    p1.graphics = vec![
+        Shape::Line {
+            a: Point::new(11.0, 11.0),
+            b: Point::new(77.0, 77.0),
+        },
+        // Stored corners reversed: the same rectangle.
+        picture("pictures/photo.png", (100.0, 60.0), (40.0, 20.0)),
+        Shape::Line {
+            a: Point::new(12.0, 12.0),
+            b: Point::new(88.0, 88.0),
+        },
+    ];
+    let mut p2 = Page::new("p2", "2", "Same photo");
+    p2.graphics = vec![
+        picture("pictures/photo.png", (0.0, 0.0), (30.0, 20.0)),
+        picture("pictures/gone.png", (0.0, 0.0), (30.0, 20.0)),
+        picture("../outside.png", (0.0, 0.0), (30.0, 20.0)),
+    ];
+    project.pages = vec![p1, p2];
+    let mut underlays = BTreeMap::new();
+    underlays.insert("pictures/photo.png".to_string(), png);
+    let mut unreadable = BTreeMap::new();
+    unreadable.insert(
+        "../outside.png".to_string(),
+        "the path is not inside the project folder".to_string(),
+    );
+    let opts = Options {
+        underlays,
+        unreadable,
+        ..Default::default()
+    };
+    let (pdf, report) = export(&project, &BTreeMap::new(), &opts);
+    let text = String::from_utf8_lossy(&pdf);
+    assert_eq!(text.matches("/Subtype /Image").count(), 1, "one image for both pages");
+    assert!(text.contains("/Width 3 /Height 2 /ColorSpace /DeviceRGB"));
+    let mm = |v: f64| v * writer::PT_PER_MM;
+    let op = format!(
+        "q {:.3} 0 0 {:.3} {:.3} {:.3} cm /Pic0 Do Q",
+        mm(60.0),
+        mm(40.0),
+        mm(40.0),
+        mm(297.0 - 60.0)
+    );
+    let (Some(at), Some(before), Some(after)) = (
+        text.find(&op),
+        text.find(&format!("{:.2} {:.2} m", mm(11.0), mm(297.0 - 11.0))),
+        text.find(&format!("{:.2} {:.2} m", mm(12.0), mm(297.0 - 12.0))),
+    ) else {
+        unreachable!("the picture and both lines are drawn: {op}");
+    };
+    assert!(before < at && at < after, "drawn between the two lines");
+    assert_eq!(text.matches("cm /Pic0 Do Q").count(), 2, "once on each page");
+    assert_eq!(text.matches("/XObject << /Pic0 ").count(), 2);
+    assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w == "page 2: picture pictures/gone.png is missing")
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("../outside.png cannot be read") && w.contains("not inside the project"))
+    );
+}
+
+/// Picture graphics are read for the export with the underlays and the logo, and a path out
+/// of the project folder is refused (#2091).
+#[test]
+fn placed_picture_files_are_read_and_unsafe_paths_refused() {
+    let Ok(tmp) = tempfile::tempdir() else {
+        unreachable!("no temp dir");
+    };
+    assert!(std::fs::create_dir_all(tmp.path().join("pictures")).is_ok());
+    assert!(std::fs::write(tmp.path().join("pictures/photo.png"), b"p").is_ok());
+    let mut project = Project::new("x");
+    let mut page = Page::new("p1", "1", "Photo");
+    for file in ["pictures/photo.png", "../outside.png"] {
+        page.graphics.push(Shape::Picture {
+            min: Point::new(0.0, 0.0),
+            max: Point::new(10.0, 10.0),
+            file: file.into(),
+        });
+    }
+    project.pages = vec![page];
+    let pictures = read_pictures(tmp.path(), &project);
+    assert_eq!(pictures.files.get("pictures/photo.png"), Some(&b"p".to_vec()));
+    assert_eq!(
+        pictures.unreadable.get("../outside.png").map(String::as_str),
+        Some("the path is not inside the project folder")
+    );
+}
+
+/// SVG and DXF do not show placed pictures yet, and say so (#2091).
+#[test]
+fn svg_and_dxf_say_placed_pictures_are_left_out() {
+    let mut project = Project::new("x");
+    let mut page = Page::new("p1", "1", "Photo");
+    page.graphics.push(Shape::Picture {
+        min: Point::new(0.0, 0.0),
+        max: Point::new(10.0, 10.0),
+        file: "pictures/photo.png".into(),
+    });
+    project.pages = vec![page];
+    let (_, report) = vector::page_drawings(&project, &BTreeMap::new(), &Options::default());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w == "page 1: 1 placed picture(s) left out: only the PDF export shows them"),
+        "{:?}",
+        report.warnings
+    );
+}
