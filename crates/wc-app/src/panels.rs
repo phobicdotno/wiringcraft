@@ -2259,7 +2259,13 @@ pub fn status_bar(
         ui.spacing_mut().item_spacing.x = 10.0;
         if let Some(busy) = busy {
             ui.spinner();
-            ui.label(RichText::new(busy).color(t.accent));
+            // A long archive path is cut short, so the rest of the bar keeps its room.
+            let room = (ui.available_width() * 0.25).max(80.0);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(RichText::new(busy).color(t.accent)).truncate())
+                    .on_hover_text(busy);
+            });
             sep(ui);
         }
         if open.is_none() {
@@ -2832,6 +2838,58 @@ mod tests {
             "{r:?} runs past {max:?}"
         );
         assert!(r.height() < 24.0, "the bar stays one line high: {r:?}");
+    }
+
+    /// Work running on a worker thread (Archive project, Unarchive: #2093) is shown in the
+    /// status bar with no project open and with one, a long archive path cut short so the bar
+    /// stays one line inside a narrow window.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn running_work_is_shown_in_the_status_bar() {
+        let (_tmp, o) = crate::state::tests::project();
+        let mut ed = Editor::default();
+        ed.message = "Saved".into();
+        let busy = format!(
+            "Archiving the project to {}Plant.zip",
+            "/a/very/long/folder/name".repeat(20)
+        );
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        for open in [None, Some(&o)] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))),
+                ..Default::default()
+            };
+            let mut used = None;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let room = ui.max_rect();
+                    let r = ui
+                        .scope(|ui| status_bar(ui, open, &ed, None, Some(&busy)))
+                        .response
+                        .rect;
+                    used = Some((r, room));
+                });
+            });
+            let (r, max) = used.unwrap();
+            assert!(
+                r.left() >= max.left() - 0.5 && r.right() <= max.right() + 0.5,
+                "{r:?} runs past {max:?}"
+            );
+            assert!(r.height() < 24.0, "the bar stays one line high: {r:?}");
+            let shown: String = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("|");
+            assert!(shown.contains("Archiving the project"), "{shown}");
+            let other = if open.is_none() { "No project open" } else { "Saved" };
+            assert!(shown.contains(other), "{shown}");
+        }
     }
 
     /// A device picked in the Devices list while a panel layout is shown is shown on its page:
