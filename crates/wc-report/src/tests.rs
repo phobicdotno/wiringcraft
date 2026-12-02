@@ -5170,6 +5170,8 @@ fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the
     }
     // -K9 is drawn nowhere and has no device entry.
     place(&mut plate, "-K9", 200.0, 100.0, Rotation::R0);
+    // -K8 (drawn nowhere either) is clipped onto rail 1 but hangs 20 mm over its right end.
+    place(&mut plate, "-K8", 280.0, 210.0, Rotation::R0);
     // Duct 1 only touches -P1's right edge; duct 2 runs under -P1 and touches -K9's top.
     plate.items.push(wc_core::panel::PanelItem::Duct {
         min: Point::new(180.0, 0.0),
@@ -5187,6 +5189,11 @@ fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the
     plate.items.push(wc_core::panel::PanelItem::Rail {
         at: Point::new(191.0, 80.0),
         length: 5.0,
+    });
+    // Rail 3 lies over rail 1's right end.
+    plate.items.push(wc_core::panel::PanelItem::Rail {
+        at: Point::new(250.0, 260.0),
+        length: 30.0,
     });
     p.panels.push(plate);
     let i = Inputs {
@@ -5214,7 +5221,33 @@ fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the
         has("panel Main: rail 2 runs under duct 2; move the rail or the duct so that they do not cover each other"),
         "{found:?}"
     );
-    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(
+        has("panel Main: -K8 hangs over the end of rail 1; move it onto the rail or make the rail longer"),
+        "{found:?}"
+    );
+    // Duct 1 runs down across duct 2.
+    assert!(
+        has("panel Main: duct 1 and duct 2 lie over each other; move or remove one of them"),
+        "{found:?}"
+    );
+    assert!(
+        has("panel Main: rail 1 and rail 3 lie over each other; move or remove one of them"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 9, "{found:?}");
+    // The ducts of a new layout meet at their joints without lying over each other.
+    let mut fresh = p.clone();
+    fresh.panels = vec![Panel::with_rails("p2", "Fresh", 600.0, 800.0)];
+    let found: Vec<String> = check(&Inputs {
+        project: &fresh,
+        symbols: &s,
+        parts: &parts,
+    })
+    .into_iter()
+    .filter(|f| f.message.starts_with("panel "))
+    .map(|f| f.message)
+    .collect();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 /// A device on two layouts is named on each later one, by name and id, as their names can repeat.
@@ -5328,13 +5361,13 @@ fn check_warns_about_panel_rails_and_ducts_that_stick_out_of_the_plate() {
         },
         // A corner that is not a number, which sorting the corners would hide.
         PanelItem::Duct {
-            min: Point::new(f64::NAN, 10.0),
-            max: Point::new(40.0, 50.0),
+            min: Point::new(f64::NAN, 45.0),
+            max: Point::new(40.0, 60.0),
         },
         // Corners written the other way round are still on the plate.
         PanelItem::Duct {
-            min: Point::new(80.0, 50.0),
-            max: Point::new(60.0, 10.0),
+            min: Point::new(80.0, 80.0),
+            max: Point::new(60.0, 45.0),
         },
     ];
     let Ok(k1) = DeviceTag::parse("=A+C1-K1") else {
@@ -5365,7 +5398,7 @@ fn check_warns_about_panel_rails_and_ducts_that_stick_out_of_the_plate() {
         "{found:?}"
     );
     assert!(
-        has("panel Main: duct NaN,10 to 40,50 sticks out of the plate"),
+        has("panel Main: duct NaN,45 to 40,60 sticks out of the plate"),
         "{found:?}"
     );
     assert!(has("panel Main: =A+C1-K1 sticks out of the plate"), "{found:?}");
