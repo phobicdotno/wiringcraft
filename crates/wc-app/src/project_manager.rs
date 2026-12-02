@@ -349,6 +349,8 @@ pub enum Outcome {
     Delete(PathBuf),
     /// Show the Project properties form for the project in this folder, without opening it.
     Properties(PathBuf),
+    /// Show the pages of the project in this folder read-only, without opening it.
+    Preview(PathBuf),
     Close,
 }
 
@@ -712,6 +714,14 @@ impl ProjectManager {
                 && let Some(r) = &chosen
             {
                 *out = Outcome::Properties(r.dir.clone());
+            }
+            if ui
+                .add_enabled(can_act, egui::Button::new("Preview…"))
+                .on_hover_text("Look through the selected project's pages read-only, without opening it")
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                *out = Outcome::Preview(r.dir.clone());
             }
             if ui
                 .add_enabled(can_act, egui::Button::new("Duplicate…"))
