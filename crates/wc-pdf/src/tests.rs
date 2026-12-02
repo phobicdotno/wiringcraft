@@ -4690,7 +4690,13 @@ fn a_character_beyond_u_ffff_prints_from_the_font_that_has_it() {
         };
         let path = tmp.path().join("astral.pdf");
         assert!(std::fs::write(&path, &pdf).is_ok());
-        match std::process::Command::new("pdftotext").arg(&path).arg("-").output() {
+        // UTF-8 asked for, as on Windows pdftotext writes Latin-1 by default (and drops 中𠀀).
+        let read = std::process::Command::new("pdftotext")
+            .args(["-enc", "UTF-8"])
+            .arg(&path)
+            .arg("-")
+            .output();
+        match read {
             Ok(out) if out.status.success() => {
                 let got = String::from_utf8_lossy(&out.stdout);
                 assert!(got.contains("中\u{20000}"), "{got}");
