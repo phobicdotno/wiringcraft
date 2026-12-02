@@ -37,6 +37,9 @@ pub struct Placed {
     pub image: std::sync::Arc<PageImage>,
     pub min: (f64, f64),
     pub max: (f64, f64),
+    /// Already drawn in the page's operators, in the graphics' order (a picture graphic, see
+    /// [`Pen::picture`]); only its resource is added. Otherwise it is drawn over the page.
+    pub inline: bool,
 }
 
 /// A picture ready to embed: JPEG data as stored, or Flate-compressed samples.
@@ -254,12 +257,14 @@ impl Doc {
             }
         }
         // Placed pictures follow, one object per distinct image however many pages show it.
-        let mut shared: Vec<(*const PageImage, usize)> = Vec::new();
+        // Pictures are matched by content, so a picture file decoded again for each page that
+        // shows it is still stored once.
+        let mut shared: Vec<(&PageImage, usize)> = Vec::new();
         let mut objs: Vec<(usize, Vec<u8>)> = Vec::new();
         for p in &self.pages {
             for placed in &p.drawn.pictures {
-                let key = std::sync::Arc::as_ptr(&placed.image);
-                if !shared.iter().any(|(k, _)| *k == key) {
+                let key = &*placed.image;
+                if !shared.iter().any(|(k, _)| std::ptr::eq(*k, key) || *k == key) {
                     let obj = 6 + 3 * n + used.len() + image_obj.len() + shared.len();
                     shared.push((key, obj));
                 }
@@ -281,8 +286,8 @@ impl Doc {
         // Soft masks of transparent pictures come last, numbered as they are needed.
         for p in &self.pages {
             for placed in &p.drawn.pictures {
-                let key = std::sync::Arc::as_ptr(&placed.image);
-                if let Some((_, obj)) = shared.iter().find(|(k, _)| *k == key)
+                let key = &*placed.image;
+                if let Some((_, obj)) = shared.iter().find(|(k, _)| std::ptr::eq(*k, key) || *k == key)
                     && !objs.iter().any(|(o, _)| o == obj)
                 {
                     objs.extend(image_objects(&placed.image, *obj, &mut next_free));
@@ -424,10 +429,14 @@ impl Doc {
             }
             ops.push_str(&p.drawn.ops);
             for (k, placed) in p.drawn.pictures.iter().enumerate() {
-                let key = std::sync::Arc::as_ptr(&placed.image);
-                let Some((_, obj)) = shared.iter().find(|(s, _)| *s == key) else {
+                let key = &*placed.image;
+                let Some((_, obj)) = shared.iter().find(|(s, _)| std::ptr::eq(*s, key) || *s == key) else {
                     continue;
                 };
+                let _ = write!(xobjects, " /Pic{k} {obj} 0 R");
+                if placed.inline {
+                    continue;
+                }
                 let (x0, x1) = (placed.min.0 * PT_PER_MM, placed.max.0 * PT_PER_MM);
                 let (y0, y1) = (h - placed.max.1 * PT_PER_MM, h - placed.min.1 * PT_PER_MM);
                 let _ = writeln!(
@@ -436,7 +445,6 @@ impl Doc {
                     x1 - x0,
                     y1 - y0
                 );
-                let _ = write!(xobjects, " /Pic{k} {obj} 0 R");
             }
             let xobjects = if xobjects.is_empty() {
                 String::new()
@@ -688,6 +696,8 @@ pub struct Pen {
     pub ops: String,
     pub prims: Vec<Prim>,
     pub layers: BTreeSet<Layer>,
+    /// Pictures drawn so far (see [`Pen::picture`]), in the order of their `/Pic` names.
+    pub pictures: Vec<Placed>,
     layer: Option<Layer>,
     ink: Stroke,
     page_h: f64,
@@ -699,6 +709,7 @@ impl Pen {
             ops: String::new(),
             prims: Vec::new(),
             layers: BTreeSet::new(),
+            pictures: Vec::new(),
             layer: None,
             ink: Stroke {
                 rgb: (0.0, 0.0, 0.0),
@@ -753,6 +764,31 @@ impl Pen {
 
     pub fn line(&mut self, a: (f64, f64), b: (f64, f64)) {
         self.polyline(&[a, b], false);
+    }
+
+    /// A picture stretched over the rectangle from `min` to `max` (page millimetres, y down),
+    /// drawn here among the other operators. A rectangle that is not finite or has no area
+    /// draws nothing.
+    pub fn picture(&mut self, image: std::sync::Arc<PageImage>, min: (f64, f64), max: (f64, f64)) {
+        let (a, b) = (self.p(min.0, max.1), self.p(max.0, min.1));
+        if !all_finite(&[a, b]) || b.0 - a.0 <= 0.0 || b.1 - a.1 <= 0.0 {
+            return;
+        }
+        let k = self.pictures.len();
+        let _ = writeln!(
+            self.ops,
+            "q {:.3} 0 0 {:.3} {:.3} {:.3} cm /Pic{k} Do Q",
+            b.0 - a.0,
+            b.1 - a.1,
+            a.0,
+            a.1
+        );
+        self.pictures.push(Placed {
+            image,
+            min,
+            max,
+            inline: true,
+        });
     }
 
     /// A closed outline filled with the paper's white and no outline, hiding what was drawn
@@ -1276,11 +1312,13 @@ mod tests {
                         image: Arc::clone(&logo),
                         min: (0.0, 0.0),
                         max: (10.0, 10.0),
+                        inline: false,
                     },
                     Placed {
                         image: Arc::clone(&logo),
                         min: (20.0, 0.0),
                         max: (30.0, 10.0),
+                        inline: false,
                     },
                 ],
                 ..Drawn::default()

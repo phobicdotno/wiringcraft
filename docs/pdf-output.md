@@ -192,8 +192,9 @@ Bookmarks, layer names and the document title can hold any character.
 Revision letters stay Latin-1 only: Cyrillic and Greek print, but their `А`, `В`, `Е`, `Ο` read
 like Latin letters (see `check`).
 
-Pictures are embedded: a page's underlay with its page, and the logo once, however many
-sheets show it.
+Pictures are embedded: a page's underlay with its page, and the logo and each picture placed
+among a page's drawings once, however many sheets show them. A placed picture is drawn in its
+place among the drawings, so a drawing after it covers it.
 
 ## Revision clouds and the revision table
 

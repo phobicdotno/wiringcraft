@@ -911,7 +911,10 @@ fn shapes(
 fn finite_points(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
-        Shape::Line { a, b } | Shape::Rect { min: a, max: b } | Shape::Dimension { a, b, .. } => pt(a) && pt(b),
+        Shape::Line { a, b }
+        | Shape::Rect { min: a, max: b }
+        | Shape::Picture { min: a, max: b, .. }
+        | Shape::Dimension { a, b, .. } => pt(a) && pt(b),
         Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, .. } | Shape::Arc { center, .. } => pt(center),
         Shape::Text { at, .. } => pt(at),
@@ -922,7 +925,7 @@ fn finite_points(s: &Shape) -> bool {
 fn finite_shape(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
-        Shape::Line { a, b } | Shape::Rect { min: a, max: b } => pt(a) && pt(b),
+        Shape::Line { a, b } | Shape::Rect { min: a, max: b } | Shape::Picture { min: a, max: b, .. } => pt(a) && pt(b),
         Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
         Shape::Circle { center, radius, .. } => pt(center) && radius.is_finite(),
         Shape::Arc {

@@ -23,6 +23,9 @@ pub fn capital(s: &str) -> String {
     out
 }
 
+/// How long a picture that could not be loaded waits before the canvas tries its file again.
+pub(crate) const PICTURE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The library source a part made in the Library manager is pinned to: no library has it, so
 /// the project's copy is the part (a library update leaves it alone).
 pub const OWN_PART_SOURCE: &str = "project";
@@ -683,6 +686,9 @@ pub struct Open {
     /// Why a picture in `underlays` has no texture, by file: missing, unreadable, outside the
     /// project, or not a picture.
     pub picture_problems: BTreeMap<String, String>,
+    /// When each picture in `underlays` last failed to load, so a file added or fixed later is
+    /// tried again after [`PICTURE_RETRY`] instead of staying blank until the project is reopened.
+    pub(crate) picture_failed_at: BTreeMap<String, std::time::Instant>,
     /// The terminal numbering before the change in progress (taken at its checkpoint), so
     /// jumpers can follow their terminals once it is done.
     pub(crate) terminals_before: Option<wc_core::project::TerminalNumbers>,
@@ -849,6 +855,7 @@ impl Open {
             branch: wc_vcs::Git::new(dir).current_branch().unwrap_or_default(),
             underlays: BTreeMap::new(),
             picture_problems: BTreeMap::new(),
+            picture_failed_at: BTreeMap::new(),
             terminals_before: None,
             drag_offset: Point::new(0.0, 0.0),
             held_by_others: BTreeMap::new(),
@@ -906,7 +913,15 @@ impl Open {
     /// [`Open::picture_problems`].
     pub fn picture_texture(&mut self, ctx: &egui::Context, file: &str) -> Option<egui::TextureHandle> {
         if let Some(t) = self.underlays.get(file) {
-            return t.clone();
+            // A picture that failed is tried again now and then; one that loaded stays cached.
+            let retry = t.is_none()
+                && self
+                    .picture_failed_at
+                    .get(file)
+                    .is_none_or(|at| at.elapsed() >= PICTURE_RETRY);
+            if !retry {
+                return t.clone();
+            }
         }
         let max_side = ctx.input(|i| i.max_texture_side).max(1) as u32;
         let img = match wc_pdf::read_picture(&self.dir, file) {
@@ -917,6 +932,7 @@ impl Open {
         let tex = match img {
             Ok(img) => {
                 self.picture_problems.remove(file);
+                self.picture_failed_at.remove(file);
                 let img = if img.width() > max_side || img.height() > max_side {
                     img.resize(max_side, max_side, image::imageops::FilterType::Triangle)
                 } else {
@@ -929,6 +945,8 @@ impl Open {
             }
             Err(why) => {
                 self.picture_problems.insert(file.to_owned(), why);
+                self.picture_failed_at
+                    .insert(file.to_owned(), std::time::Instant::now());
                 None
             }
         };
@@ -2599,6 +2617,7 @@ impl Open {
         // An import can write a picture over a file shown before (a PDF scan at the same page).
         self.underlays.clear();
         self.picture_problems.clear();
+        self.picture_failed_at.clear();
         if changed {
             self.forget_terminal_change();
             self.checkpoint();
@@ -11062,6 +11081,25 @@ pub(crate) mod tests {
         assert!(o.picture_problems["pictures/bad.png"].starts_with("not a picture"));
         assert!(o.picture_texture(&ctx, "../x.png").is_none());
         assert!(o.picture_problems["../x.png"].contains("not inside the project"));
+    }
+
+    #[test]
+    fn a_picture_added_after_a_failed_load_is_shown_after_the_retry_wait() {
+        let (_tmp, mut o) = project();
+        let ctx = egui::Context::default();
+        assert!(o.picture_texture(&ctx, "pictures/late.png").is_none());
+        std::fs::create_dir_all(o.dir.join("pictures")).unwrap();
+        image::RgbImage::from_pixel(2, 2, image::Rgb([9, 9, 9]))
+            .save(o.dir.join("pictures/late.png"))
+            .unwrap();
+        // Within the wait the failure stays cached.
+        assert!(o.picture_texture(&ctx, "pictures/late.png").is_none());
+        // Once the wait is over the file is read again.
+        let past = std::time::Instant::now().checked_sub(PICTURE_RETRY).unwrap();
+        o.picture_failed_at.insert("pictures/late.png".into(), past);
+        assert!(o.picture_texture(&ctx, "pictures/late.png").is_some());
+        assert!(!o.picture_problems.contains_key("pictures/late.png"));
+        assert!(!o.picture_failed_at.contains_key("pictures/late.png"));
     }
 
     #[test]

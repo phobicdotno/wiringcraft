@@ -421,6 +421,14 @@ pub fn graphic_hit(g: &Shape, at: Point, tol: f64) -> bool {
             near_path(&pts) || inside_outline(at, points)
         }
         Shape::Rect { min, max } => near_path(&[*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y), *min]),
+        // A picture is hit anywhere on it, as it covers its rectangle.
+        Shape::Picture { min, max, .. } => {
+            let (lo, hi) = (
+                Point::new(min.x.min(max.x), min.y.min(max.y)),
+                Point::new(min.x.max(max.x), min.y.max(max.y)),
+            );
+            at.x >= lo.x - tol && at.x <= hi.x + tol && at.y >= lo.y - tol && at.y <= hi.y + tol
+        }
         Shape::Circle { center, radius, filled } => {
             let d = at.distance(*center);
             if *filled {
@@ -1339,6 +1347,35 @@ mod tests {
         assert!(graphic_hit(&mask, Point::new(10.0, 10.0), 1.0), "inside");
         assert!(!graphic_hit(&mask, Point::new(30.0, 10.0), 1.0), "outside");
         assert!(graphic_hit(&mask, Point::new(-0.5, 10.0), 1.0), "near the closing edge");
+    }
+
+    /// A placed picture (#2091) is hit anywhere on it, and is moved and deleted like the other
+    /// drawings.
+    #[test]
+    fn a_placed_picture_is_hit_moved_and_deleted() {
+        let pic = Shape::Picture {
+            min: Point::new(10.0, 10.0),
+            max: Point::new(50.0, 40.0),
+            file: "pictures/photo.png".into(),
+        };
+        assert!(graphic_hit(&pic, Point::new(30.0, 25.0), 1.0), "inside");
+        assert!(graphic_hit(&pic, Point::new(9.5, 25.0), 1.0), "near its edge");
+        assert!(!graphic_hit(&pic, Point::new(60.0, 25.0), 1.0), "outside");
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let sel = o.add_graphic(page, pic).unwrap();
+        o.move_by(page, std::slice::from_ref(&sel), Point::new(5.0, -5.0));
+        assert_eq!(
+            o.project.pages[page].graphics.last(),
+            Some(&Shape::Picture {
+                min: Point::new(15.0, 5.0),
+                max: Point::new(55.0, 35.0),
+                file: "pictures/photo.png".into(),
+            })
+        );
+        let n = o.project.pages[page].graphics.len();
+        o.delete_many(page, &[sel]);
+        assert_eq!(o.project.pages[page].graphics.len(), n - 1);
     }
 
     fn setup() -> (tempfile::TempDir, Open, usize, String, String) {
