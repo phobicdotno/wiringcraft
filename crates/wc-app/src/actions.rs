@@ -104,6 +104,12 @@ pub enum Action {
     EditSymbol,
     ImportSymbols,
     ExportPdf,
+    /// File > Print: the chosen pages to the printer (#2075).
+    Print,
+    /// File > Page setup: the sheet, its turn and the scale prints use.
+    PageSetup,
+    /// File > Print setup: the printer prints go to.
+    PrintSetup,
     ExportDrawings,
     ExportAml,
     ExportWagoMarking,
@@ -279,6 +285,9 @@ impl Action {
         Action::EditSymbol,
         Action::ImportSymbols,
         Action::ExportPdf,
+        Action::Print,
+        Action::PageSetup,
+        Action::PrintSetup,
         Action::ExportDrawings,
         Action::ExportAml,
         Action::ExportWagoMarking,
@@ -766,7 +775,25 @@ impl Action {
                 Icon::Library,
                 "",
             ),
-            Action::ExportPdf => i("PDF", "Export all pages and the reports to PDF", Icon::Pdf, "Ctrl+P"),
+            Action::ExportPdf => i(
+                "PDF",
+                "Export all pages and the reports to PDF",
+                Icon::Pdf,
+                "Ctrl+Shift+P",
+            ),
+            Action::Print => i(
+                "Print",
+                "Print all pages and the reports, or the page shown, on the printer chosen in Print setup",
+                Icon::Pdf,
+                "Ctrl+P",
+            ),
+            Action::PageSetup => i(
+                "Page setup",
+                "Choose the sheet prints go on, which way it is turned, and fit or scale",
+                Icon::Properties,
+                "",
+            ),
+            Action::PrintSetup => i("Print setup", "Choose the printer prints go to", Icon::Properties, ""),
             Action::ExportAml => i(
                 "AutomationML",
                 "Export devices, part data and connections as AutomationML for other engineering tools",
@@ -1097,6 +1124,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::ExportWagoConfigurator,
                 ],
             ),
+            ("Print", &[Action::Print, Action::PageSetup, Action::PrintSetup]),
             ("Settings", &[Action::ProjectProps, Action::Translations]),
             ("Exit", &[Action::Exit]),
         ],

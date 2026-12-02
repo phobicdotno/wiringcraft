@@ -26,7 +26,7 @@ pub use picture::{Pictures, read_picture, read_pictures};
 pub use vector::{
     PageDrawing, Picture, dxf, dxf_warnings, page_drawings, page_file_stem, page_lines, panel_file_stem, svg,
 };
-pub use writer::{Layer, Prim, Stroke, text_width_mm};
+pub use writer::{Layer, Paper, Prim, Stroke, text_width_mm};
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -59,6 +59,9 @@ pub struct Options {
     /// PLC cards drawn after the panel layouts, one card per sheet (more for a long card),
     /// with a terminal per channel and the point drawn there (#437).
     pub plc_cards: Vec<wc_report::PlcCardSheet>,
+    /// The sheet every page is printed on (File > Page setup, #2075); `None` keeps each
+    /// page's own size, as an export does.
+    pub paper: Option<Paper>,
 }
 
 /// The footprint drawings of `parts` by part id, for [`Options::footprints`].
@@ -84,6 +87,7 @@ impl Default for Options {
             cables: BTreeMap::new(),
             heat: BTreeMap::new(),
             plc_cards: Vec::new(),
+            paper: None,
         }
     }
 }
@@ -241,6 +245,7 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
     let field = |k: &str| project.meta.title_block.get(k).map_or("", String::as_str);
     doc.set_info("Author", field("drawn_by"));
     doc.set_info("Subject", field("description"));
+    doc.set_paper(options.paper);
     let mut sheet = 0;
     let mut report_no = 0;
     // `on` is the report page the sheets stand for: they take its number, title and fields.

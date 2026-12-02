@@ -65,6 +65,10 @@ pub struct Prefs {
     /// The panel layout kept with View > Save panel layout, for Restore panel layout.
     #[serde(deserialize_with = "crate::dock::saved_layout")]
     pub saved_layout: Option<crate::dock::PanelLayout>,
+    /// File > Page setup: the sheet prints go on (#2075).
+    pub page_setup: crate::print::PageSetup,
+    /// File > Print setup: the printer prints go to (#2075).
+    pub print_setup: crate::print::PrintSetup,
 }
 
 /// The main window as it was left, so the app opens again the way it was closed.
@@ -139,6 +143,8 @@ impl Default for Prefs {
             window: Window::default(),
             dock: crate::dock::Dock::default(),
             saved_layout: None,
+            page_setup: crate::print::PageSetup::default(),
+            print_setup: crate::print::PrintSetup::default(),
         }
     }
 }
