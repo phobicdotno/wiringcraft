@@ -1637,6 +1637,7 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                 Shape::Polyline { .. } => "Polyline",
                 Shape::Mask { .. } => "Mask",
                 Shape::Rect { .. } => "Rectangle",
+                Shape::Picture { .. } => "Picture",
                 Shape::Circle { .. } => "Circle",
                 Shape::Arc { .. } => "Arc",
                 Shape::Text { .. } => "Text",
@@ -1687,7 +1688,20 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                         ui.label("Drawing");
                         ui.label(kind);
                         ui.end_row();
-                        if let Shape::Text { at, .. } = &g {
+                        if let Shape::Picture { min, max, file } = &g {
+                            ui.label("File");
+                            ui.label(file);
+                            ui.end_row();
+                            ui.label("Size");
+                            ui.label(format!(
+                                "{:.1} × {:.1} mm at {:.1}, {:.1}",
+                                (max.x - min.x).abs(),
+                                (max.y - min.y).abs(),
+                                min.x.min(max.x),
+                                min.y.min(max.y)
+                            ));
+                            ui.end_row();
+                        } else if let Shape::Text { at, .. } = &g {
                             ui.label("Text");
                             let r = ui.text_edit_singleline(&mut ps.text);
                             ui.end_row();

@@ -169,6 +169,17 @@ fn drawings(
                 }
             }
             pictures.extend(logo_pictures(page));
+            let placed = page
+                .graphics
+                .iter()
+                .filter(|g| matches!(g, wc_core::geom::Shape::Picture { .. }))
+                .count();
+            if placed > 0 {
+                report.warnings.push(format!(
+                    "page {}: {placed} placed picture(s) left out: only the PDF export shows them",
+                    page.number
+                ));
+            }
             PageDrawing {
                 id: page.id.clone(),
                 number: page.number.clone(),

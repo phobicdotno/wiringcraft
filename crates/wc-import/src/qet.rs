@@ -73,7 +73,7 @@ fn finite(s: &Shape) -> bool {
     match s {
         Shape::Line { a, b } => p(a) && p(b),
         Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(p),
-        Shape::Rect { min, max } => p(min) && p(max),
+        Shape::Rect { min, max } | Shape::Picture { min, max, .. } => p(min) && p(max),
         Shape::Circle { center, radius, .. } => p(center) && radius.is_finite(),
         Shape::Arc {
             center,

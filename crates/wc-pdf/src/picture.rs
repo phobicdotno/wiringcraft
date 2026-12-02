@@ -12,7 +12,8 @@ use crate::writer::PageImage;
 /// Largest picture embedded, in pixels; bigger ones are skipped with a warning.
 const MAX_PIXELS: u64 = 200_000_000;
 
-/// Every picture the project uses, by file: the pages' underlays and the project logo. Files
+/// Every picture the project uses, by file: the pages' underlays, their picture graphics and
+/// the project logo. Files
 /// that are missing are left out (the export then says so); files that cannot be read, or that
 /// lead out of the project folder through a link, are listed with the reason instead.
 pub fn read_pictures(dir: &Path, project: &Project) -> Pictures {
@@ -21,9 +22,13 @@ pub fn read_pictures(dir: &Path, project: &Project) -> Pictures {
         .iter()
         .filter_map(|p| p.underlay.as_ref())
         .map(|u| u.file.as_str());
+    let graphics = project.pages.iter().flat_map(|p| &p.graphics).filter_map(|g| match g {
+        wc_core::geom::Shape::Picture { file, .. } => Some(file.as_str()),
+        _ => None,
+    });
     let logo = project.meta.logo.as_ref().map(|l| l.file.as_str());
     let mut out = Pictures::default();
-    for f in underlays.chain(logo) {
+    for f in underlays.chain(graphics).chain(logo) {
         if out.files.contains_key(f) || out.unreadable.contains_key(f) {
             continue;
         }

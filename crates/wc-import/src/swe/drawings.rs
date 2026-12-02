@@ -282,6 +282,11 @@ fn rounded(sh: &Shape) -> Option<Shape> {
             min: p(min),
             max: p(max),
         },
+        Shape::Picture { min, max, file } => Shape::Picture {
+            min: p(min),
+            max: p(max),
+            file: file.clone(),
+        },
         Shape::Circle { center, radius, filled } => Shape::Circle {
             center: p(center),
             radius: round(*radius),
