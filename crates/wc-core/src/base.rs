@@ -93,6 +93,7 @@ fn build(base: &Path, dir: &Path, skipped: &[&str], prepare: impl FnOnce(&mut Pr
     let mut project = store::load(base)?;
     prepare(&mut project);
     keep_libraries(&mut project, &base_full)?;
+    skipped_libraries(&project, skipped)?;
 
     let parent = target
         .parent()
@@ -184,6 +185,28 @@ fn keep_libraries(project: &mut Project, base: &Path) -> Result<()> {
                 lib.location = parts.join("/");
             }
             Ok(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a folder library kept in one of the top folders `skipped`: the copy would leave it
+/// out and still name it, so the new project would miss it.
+fn skipped_libraries(project: &Project, skipped: &[&str]) -> Result<()> {
+    for lib in &project.meta.libraries {
+        if lib.kind != "folder" || Path::new(&lib.location).is_absolute() {
+            continue;
+        }
+        let rel = lexical(written_parts(&lib.location));
+        let top = rel
+            .components()
+            .next()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned());
+        if let Some(top) = top.filter(|t| skipped.contains(&t.as_str())) {
+            return Err(Error::Invalid(format!(
+                "the library \"{}\" is kept in {}, in the folder {top}/ that is left out; move the library out of it first",
+                lib.name, lib.location
+            )));
         }
     }
     Ok(())
@@ -439,6 +462,37 @@ mod tests {
         let err = create_template(&b, &template).unwrap_err();
         assert!(err.to_string().contains("not empty"), "{err}");
         assert_eq!(store::load(&template).unwrap(), read);
+    }
+
+    /// A folder library kept in `export/` would be left out of a template that still names it:
+    /// the template is refused and nothing is made; a library elsewhere in the project is kept.
+    #[test]
+    fn a_template_refuses_a_library_kept_in_the_exports() {
+        use crate::project::LibrarySource;
+        let tmp = tempfile::tempdir().unwrap();
+        let (b, template) = (tmp.path().join("base"), tmp.path().join("templates/ACME"));
+        base(&b);
+        fs::create_dir_all(b.join(EXPORT_DIR).join("parts")).unwrap();
+        fs::create_dir_all(b.join("parts")).unwrap();
+        let mut p = store::load(&b).unwrap();
+        let source = |location: &str| LibrarySource {
+            name: "parts".into(),
+            kind: "folder".into(),
+            location: location.into(),
+            reference: None,
+        };
+        for location in ["export/parts", "./export/parts", "parts/../export/parts"] {
+            p.meta.libraries = vec![source(location)];
+            store::save(&b, &p).unwrap();
+            let err = create_template(&b, &template).unwrap_err();
+            assert!(err.to_string().contains("left out"), "{location}: {err}");
+            assert!(!template.exists(), "{location}: nothing is made");
+        }
+        p.meta.libraries = vec![source("parts")];
+        store::save(&b, &p).unwrap();
+        let made = create_template(&b, &template).unwrap();
+        assert_eq!(made.meta.libraries[0].location, "parts");
+        assert!(template.join("parts").is_dir());
     }
 
     #[test]

@@ -200,19 +200,29 @@ thread_local! {
 }
 
 /// The saved templates by name (their folder's name), with their folders, in name order: the
-/// folders in [`templates_dir`] that hold a project.
-pub fn templates() -> Vec<(String, PathBuf)> {
-    let Some(dir) = templates_dir() else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Vec::new();
+/// folders in [`templates_dir`] that hold a project. No templates folder yet is no templates;
+/// a folder that cannot be read says why.
+pub fn templates() -> Result<Vec<(String, PathBuf)>, String> {
+    let Some(dir) = templates_dir() else {
+        return Ok(Vec::new());
     };
-    let mut found: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .filter(|e| e.path().join(wc_core::store::PROJECT_FILE).is_file())
-        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
-        .collect();
-    found.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
-    found
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("The templates in {} cannot be read: {e}", dir.display())),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let e = entry.map_err(|e| format!("The templates in {} cannot be read: {e}", dir.display()))?;
+        if !e.path().join(wc_core::store::PROJECT_FILE).is_file() {
+            continue;
+        }
+        if let Ok(name) = e.file_name().into_string() {
+            found.push((name, e.path()));
+        }
+    }
+    found.sort_by(|a: &(String, PathBuf), b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
+    Ok(found)
 }
 
 /// The folder a template named `name` goes in, in `templates`: the name must be usable as a
@@ -232,11 +242,18 @@ pub fn template_dir_for(templates: &Path, name: &str) -> Result<PathBuf, String>
             "\"{name}\" cannot be a folder name: leave out / \\ : * ? \" < > | and a dot at the start or end."
         ));
     }
-    let taken = std::fs::read_dir(templates)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase());
+    let cannot_read = |e: std::io::Error| format!("The templates in {} cannot be read: {e}", templates.display());
+    let mut taken = false;
+    match std::fs::read_dir(templates) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(cannot_read(e)),
+        Ok(entries) => {
+            for entry in entries {
+                let e = entry.map_err(cannot_read)?;
+                taken |= e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase();
+            }
+        }
+    }
     if taken {
         return Err(format!(
             "A template named \"{name}\" is there already; pick another name."

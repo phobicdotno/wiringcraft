@@ -1580,8 +1580,14 @@ impl App {
         if self.assistant.command_running() {
             return Err(App::TEMPLATE_WAITS.into());
         }
-        // The template is made from the project folder: changes not saved yet would be missing.
-        if open.dirty {
+        // An archive started while the dialog was open: the dialog's Save does not pass the
+        // check the menu action has.
+        if self.zipping.is_some() {
+            return Err(ZIP_RUNNING.into());
+        }
+        // The template is made from the project folder: changes not saved yet would be missing,
+        // and so would a black-box draft not applied yet.
+        if self.unsaved() {
             return Err("The project has unsaved changes: save it first, then save it as a template.".into());
         }
         let templates = prefs::templates_dir().ok_or("There is no settings folder to keep templates in.")?;
@@ -4594,7 +4600,15 @@ impl App {
                             });
                             ui.end_row();
                             // The templates kept with Save as template, by name.
-                            let templates = prefs::templates();
+                            let templates = match prefs::templates() {
+                                Ok(t) => t,
+                                Err(e) => {
+                                    ui.label("Templates");
+                                    ui.label(RichText::new(e).color(theme::Theme::of(ui.ctx()).error));
+                                    ui.end_row();
+                                    Vec::new()
+                                }
+                            };
                             if !templates.is_empty() {
                                 ui.label("Templates");
                                 let shown = templates
@@ -12125,7 +12139,7 @@ mod nudge_tests {
         for bad in ["", "a/b", "..", "x:"] {
             assert!(app.save_template(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(prefs::templates(), [("Standard".to_owned(), kept.clone())]);
+        assert_eq!(prefs::templates().unwrap(), [("Standard".to_owned(), kept.clone())]);
 
         // New project shows the template by name, and picking it makes it the base project.
         theme::install_fonts(&ctx);
@@ -12179,6 +12193,48 @@ mod nudge_tests {
             std::fs::canonicalize(&new).unwrap(),
             "the new project is open"
         );
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = None);
+    }
+
+    /// The Save button of an open Save as template dialog refuses what the menu action refuses:
+    /// an archive started meanwhile, and a black-box form change not applied yet (which leaves
+    /// the project itself unchanged). Once the change is saved, the template is made with it.
+    #[test]
+    fn save_as_template_refuses_a_running_archive_and_a_black_box_draft() {
+        let (tmp, mut app, _ctx, id) = black_box_draft_app();
+        let templates = tmp.path().join("settings").join("templates");
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = Some(templates.clone()));
+        let e = app.save_template("Boxes").unwrap_err();
+        assert!(e.contains("unsaved changes"), "{e}");
+        assert!(!templates.exists(), "nothing is made");
+
+        let (_tx, done) = std::sync::mpsc::channel();
+        app.zipping = Some(Zipping {
+            work: ZipWork::Archive {
+                file: tmp.path().join("Plant.zip"),
+                note: String::new(),
+                unsaved: false,
+            },
+            done,
+            cancel: Default::default(),
+        });
+        assert_eq!(app.save_template("Boxes").unwrap_err(), ZIP_RUNNING);
+        app.zipping = None;
+
+        app.run(Action::Save);
+        assert!(!app.unsaved(), "the form's change is applied and saved");
+        app.save_template("Boxes").unwrap();
+        let page = app.ed.page;
+        assert_eq!(box_points_on_disk(&templates.join("Boxes"), page, &id), ["A"]);
+
+        // A templates folder that cannot be read says so, in the list and when saving.
+        let not_a_folder = tmp.path().join("not-a-folder");
+        std::fs::write(&not_a_folder, b"").unwrap();
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = Some(not_a_folder));
+        let e = prefs::templates().unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
+        let e = app.save_template("Other").unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
         prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = None);
     }
 
