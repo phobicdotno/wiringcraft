@@ -18,7 +18,8 @@ while a text field has the keyboard, so typing an S in a field does not start th
 | Ctrl+Shift+S | Save as: copy the project to a new folder and go on in the copy |
 | Ctrl+W | Close the project and show the start screen (asks first about unsaved changes) |
 | Ctrl+Q | Exit WiringCraft, as the window's close button does (asks first about unsaved changes) |
-| Ctrl+P | Export all pages and the reports to PDF |
+| Ctrl+P | Print all pages and the reports, or the page shown (File > Print) |
+| Ctrl+Shift+P | Export all pages and the reports to PDF |
 | Ctrl+K | Commit: record a version |
 | Ctrl+E | Check the project |
 | Ctrl+R | Reports |
