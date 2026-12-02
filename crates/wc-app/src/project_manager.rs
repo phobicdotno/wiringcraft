@@ -347,6 +347,8 @@ pub enum Outcome {
     Duplicate(PathBuf, String),
     /// Move this project folder to the recycle bin; the name has been confirmed (see [`delete`]).
     Delete(PathBuf),
+    /// Show the Project properties form for the project in this folder, without opening it.
+    Properties(PathBuf),
     Close,
 }
 
@@ -701,6 +703,16 @@ impl ProjectManager {
                 *out = Outcome::Forget(r.dir.clone());
             }
             let can_act = chosen.as_ref().is_some_and(|r| r.problem.is_none());
+            if ui
+                .add_enabled(can_act, egui::Button::new("Properties…"))
+                .on_hover_text(
+                    "Edit the selected project's name, title-block fields, locations and revisions without opening it",
+                )
+                .clicked()
+                && let Some(r) = &chosen
+            {
+                *out = Outcome::Properties(r.dir.clone());
+            }
             if ui
                 .add_enabled(can_act, egui::Button::new("Duplicate…"))
                 .on_hover_text("Copy the selected project, its history included, under a new name next to it")

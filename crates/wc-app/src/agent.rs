@@ -3852,6 +3852,10 @@ impl App {
                 "{name} was not run: an import is running in the app; wait until it is done."
             )));
         }
+        // So is it while Archive project or Unarchive runs (#2093).
+        if self.zipping.is_some() && !READ_TOOLS.contains(&name) {
+            return Started::Done(Err(format!("{name} was not run: {}", crate::ZIP_RUNNING)));
+        }
         // While the person is asked whether to save the open project's unsaved changes, a
         // change would land in what they are answering about: only the reading tools run.
         if matches!(self.dialog, Some(Dialog::Unsaved(_))) && !READ_TOOLS.contains(&name) {
@@ -4503,6 +4507,8 @@ mod tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            zipping: None,
+            unarchived: None,
             after_typed: Vec::new(),
             closing: crate::Closing::No,
             title: String::new(),
@@ -5091,6 +5097,30 @@ mod tests {
 
         // Edits work again.
         a.run(Action::AddPage);
+        assert_eq!(a.open.as_ref().unwrap().project.pages.len(), pages + 1);
+    }
+
+    /// While Archive project or Unarchive runs (#2093) the writing tools wait and change
+    /// nothing, the reading tools run, and writing works again once it ends.
+    #[test]
+    fn writing_tools_wait_while_an_archive_runs() {
+        let (tmp, mut a) = app(vec![]);
+        let pages = a.open.as_ref().unwrap().project.pages.len();
+        let (tx, done) = std::sync::mpsc::channel();
+        let work = crate::ZipWork::Archive {
+            file: tmp.path().join("Plant.zip"),
+            note: String::new(),
+            unsaved: false,
+        };
+        a.zipping = Some(crate::Zipping { work, done });
+        let refused = a.agent_start("add_page", &json!({}));
+        assert!(matches!(&refused, Started::Done(Err(e)) if e.contains(crate::ZIP_RUNNING)));
+        assert_eq!(a.open.as_ref().unwrap().project.pages.len(), pages);
+        assert!(matches!(a.agent_start("get_state", &json!({})), Started::Done(Ok(_))));
+        tx.send(crate::ZipDone::Archived(Err("stopped".into()))).unwrap();
+        a.poll_zip(&egui::Context::default());
+        assert!(a.zipping.is_none());
+        assert!(matches!(a.agent_start("add_page", &json!({})), Started::Done(Ok(_))));
         assert_eq!(a.open.as_ref().unwrap().project.pages.len(), pages + 1);
     }
 
