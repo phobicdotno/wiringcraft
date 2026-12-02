@@ -799,26 +799,25 @@ fn shapes(
                             // A page picture stays upright: a turned or slanted one is placed over
                             // the rectangle around it, and said. Its corners alone do not tell a
                             // quarter or half turn (or a mirrored one) from an upright picture, so
-                            // its sides must also run the way the drawing's own x and y run.
+                            // its sides, once placed (a turned or mirrored block included), must also run the
+                            // page's way: the width to the right, the height up (page y runs down).
                             let boxed = c.iter().all(|p| {
                                 ((p.x - min.x).abs() < 1e-6 || (p.x - max.x).abs() < 1e-6)
                                     && ((p.y - min.y).abs() < 1e-6 || (p.y - max.y).abs() < 1e-6)
                             });
-                            let (ix, iy) = (e.f(10), e.f(20));
-                            let o = q(ix, iy);
-                            let along = |side: Option<&Point>, to: Point| {
-                                let Some(side) = side else {
+                            let along = |side: Option<&Point>, way: (f64, f64)| {
+                                let (Some(o), Some(side)) = (c.first(), side) else {
                                     return true;
                                 };
-                                let (a, b) = ((side.x - o.x, side.y - o.y), (to.x - o.x, to.y - o.y));
-                                let (la, lb) = (a.0.hypot(a.1), b.0.hypot(b.1));
+                                let a = (side.x - o.x, side.y - o.y);
+                                let la = a.0.hypot(a.1);
                                 // A side of no length (or a place too far out to tell) has no way.
-                                if !(la > 0.0 && lb > 0.0 && la.is_finite() && lb.is_finite()) {
+                                if !(la > 0.0 && la.is_finite()) {
                                     return true;
                                 }
-                                a.0 * b.0 + a.1 * b.1 > 0.0 && (a.0 * b.1 - a.1 * b.0).abs() <= 1e-6 * la * lb
+                                a.0 * way.0 + a.1 * way.1 > 0.0 && (a.0 * way.1 - a.1 * way.0).abs() <= 1e-6 * la
                             };
-                            let upright = boxed && along(c.get(1), q(ix + 1.0, iy)) && along(c.get(3), q(ix, iy + 1.0));
+                            let upright = boxed && along(c.get(1), (1.0, 0.0)) && along(c.get(3), (0.0, -1.0));
                             if !upright {
                                 *skipped.entry(IMAGE_TURNED.to_owned()).or_default() += 1;
                             }
@@ -5012,6 +5011,32 @@ mod tests {
     /// A DXF with an OBJECTS section holding image definitions after the entities.
     fn dxf_with_images(entities: &str, objects: &str) -> String {
         format!("0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n")
+    }
+
+    /// An upright IMAGE inside a block placed at a quarter turn is turned on the page, and said;
+    /// the same block placed unturned says nothing.
+    #[test]
+    fn an_image_in_a_turned_block_is_said() -> Result<()> {
+        let blocks = "0\nBLOCK\n2\nB\n10\n0\n20\n0\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n20\n23\n10\n340\n2A\n0\nENDBLK\n";
+        let objects = "0\nDICTIONARY\n5\nC\n0\nIMAGEDEF\n5\n2A\n1\nlogo.png\n10\n20\n20\n10\n";
+        let file = |rot: &str| {
+            format!(
+                "0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+                 0\nINSERT\n2\nB\n10\n0\n20\n0\n50\n{rot}\n0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n"
+            )
+        };
+        let turned = |rot: &str| -> Result<bool> {
+            let out = page(&file(rot), 1.0, &BTreeSet::new())?;
+            assert!(
+                out.graphics.iter().any(|g| matches!(g, Shape::Picture { .. })),
+                "{out:?}"
+            );
+            Ok(out.warnings.iter().any(|w| w.contains("at an angle")))
+        };
+        assert!(turned("90")?);
+        assert!(!turned("0")?);
+        Ok(())
     }
 
     /// An IMAGE whose definition is in the file becomes a picture over its rectangle, named by
