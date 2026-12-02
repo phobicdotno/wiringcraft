@@ -612,8 +612,10 @@ pub fn dxf_warnings(page: &PageDrawing, name_texts: bool) -> Vec<String> {
 }
 
 /// A filled outline as DXF SOLID corners (10, 11, 12, 13 in that order; DXF draws them as
-/// 1, 2, 4, 3): one SOLID for 3 or 4 points, a fan of triangles from the first point for more.
-/// `None` when the outline is not convex (a fan would paint outside it): it stays an outline.
+/// 1, 2, 4, 3): one SOLID for 3 or 4 points, a fan of triangles from the first point for more
+/// when it is convex, and triangles cut off by ear clipping when it is a simple outline that is
+/// not convex (an L-shaped mask, #2083). `None` when the outline crosses or touches itself, or
+/// has more than [`MAX_EAR_POINTS`] points: it stays an outline.
 pub(crate) fn solid_triangles(points: &[(f64, f64)]) -> Option<Vec<[(f64, f64); 4]>> {
     let mut pts: Vec<(f64, f64)> = Vec::with_capacity(points.len());
     for &p in points {
@@ -635,18 +637,24 @@ pub(crate) fn solid_triangles(points: &[(f64, f64)]) -> Option<Vec<[(f64, f64); 
         .iter()
         .zip(pts.iter().cycle().skip(1))
         .zip(pts.iter().cycle().skip(2));
+    let mut convex = true;
     for ((a, b), c) in corners {
         let (ux, uy, vx, vy) = (b.0 - a.0, b.1 - a.1, c.0 - b.0, c.1 - b.1);
         let (cross, dot) = (ux * vy - uy * vx, ux * vx + uy * vy);
         if cross.abs() > 1e-9 {
             if sign * cross < 0.0 {
-                return None;
+                convex = false;
+                break;
             }
             sign = cross.signum();
         } else if dot < 0.0 {
-            return None;
+            convex = false;
+            break;
         }
         turn += cross.atan2(dot);
+    }
+    if !convex {
+        return ear_clip(&pts).map(|tris| tris.into_iter().map(|[a, b, c]| [a, b, c, c]).collect());
     }
     if sign == 0.0 || turn.abs() > std::f64::consts::TAU + 1e-6 {
         return None;
@@ -661,6 +669,99 @@ pub(crate) fn solid_triangles(points: &[(f64, f64)]) -> Option<Vec<[(f64, f64); 
             .collect(),
         [] => return None,
     })
+}
+
+/// The most points an outline that is not convex may have to be cut into DXF triangles; a
+/// larger one stays an outline. The simplicity check and the ear search are quadratic, so this
+/// keeps an export of a large hatch quick.
+pub(crate) const MAX_EAR_POINTS: usize = 512;
+
+/// Twice the signed area of triangle `a b c` (positive when it turns left).
+fn cross3(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+/// Whether segments `a b` and `c d` meet (crossing, touching or overlapping).
+fn segments_meet(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
+    let (d1, d2, d3, d4) = (cross3(c, d, a), cross3(c, d, b), cross3(a, b, c), cross3(a, b, d));
+    let on = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        r.0 >= p.0.min(q.0) && r.0 <= p.0.max(q.0) && r.1 >= p.1.min(q.1) && r.1 <= p.1.max(q.1)
+    };
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
+        return true;
+    }
+    (d1 == 0.0 && on(c, d, a)) || (d2 == 0.0 && on(c, d, b)) || (d3 == 0.0 && on(a, b, c)) || (d4 == 0.0 && on(a, b, d))
+}
+
+/// Triangles covering the simple polygon `pts` (no repeated closing point), by ear clipping.
+/// `None` when it has more than [`MAX_EAR_POINTS`] points, no area, or edges that meet other
+/// than at their shared corners (a fill of a crossing outline is not the union of its ears).
+fn ear_clip(pts: &[(f64, f64)]) -> Option<Vec<[(f64, f64); 3]>> {
+    let n = pts.len();
+    if !(3..=MAX_EAR_POINTS).contains(&n) {
+        return None;
+    }
+    let edge = |i: usize| Some((*pts.get(i)?, *pts.get((i + 1) % n)?));
+    for i in 0..n {
+        let (a, b) = edge(i)?;
+        for j in i + 1..n {
+            // Neighbouring edges share a corner; that is not a crossing.
+            if j == i + 1 || (i == 0 && j == n - 1) {
+                continue;
+            }
+            let (c, d) = edge(j)?;
+            if segments_meet(a, b, c, d) {
+                return None;
+            }
+        }
+    }
+    let area: f64 = (0..n)
+        .filter_map(|i| Some(cross3((0.0, 0.0), *pts.get(i)?, *pts.get((i + 1) % n)?)))
+        .sum();
+    if area.abs() < 1e-12 {
+        return None;
+    }
+    let turn = area.signum();
+    let mut ring: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    while ring.len() > 3 {
+        let m = ring.len();
+        let ear = (0..m).find(|&k| {
+            let at = |o: usize| ring.get((k + o) % m).and_then(|&i| pts.get(i)).copied();
+            let (Some(a), Some(b), Some(c)) = (at(m - 1), at(0), at(1)) else {
+                return false;
+            };
+            let t = cross3(a, b, c) * turn;
+            if t < 0.0 {
+                return false;
+            }
+            if t == 0.0 {
+                // A straight corner adds no triangle and can always be dropped.
+                return true;
+            }
+            // No other corner on or inside the triangle.
+            ring.iter().filter_map(|&i| pts.get(i).copied()).all(|p| {
+                p == a
+                    || p == b
+                    || p == c
+                    || !(cross3(a, b, p) * turn >= 0.0
+                        && cross3(b, c, p) * turn >= 0.0
+                        && cross3(c, a, p) * turn >= 0.0)
+            })
+        })?;
+        let at = |o: usize| ring.get((ear + o) % m).and_then(|&i| pts.get(i)).copied();
+        let (a, b, c) = (at(m - 1)?, at(0)?, at(1)?);
+        if cross3(a, b, c) != 0.0 {
+            out.push([a, b, c]);
+        }
+        ring.remove(ear);
+    }
+    let [a, b, c] = ring[..] else { return None };
+    let (a, b, c) = (*pts.get(a)?, *pts.get(b)?, *pts.get(c)?);
+    if cross3(a, b, c) != 0.0 {
+        out.push([a, b, c]);
+    }
+    Some(out)
 }
 
 /// Whether a stroke is drawn wider than the default 0.25 mm pen, so its DXF polyline carries

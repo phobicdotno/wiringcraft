@@ -604,7 +604,7 @@ fn dxf_fills_junction_dots_and_filled_shapes() {
 }
 
 #[test]
-fn filled_outlines_become_dxf_solids_when_convex() {
+fn filled_outlines_become_dxf_solids_unless_they_cross_themselves() {
     let Some(quad) = crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0), (0.0, 0.0)])
     else {
         unreachable!("a rectangle is convex")
@@ -615,8 +615,28 @@ fn filled_outlines_become_dxf_solids_when_convex() {
         unreachable!("a pentagon is convex")
     };
     assert_eq!(fan.len(), 3);
-    // An arrow with a notch is not convex: it stays an outline.
-    assert!(crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)]).is_none());
+    // An arrow with a notch is not convex: it is cut into two triangles that cover it and
+    // nothing else (#2083).
+    let Some(notched) = crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)]) else {
+        unreachable!("a simple outline is cut into triangles")
+    };
+    assert_eq!(notched.len(), 2, "{notched:?}");
+    let area: f64 = notched
+        .iter()
+        .map(|[a, b, c, _]| ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0)
+        .sum();
+    assert!((area - 6.0).abs() < 1e-9, "the arrow's area: {area}");
+    // An outline that crosses itself (a bow tie) stays an outline.
+    assert!(crate::vector::solid_triangles(&[(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)]).is_none());
+    // So does one with more points than the ear clipping takes.
+    let many: Vec<(f64, f64)> = (0..=crate::vector::MAX_EAR_POINTS)
+        .map(|k| {
+            let t = k as f64 / (crate::vector::MAX_EAR_POINTS + 1) as f64 * std::f64::consts::TAU;
+            let r = if k % 2 == 0 { 10.0 } else { 5.0 };
+            (r * t.cos(), r * t.sin())
+        })
+        .collect();
+    assert!(crate::vector::solid_triangles(&many).is_none());
     // A rectangle with a segment drawn back over itself turns half a turn each way at the
     // reversals: a fan would paint outside it, so it stays an outline.
     assert!(
@@ -626,16 +646,16 @@ fn filled_outlines_become_dxf_solids_when_convex() {
 }
 
 #[test]
-fn dxf_keeps_a_filled_path_that_is_not_convex_as_a_closed_outline() {
-    // An open, filled notched arrow: PDF and SVG fill it as if closed, so the DXF outline is
-    // closed too (group 70 is 1), and there is no SOLID.
+fn dxf_keeps_a_filled_path_that_crosses_itself_as_a_closed_outline() {
+    // An open, filled bow tie: PDF and SVG fill it as if closed, so the DXF outline is closed
+    // too (group 70 is 1), and there is no SOLID.
     let page = PageDrawing {
         id: "a".into(),
         number: "1".into(),
         title: String::new(),
         size_mm: (100.0, 100.0),
         prims: vec![crate::writer::Prim::Path {
-            points: vec![(0.0, 0.0), (4.0, 2.0), (0.0, 4.0), (1.0, 2.0)],
+            points: vec![(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)],
             closed: false,
             filled: true,
             ink: crate::writer::Stroke {
@@ -2893,7 +2913,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{4e2d}", 556.0),
+        ("\u{1f600}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4330,7 +4350,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д中"),
+        writer::text_runs("→Д\u{1f600}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4471,19 +4491,231 @@ fn a_missing_symbol_is_warned_about_once_per_page_with_its_placements() {
 
 #[test]
 fn text_the_pdf_cannot_print_is_warned_about_once_per_sheet() {
-    // Neither Helvetica nor the embedded Inter has Chinese: it prints as '?', so say so (Latin-1,
-    // the euro and dashes print in Helvetica, Ω and Cyrillic in Inter, and an arrow prints as
-    // '>' on purpose).
+    // No embedded font prints an emoji (beyond the Basic Multilingual Plane): it prints as '?', so say so (Latin-1, the euro and dashes
+    // print in Helvetica, Ω and Cyrillic in Inter, Chinese in the CJK font when there is one, and
+    // an arrow prints as '>' on purpose).
     let mut project = Project::new("Demo");
     project.pages = vec![
-        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 中文 中"),
+        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 😀😁 😀"),
         Page::new("p2", "2", "Pumpe – Ålesund 200 € → B"),
     ];
     let (_, report) = export(&project, &BTreeMap::new(), &Options::default());
-    assert_eq!(
-        report.warnings,
-        vec!["page 1: the PDF cannot print 中 文 in its text; they show as ?".to_string()]
+    // After it, any Chinese, Japanese and Korean font that could not be used, and why.
+    let mut expected = vec!["page 1: the PDF cannot print 😀 😁 in its text; they show as ?".to_string()];
+    expected.extend(
+        wc_core::font::cjk_font_problems()
+            .into_iter()
+            .map(|why| format!("Chinese, Japanese and Korean font left out: {why}")),
     );
+    assert_eq!(report.warnings, expected);
+}
+
+#[test]
+fn chinese_japanese_and_korean_print_with_the_cjk_font() {
+    // CI installs a CJK font on Linux and asks for it with this variable; elsewhere a computer
+    // without one prints those characters as '?' (see the test above).
+    let Some(cjk) = wc_core::font::cjk_font() else {
+        assert!(
+            std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+            "no CJK font found (set {} to one)",
+            wc_core::font::CJK_FONT_ENV
+        );
+        eprintln!("skipped: no Chinese, Japanese and Korean font on this computer");
+        return;
+    };
+    let mut project = Project::new("Demo");
+    project.pages = vec![
+        Page::new("p1", "1", "配电柜 +K1"),
+        Page::new("p2", "2", "制御盤 배전반 Шкаф"),
+    ];
+    let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&pdf);
+    // Each character comes from the first CJK font that has it (on Windows, Microsoft YaHei
+    // for the Chinese and Japanese, then Malgun Gothic for the Hangul).
+    let mut used: std::collections::BTreeSet<wc_core::font::Embedded> = Default::default();
+    for c in "配电柜制御盤배전반".chars() {
+        let Some(g) = wc_core::font::unicode_glyph(c) else {
+            // Only a computer whose fonts lack it, and CI asks for all of them on Linux.
+            assert!(
+                std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+                "no CJK font has {c}"
+            );
+            assert!(report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+            continue;
+        };
+        assert!(matches!(g.font, wc_core::font::Embedded::Cjk(_)), "{c}: {g:?}");
+        assert!(g.width > 500.0 && g.width < 1500.0, "{c}: {g:?}");
+        assert!(!report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+        let code = format!("{:04X}", u32::from(c));
+        assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
+        used.insert(g.font);
+    }
+    // The title runs from Helvetica into the CJK fonts, by code point: a run per font, so 配 and
+    // 电 share one only when the same font has both.
+    let fonts: Vec<_> = "配电柜".chars().map(wc_core::font::unicode_glyph).collect();
+    if let [Some(pei), Some(dian), Some(gui)] = fonts[..] {
+        let mut expected = vec![("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned())];
+        for (g, code) in [(pei, "914D"), (dian, "7535")] {
+            match expected.last_mut() {
+                Some((f, codes)) if *f == writer::font_resource(g.font) => codes.push_str(code),
+                _ => expected.push((writer::font_resource(g.font), code.to_owned())),
+            }
+        }
+        assert_eq!(writer::text_runs("K1 配电"), expected);
+        if pei.font == dian.font && dian.font == gui.font {
+            assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
+        }
+    }
+    // Inter for the Cyrillic and a font per CJK font used, each an embedded subset with a
+    // ToUnicode map, so the text copies and searches as written.
+    assert_eq!(text.matches("/Subtype /Type0").count(), 1 + used.len());
+    assert_eq!(text.matches("/FontFile2 ").count(), 1 + used.len());
+    assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
+    assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
+    for font in &used {
+        let wc_core::font::Embedded::Cjk(i) = *font else {
+            unreachable!("only CJK fonts are collected");
+        };
+        let Some(f) = wc_core::font::cjk_font_at(usize::from(i)) else {
+            unreachable!("font {i} printed a glyph");
+        };
+        assert!(text.contains(&format!("+{} /CIDSystemInfo", f.name)), "{}", f.name);
+        assert!(text.contains(&format!(" /{} ", writer::font_resource(*font))));
+    }
+    // Only the glyphs used go in: the PDF is a small part of the fonts it prints with.
+    let fonts_used: usize = used
+        .iter()
+        .filter_map(|f| match *f {
+            wc_core::font::Embedded::Cjk(i) => wc_core::font::cjk_font_at(usize::from(i)),
+            wc_core::font::Embedded::Inter => None,
+        })
+        .map(|f| f.data.len())
+        .sum();
+    if fonts_used > 0 {
+        assert!(pdf.len() < fonts_used / 4, "{} of {fonts_used} bytes", pdf.len());
+    }
+    let _ = cjk;
+}
+
+/// `font` with its `cmap` replaced by one that maps only `chars`, each to the glyph it has in
+/// `font`: a test font that has just those characters.
+fn font_with_only(font: &[u8], chars: &[char]) -> Vec<u8> {
+    let Ok(face) = ttf_parser::Face::parse(font, 0) else {
+        unreachable!("the font does not parse");
+    };
+    // A format 12 subtable (Windows, full Unicode): one group per character.
+    let mut sub = Vec::new();
+    sub.extend_from_slice(&12u16.to_be_bytes());
+    sub.extend_from_slice(&0u16.to_be_bytes());
+    sub.extend_from_slice(&u32::try_from(16 + 12 * chars.len()).unwrap_or(0).to_be_bytes());
+    sub.extend_from_slice(&0u32.to_be_bytes());
+    sub.extend_from_slice(&u32::try_from(chars.len()).unwrap_or(0).to_be_bytes());
+    for &c in chars {
+        let Some(g) = face.glyph_index(c) else {
+            unreachable!("the font has no {c}");
+        };
+        sub.extend_from_slice(&u32::from(c).to_be_bytes());
+        sub.extend_from_slice(&u32::from(c).to_be_bytes());
+        sub.extend_from_slice(&u32::from(g.0).to_be_bytes());
+    }
+    let mut cmap = Vec::new();
+    for v in [0u16, 1, 3, 10] {
+        cmap.extend_from_slice(&v.to_be_bytes());
+    }
+    cmap.extend_from_slice(&12u32.to_be_bytes());
+    cmap.extend_from_slice(&sub);
+    // Appended at the end, with the table record pointed at it.
+    let mut out = font.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let at = out.len();
+    out.extend_from_slice(&cmap);
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let Some(rec) = (0..count).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == b"cmap") else {
+        unreachable!("the font has no cmap");
+    };
+    out.splice(rec + 8..rec + 12, u32::try_from(at).unwrap_or(0).to_be_bytes());
+    out.splice(rec + 12..rec + 16, u32::try_from(cmap.len()).unwrap_or(0).to_be_bytes());
+    out
+}
+
+/// Set in the test process [`two_cjk_fonts_each_print_what_the_other_lacks`] starts, which
+/// reads the two fonts it names in `WIRINGCRAFT_CJK_FONT`.
+const TWO_FONTS_CHILD: &str = "WIRINGCRAFT_TEST_TWO_CJK_FONTS";
+
+#[test]
+fn two_cjk_fonts_each_print_what_the_other_lacks() {
+    if std::env::var_os(TWO_FONTS_CHILD).is_some() {
+        // The first font has 中 and 文, the second 文 and 字 (none of 中, あ and 가).
+        let font = |c| wc_core::font::unicode_glyph(c).map(|g| g.font);
+        assert_eq!(font('中'), Some(wc_core::font::Embedded::Cjk(0)));
+        assert_eq!(
+            font('文'),
+            Some(wc_core::font::Embedded::Cjk(0)),
+            "the first font that has it"
+        );
+        assert_eq!(
+            font('字'),
+            Some(wc_core::font::Embedded::Cjk(1)),
+            "the next font that has it"
+        );
+        assert_eq!(font('\u{3042}'), None);
+        assert_eq!(
+            writer::text_runs("中文字"),
+            vec![("F3", "4E2D6587".to_owned()), ("F4", "5B57".to_owned())]
+        );
+        let mut project = Project::new("Demo");
+        project.pages = vec![Page::new("p1", "1", "中文字")];
+        let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let text = String::from_utf8_lossy(&pdf);
+        // Each font its own embedded subset, and no Inter.
+        assert_eq!(text.matches("/Subtype /Type0").count(), 2);
+        assert_eq!(text.matches("/FontFile2 ").count(), 2);
+        assert!(
+            text.contains(" /F3 ") && text.contains(" /F4 "),
+            "both fonts are page resources"
+        );
+        assert!(text.contains("<4E2D6587> Tj") && text.contains("<5B57> Tj"));
+        return;
+    }
+    let required = std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_some_and(|v| !v.is_empty());
+    let Some(source) = wc_core::font::cjk_font().filter(|f| {
+        ttf_parser::Face::parse(&f.data, 0)
+            .is_ok_and(|face| "中文字".chars().all(|c| face.glyph_index(c).is_some_and(|g| g.0 != 0)))
+    }) else {
+        assert!(!required, "no CJK font with 中文字");
+        eprintln!("skipped: no Chinese font on this computer");
+        return;
+    };
+    let Ok(tmp) = tempfile::tempdir() else {
+        unreachable!("no temporary folder");
+    };
+    let first = tmp.path().join("first.ttf");
+    let second = tmp.path().join("second.ttf");
+    let wrote = std::fs::write(&first, font_with_only(&source.data, &['中', '文']))
+        .and_then(|()| std::fs::write(&second, font_with_only(&source.data, &['文', '字'])));
+    assert!(wrote.is_ok(), "{wrote:?}");
+    let Ok(paths) = std::env::join_paths([&first, &second]) else {
+        unreachable!("the paths cannot be joined");
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        unreachable!("no test program");
+    };
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "tests::two_cjk_fonts_each_print_what_the_other_lacks",
+            "--nocapture",
+        ])
+        .env(wc_core::font::CJK_FONT_ENV, paths)
+        .env(TWO_FONTS_CHILD, "1")
+        .output();
+    let Ok(out) = out else {
+        unreachable!("the test program does not run: {out:?}");
+    };
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{log}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(log.contains("1 passed"), "{log}");
 }
 
 #[test]
@@ -5370,4 +5602,73 @@ fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
     let (bytes, _) = export(&project, &BTreeMap::new(), &Options::default());
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("1.000 1.000 1.000 rg"), "white fill set");
+}
+
+/// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so
+/// the line under it is hidden there as on screen and in PDF and SVG (#2083).
+#[test]
+fn a_mask_that_is_not_convex_is_white_solids_in_dxf() {
+    let mut project = Project::new("Masks");
+    let mut p1 = Page::new("p1", "1", "Masked");
+    p1.graphics.push(Shape::Line {
+        a: Point::new(100.0, 95.0),
+        b: Point::new(200.0, 95.0),
+    });
+    let l = [
+        (140.0, 90.0),
+        (160.0, 90.0),
+        (160.0, 110.0),
+        (150.0, 110.0),
+        (150.0, 100.0),
+        (140.0, 100.0),
+    ];
+    p1.graphics.push(Shape::Mask {
+        points: l.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+    });
+    project.pages = vec![p1];
+    let (pages, _) = page_drawings(&project, &BTreeMap::new(), &Options::default());
+    let d = dxf(&pages[0]);
+    let h = pages[0].size_mm.1;
+    // Each SOLID's four corners, back in page coordinates (y down).
+    let lines: Vec<&str> = d.lines().collect();
+    let mut solids: Vec<[(f64, f64); 4]> = Vec::new();
+    for (k, w) in lines.windows(2).enumerate() {
+        if w == ["0", "SOLID"] {
+            let value = |code: &str| {
+                lines[k..]
+                    .chunks(2)
+                    .skip(1)
+                    .take_while(|c| c.first() != Some(&"0"))
+                    .find(|c| c.first() == Some(&code))
+                    .and_then(|c| c.get(1)?.parse::<f64>().ok())
+                    .unwrap_or(f64::NAN)
+            };
+            assert_eq!(value("62"), 255.0, "white: {d}");
+            let corner = |i: u8| (value(&(10 + i).to_string()), h - value(&(20 + i).to_string()));
+            solids.push([corner(0), corner(1), corner(2), corner(3)]);
+        }
+    }
+    assert_eq!(solids.len(), 4, "the L is cut into four triangles: {d}");
+    let tri_area = |[a, b, c, _]: &[(f64, f64); 4]| ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0;
+    let area: f64 = solids.iter().map(tri_area).sum();
+    assert!((area - 300.0).abs() < 1e-6, "they cover the L's 300 mm²: {area}");
+    // Every point of the line inside the L lies in a SOLID; the notch (x 140..150 below y 100)
+    // is left uncovered, so its triangles stay inside the L.
+    let inside = |p: (f64, f64), [a, b, c, _]: &[(f64, f64); 4]| {
+        let s = |u: (f64, f64), v: (f64, f64)| (v.0 - u.0) * (p.1 - u.1) - (v.1 - u.1) * (p.0 - u.0);
+        let (x, y, z) = (s(*a, *b), s(*b, *c), s(*c, *a));
+        (x >= -1e-9 && y >= -1e-9 && z >= -1e-9) || (x <= 1e-9 && y <= 1e-9 && z <= 1e-9)
+    };
+    for x in [141.0, 145.0, 150.0, 155.0, 159.0] {
+        assert!(
+            solids.iter().any(|t| inside((x, 95.0), t)),
+            "({x}, 95) is covered: {solids:?}"
+        );
+    }
+    for p in [(145.0, 105.0), (155.0, 115.0), (139.0, 95.0)] {
+        assert!(
+            !solids.iter().any(|t| inside(p, t)),
+            "{p:?} is outside the L: {solids:?}"
+        );
+    }
 }

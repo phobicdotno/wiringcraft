@@ -438,11 +438,23 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
         );
         sheet += 1;
     }
+    // Characters left as `?` may be for a Chinese, Japanese and Korean font that could not be
+    // used: say which and why, so a font named in WIRINGCRAFT_CJK_FONT can be put right.
+    if report.warnings.iter().any(|w| w.contains(UNPRINTABLE)) {
+        report.warnings.extend(
+            wc_core::font::cjk_font_problems()
+                .into_iter()
+                .map(|why| format!("Chinese, Japanese and Korean font left out: {why}")),
+        );
+    }
     // Links resolve against the exported page list, so links to pages left out are dropped.
     // The sheets after the schematic pages follow them in the order the contents lists them.
     index.extend(extra_ids.into_iter().enumerate().map(|(i, id)| (id, after_pages + i)));
     (doc.finish(&index), report)
 }
+
+/// What [`unprintable`]'s warnings say, after the page.
+const UNPRINTABLE: &str = "the PDF cannot print";
 
 /// The warning for a sheet whose text has characters the PDF's Helvetica cannot print, naming
 /// each once: they come out as `?`, so a "10 kΩ" note reads "10 k?". An arrow, which prints
@@ -465,7 +477,7 @@ fn unprintable(number: &str, drawn: &writer::Drawn) -> Option<String> {
     }
     let list: Vec<String> = missing.iter().map(|c| c.escape_debug().to_string()).collect();
     Some(format!(
-        "page {number}: the PDF cannot print {} in its text; they show as ?",
+        "page {number}: {UNPRINTABLE} {} in its text; they show as ?",
         list.join(" ")
     ))
 }
@@ -698,11 +710,11 @@ mod helper_tests {
 
     #[test]
     fn unprintable_names_each_character_once_in_first_seen_order() {
-        // Ω prints with the embedded font; the font has no Chinese, and a bell is no glyph.
-        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{4e2d}", "1 \u{4e2d}", "a\u{7}b"]));
+        // Ω prints with the embedded font; no font prints beyond the Basic Multilingual Plane, and a bell is no glyph.
+        let warning = unprintable("7", &drawn(&["10 k\u{3a9}", "\u{1f600}", "1 \u{1f600}", "a\u{7}b"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{4e2d} \\u{7} in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{1f600} \\u{7} in its text; they show as ?")
         );
     }
 
@@ -716,10 +728,10 @@ mod helper_tests {
         ];
         assert_eq!(unprintable("7", &drawn(&texts)), None);
         // Other characters keep their warning next to them.
-        let warning = unprintable("7", &drawn(&["\u{200e}10 k\u{4e2d}\t"]));
+        let warning = unprintable("7", &drawn(&["\u{200e}10 k\u{1f600}\t"]));
         assert_eq!(
             warning.as_deref(),
-            Some("page 7: the PDF cannot print \u{4e2d} in its text; they show as ?")
+            Some("page 7: the PDF cannot print \u{1f600} in its text; they show as ?")
         );
     }
 
