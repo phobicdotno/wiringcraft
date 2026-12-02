@@ -5170,6 +5170,8 @@ fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the
     }
     // -K9 is drawn nowhere and has no device entry.
     place(&mut plate, "-K9", 200.0, 100.0, Rotation::R0);
+    // -K8 (drawn nowhere either) is clipped onto rail 1 but hangs 20 mm over its right end.
+    place(&mut plate, "-K8", 280.0, 210.0, Rotation::R0);
     // Duct 1 only touches -P1's right edge; duct 2 runs under -P1 and touches -K9's top.
     plate.items.push(wc_core::panel::PanelItem::Duct {
         min: Point::new(180.0, 0.0),
@@ -5214,7 +5216,11 @@ fn check_warns_about_panel_items_that_overlap_cover_a_duct_stick_out_or_left_the
         has("panel Main: rail 2 runs under duct 2; move the rail or the duct so that they do not cover each other"),
         "{found:?}"
     );
-    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(
+        has("panel Main: -K8 hangs over the end of rail 1; move it onto the rail or make the rail longer"),
+        "{found:?}"
+    );
+    assert_eq!(found.len(), 7, "{found:?}");
 }
 
 /// A device on two layouts is named on each later one, by name and id, as their names can repeat.

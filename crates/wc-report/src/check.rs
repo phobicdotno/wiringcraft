@@ -660,8 +660,8 @@ pub fn check_with_unreadable(
             message: format!("panel {}: {message}", panel.name),
         };
         // Two outlines cover each other; outlines that only touch do not.
+        let eps = 1e-6;
         let overlap = |min: Point, max: Point, omin: Point, omax: Point| {
-            let eps = 1e-6;
             min.x < omax.x - eps && omin.x < max.x - eps && min.y < omax.y - eps && omin.y < max.y - eps
         };
         let devices: Vec<(&DeviceTag, Point, Point)> = panel
@@ -738,6 +738,18 @@ pub fn check_with_unreadable(
             }
             if !on_plate(*min, *max) {
                 out.push(warn(format!("{tag} sticks out of the plate")));
+            }
+            // A device clipped onto a rail (the rail's centre line runs through it) that hangs
+            // over the rail's end: part of it has nothing to hold on to.
+            for (r, (rmin, rmax)) in numbered(true) {
+                let centre = (rmin.y + rmax.y) / 2.0;
+                let on = min.y < centre - eps && centre < max.y - eps;
+                let along = min.x < rmax.x - eps && rmin.x < max.x - eps;
+                if on && along && (min.x < rmin.x - eps || max.x > rmax.x + eps) {
+                    out.push(warn(format!(
+                        "{tag} hangs over the end of rail {r}; move it onto the rail or make the rail longer"
+                    )));
+                }
             }
             for (other, omin, omax) in &devices[n + 1..] {
                 if overlap(*min, *max, *omin, *omax) {
