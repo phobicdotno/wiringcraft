@@ -56,8 +56,9 @@ From the `ENTITIES` and `BLOCKS` sections:
   mask on, the page's graphics are drawn after the symbols, in their order, so the mask hides
   the symbol on screen and in PDF, SVG and DXF export as in the drawing, and what the file
   draws after the mask stays over it. When a mask from there on also covers a symbol the file
-  places after that mask (which the file draws over the mask), the masks up to it stay under
-  the symbols and a warning counts the ones that then do not hide their symbol. A drawing with
+  places after that mask (which the file draws over the mask), or a fill, picture or block
+  holding one is drawn there before any symbol the file places after it, the masks up to it
+  stay under the symbols and a warning counts the ones that then do not hide their symbol. A drawing with
   too many symbols and masks to check them all is checked up to a limit, and a warning says
   the check stopped; the masks not checked stay under the symbols. Masks inside blocks are not
   checked yet.

@@ -1059,8 +1059,17 @@ impl Open {
         best.map(|(_, b)| b)
     }
 
-    /// What is under `at` on a page: symbols win over wires.
+    /// What is under `at` on a page: symbols win over wires. The graphics drawn over the symbols
+    /// (from a mask over them on, #2101) win over the symbols, the last drawn first.
     pub fn hit(&self, page: &Page, at: Point, tol: f64) -> Option<Selection> {
+        let over_from = wc_core::geom::over_symbols_from(&page.graphics);
+        if let Some(i) = page
+            .graphics
+            .get(over_from..)
+            .and_then(|over| over.iter().rposition(|g| crate::edit::graphic_hit(g, at, tol)))
+        {
+            return Some(Selection::Graphic(over_from + i));
+        }
         for s in page.symbols.iter().rev() {
             if let Some((a, b)) = self.symbol_bounds(page, &s.id)
                 && at.x >= a.x - tol
@@ -1515,9 +1524,6 @@ pub fn show(
         }
     }
 
-    // A drawing's mask over its symbols and what the drawing draws after it (#2101).
-    paint_graphics(open, over_from..page.graphics.len());
-
     // Junction dots where three or more wire branches meet.
     let polylines: Vec<Vec<(f64, f64)>> = page
         .wires
@@ -1528,6 +1534,10 @@ pub fn show(
     for (x, y) in wc_pdf::junctions(&polylines) {
         painter.circle_filled(xf.s(Point::new(x, y)), xf.len(0.6).max(2.0), t.wire);
     }
+
+    // A drawing's mask over its symbols and what the drawing draws after it (#2101), after the
+    // junction dots as the exports draw them.
+    paint_graphics(open, over_from..page.graphics.len());
 
     // Cross-references (coil to contacts, contact to coil, interruption points). Clicking one
     // opens the page it points at.
@@ -5288,6 +5298,39 @@ mod tests {
         // A line the drawing draws after the mask is painted after it, so it stays visible.
         let (_, _, with_line) = order(&mut o, &mut ed, true, true);
         assert_eq!(with_line, alone + 1, "the later line is painted over the mask");
+    }
+
+    /// A click on a symbol hidden under a mask over the symbols picks the mask, which is what
+    /// shows there; under an ordinary mask the symbol still wins (#2101).
+    #[test]
+    fn a_click_on_a_mask_over_a_symbol_picks_the_mask() {
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let coil = o.place(page, "wc.coil", Point::new(90.0, 60.0)).unwrap();
+        for over in [true, false] {
+            o.project.pages[page].graphics = vec![
+                Shape::Line {
+                    a: Point::new(0.0, 0.0),
+                    b: Point::new(5.0, 0.0),
+                },
+                Shape::Mask {
+                    points: vec![
+                        Point::new(70.0, 40.0),
+                        Point::new(110.0, 40.0),
+                        Point::new(110.0, 90.0),
+                        Point::new(70.0, 90.0),
+                    ],
+                    over,
+                },
+            ];
+            let hit = o.hit(&o.project.pages[page], Point::new(90.0, 60.0), 1.0);
+            let want = if over {
+                Selection::Graphic(1)
+            } else {
+                Selection::Symbol(coil.clone())
+            };
+            assert_eq!(hit, Some(want), "over: {over}");
+        }
     }
 
     /// A contact at (50, 20) and a coil placed off to the side, ready to be dragged under it.

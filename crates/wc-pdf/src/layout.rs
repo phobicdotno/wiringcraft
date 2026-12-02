@@ -850,6 +850,9 @@ pub fn draw_page(
         if graphics.is_empty() {
             return;
         }
+        // Each pass in the drawings' ink, as the symbols between them change it.
+        pen.colour(0.0, 0.0, 0.0);
+        pen.width(0.25);
         pen.begin_layer(Layer::Drawings);
         for g in graphics {
             let Shape::Picture { min, max, file } = g else {

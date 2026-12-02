@@ -5814,6 +5814,12 @@ fn a_mask_over_the_symbols_is_drawn_after_them() {
         line.is_some_and(|l| over < l),
         "the later line over the mask: {prims:?}"
     );
+    // In the drawings' line weight and ink, not the symbols' it follows.
+    let ink = line.and_then(|l| match prims.get(l) {
+        Some(crate::writer::Prim::Path { ink, .. }) => Some((ink.width, ink.rgb)),
+        _ => None,
+    });
+    assert_eq!(ink, Some((0.25, (0.0, 0.0, 0.0))), "{prims:?}");
 }
 
 /// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so
