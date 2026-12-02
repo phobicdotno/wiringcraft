@@ -34,6 +34,8 @@ pub enum Icon {
     Dimension,
     Cloud,
     RevisionTable,
+    /// Insert > Picture: a framed landscape, a hill and the sun.
+    Picture,
     BlackBox,
     Copy,
     Cut,
@@ -344,6 +346,19 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, c: Color32, accent: Color32) {
                 p.line_segment([at(3.0, y), at(21.0, y)], thin);
             }
             p.line_segment([at(8.0, 5.0), at(8.0, 19.0)], thin);
+        }
+        Icon::Picture => {
+            p.rect_stroke(
+                Rect::from_min_max(at(3.0, 5.0), at(21.0, 19.0)),
+                0.0,
+                st,
+                eframe::egui::StrokeKind::Inside,
+            );
+            poly(
+                &[(4.5, 17.5), (10.0, 11.0), (13.5, 14.5), (15.5, 12.5), (19.5, 17.5)],
+                false,
+            );
+            p.circle_filled(at(16.0, 8.5), 1.6 * s, accent);
         }
         Icon::BlackBox => {
             // A box with connection points sticking out of its sides.

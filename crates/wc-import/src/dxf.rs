@@ -770,7 +770,7 @@ fn shapes(
                 let pts: Option<Vec<Point>> = wipeout_outline(e).map(|o| o.into_iter().map(|(x, y)| q(x, y)).collect());
                 match pts {
                     Some(points) if points.len() >= 3 && points.iter().all(|p| p.x.is_finite() && p.y.is_finite()) => {
-                        Some(Shape::Mask { points })
+                        Some(Shape::Mask { points, over: false })
                     }
                     _ => {
                         *skipped.entry(WIPEOUT_NOT_NUMBERS.to_owned()).or_default() += 1;
@@ -989,7 +989,7 @@ fn finite_points(s: &Shape) -> bool {
         | Shape::Rect { min: a, max: b }
         | Shape::Picture { min: a, max: b, .. }
         | Shape::Dimension { a, b, .. } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points, .. } => points.iter().all(pt),
         Shape::Circle { center, .. } | Shape::Arc { center, .. } => pt(center),
         Shape::Text { at, .. } => pt(at),
     }
@@ -1000,7 +1000,7 @@ fn finite_shape(s: &Shape) -> bool {
     let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
     match s {
         Shape::Line { a, b } | Shape::Rect { min: a, max: b } | Shape::Picture { min: a, max: b, .. } => pt(a) && pt(b),
-        Shape::Polyline { points, .. } | Shape::Mask { points } => points.iter().all(pt),
+        Shape::Polyline { points, .. } | Shape::Mask { points, .. } => points.iter().all(pt),
         Shape::Circle { center, radius, .. } => pt(center) && radius.is_finite(),
         Shape::Arc {
             center,
@@ -1140,6 +1140,35 @@ fn covers_a_placed_symbol(e: &Entity, placed: &[(f64, f64)], work: &mut usize) -
         }
     }
     Some(false)
+}
+
+/// Whether an entity other than a WIPEOUT hides what is drawn under it: a fill (SOLID, TRACE,
+/// HATCH), a picture (IMAGE), or an INSERT or DIMENSION of a block holding one or a WIPEOUT. Each block is
+/// looked into once (`seen`); a block nested too deep, or within itself, is taken to hide (#2101).
+fn hides_under(d: &Drawing, e: &Entity, depth: usize, seen: &mut BTreeMap<String, bool>) -> bool {
+    match e.kind.as_str() {
+        "SOLID" | "TRACE" | "HATCH" | "IMAGE" => true,
+        // A dimension is drawn by its block too (its arrow heads are often SOLIDs).
+        "INSERT" | "DIMENSION" => {
+            let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
+                return false;
+            };
+            if let Some(&known) = seen.get(name) {
+                return known;
+            }
+            if depth >= 8 {
+                return true;
+            }
+            // Within itself until it is known.
+            seen.insert(name.clone(), true);
+            let hides = inner
+                .iter()
+                .any(|i| i.f(60) as i64 != 1 && (i.kind == "WIPEOUT" || hides_under(d, i, depth + 1, seen)));
+            seen.insert(name.clone(), hides);
+            hides
+        }
+        _ => false,
+    }
 }
 
 /// A polyline of at least two points, or nothing.
@@ -2744,10 +2773,18 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     // Placed symbols take from the same budget as the drawn entities.
     let mut budget = MAX_DRAWN;
-    // Where the symbols placed so far stand, in the file's coordinates, and how many WIPEOUTs
-    // drawn after them cover one (#2085): see [`covers_a_placed_symbol`].
+    // Where the symbols placed so far stand, in the file's coordinates, and where in `plain` the
+    // WIPEOUTs drawn after them that cover one are (#2085): see [`covers_a_placed_symbol`].
+    // Their masks are drawn over the symbols (#2101).
     let mut placed: Vec<(f64, f64)> = Vec::new();
-    let mut masks_under = 0usize;
+    let mut masks_over: Vec<usize> = Vec::new();
+    // Every WIPEOUT checked, with how many symbols were placed before it, and the last one past
+    // the check's limit: what goes over the symbols must not hide a symbol placed after it.
+    let mut wipeouts: Vec<(usize, usize)> = Vec::new();
+    let mut last_unchecked: Option<usize> = None;
+    // Every other entity that hides what is under it, with how many symbols were placed before.
+    let mut opaque: Vec<(usize, usize)> = Vec::new();
+    let mut hiding_blocks: BTreeMap<String, bool> = BTreeMap::new();
     let mut mask_work = MASK_COVER_WORK;
     let mut cover_stopped = false;
     // Attributes follow their INSERT in the entity list.
@@ -2845,12 +2882,21 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                 }
             }
             None => {
-                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 && !cover_stopped {
-                    match covers_a_placed_symbol(e, &placed, &mut mask_work) {
-                        Some(true) => masks_under += 1,
-                        Some(false) => {}
-                        None => cover_stopped = true,
+                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 {
+                    if !cover_stopped {
+                        match covers_a_placed_symbol(e, &placed, &mut mask_work) {
+                            Some(true) => masks_over.push(plain.len()),
+                            Some(false) => {}
+                            None => cover_stopped = true,
+                        }
                     }
+                    if cover_stopped {
+                        last_unchecked = Some(plain.len());
+                    } else {
+                        wipeouts.push((plain.len(), placed.len()));
+                    }
+                } else if e.f(60) as i64 != 1 && hides_under(d, e, 0, &mut hiding_blocks) {
+                    opaque.push((plain.len(), placed.len()));
                 }
                 plain.push(e.clone());
                 plain.extend(attribs.iter().map(|a| (*a).clone()));
@@ -2858,21 +2904,54 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         }
         i = j;
     }
-    if masks_under > 0 {
-        let (s, they) = if masks_under == 1 {
-            ("", "it does")
-        } else {
-            ("s", "they do")
-        };
-        tag_warnings.push(format!(
-            "{masks_under} mask{s} (WIPEOUT) drawn over a library symbol in the file placed below it: \
-             symbols are drawn over all graphics, so {they} not hide the symbol"
-        ));
+    // The graphics from the first mask over the symbols on are all drawn over the symbols, in
+    // their order, so what the file draws after the mask stays over it. A WIPEOUT among them
+    // that covers a symbol the file places after it would then hide that symbol, which the file
+    // draws over the mask: the masks up to the last such WIPEOUT stay under the symbols.
+    // Any other opaque entity there (a fill, a picture, a block holding one) is not checked by
+    // its outline: one followed by any symbol keeps the masks before it under the symbols.
+    let mut last_bad = last_unchecked;
+    if last_bad.is_none()
+        && let Some(&first) = masks_over.first()
+    {
+        last_bad = opaque
+            .iter()
+            .rev()
+            .take_while(|&&(k, _)| k >= first)
+            .find(|&&(_, n)| n < placed.len())
+            .map(|&(k, _)| k);
+        let stop = last_bad;
+        for &(k, n) in wipeouts
+            .iter()
+            .rev()
+            .take_while(|&&(k, _)| k >= first && stop.is_none_or(|b| k > b))
+        {
+            let Some(e) = plain.get(k) else { continue };
+            match covers_a_placed_symbol(e, placed.get(n..).unwrap_or_default(), &mut mask_work) {
+                Some(false) => continue,
+                Some(true) => {}
+                None => cover_stopped = true,
+            }
+            last_bad = Some(k);
+            break;
+        }
+    }
+    if let Some(b) = last_bad {
+        let under = masks_over.iter().filter(|&&m| m <= b).count();
+        masks_over.retain(|&m| m > b);
+        if under > 0 {
+            let (s, they) = if under == 1 { ("", "it does") } else { ("s", "they do") };
+            tag_warnings.push(format!(
+                "{under} mask{s} (WIPEOUT) drawn over a library symbol in the file placed below it: a symbol \
+                 the file places later could lie under a mask or fill drawn after it, and symbols are drawn \
+                 together, so {they} not hide the symbol"
+            ));
+        }
     }
     if cover_stopped {
         tag_warnings.push(
             "too many symbols and masks (WIPEOUT) to check them all: the masks after the check stopped \
-             were not checked for symbols they cover"
+             were not checked for symbols they cover, so they are drawn under the symbols"
                 .to_owned(),
         );
     }
@@ -2893,19 +2972,35 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         }
         tag_warnings.push(format!("{id}: {}", said.join("; ")));
     }
-    shapes(
-        d,
-        &plain,
-        Xf::ID,
-        scale,
-        0,
-        &|_| false,
-        &|_| false,
-        &mut raw,
-        &mut points,
-        &mut skipped,
-        &mut budget,
-    );
+    // The entities in their order, each mask over a symbol on its own so its shape can be marked.
+    let mut convert = |ents: &[Entity], raw: &mut Vec<(String, Shape)>| {
+        shapes(
+            d,
+            ents,
+            Xf::ID,
+            scale,
+            0,
+            &|_| false,
+            &|_| false,
+            raw,
+            &mut points,
+            &mut skipped,
+            &mut budget,
+        );
+    };
+    let mut from = 0;
+    for &k in &masks_over {
+        convert(plain.get(from..k).unwrap_or_default(), &mut raw);
+        let made = raw.len();
+        convert(plain.get(k..=k).unwrap_or_default(), &mut raw);
+        for (_, shape) in raw.iter_mut().skip(made) {
+            if let Shape::Mask { over, .. } = shape {
+                *over = true;
+            }
+        }
+        from = k + 1;
+    }
+    convert(plain.get(from..).unwrap_or_default(), &mut raw);
     out.graphics = raw.into_iter().map(|(_, s)| s).collect();
     out.warnings = skipped_warnings(skipped.clone());
     // Entities farther than FAR_OUT from the middle of the drawing (the median point, which a
@@ -3508,11 +3603,11 @@ mod tests {
         Ok(())
     }
 
-    /// A WIPEOUT drawn after a symbol INSERT it covers cannot hide the symbol (symbols are
-    /// drawn over all graphics), so the import says so; one drawn before the symbol, or one
-    /// beside it, is not mentioned (#2085). Both keep their mask and the symbol.
+    /// A WIPEOUT drawn after a symbol INSERT it covers is marked to be drawn over the symbols,
+    /// so it hides the symbol as in the file (#2101); one drawn before the symbol, or one beside
+    /// it, stays in the graphics' order (#2085). None of them is warned about.
     #[test]
-    fn a_mask_drawn_over_a_symbol_is_said_to_be_placed_below_it() -> Result<()> {
+    fn a_mask_drawn_over_a_symbol_is_drawn_over_the_symbols() -> Result<()> {
         let known: BTreeSet<String> = ["wc.coil".to_string()].into();
         let insert = "0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n";
         // A 30 x 15 mask from (10, 20) to (40, 35): covers the insertion point (20, 25).
@@ -3527,35 +3622,83 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        let masks = |p: &ImportedPage| p.graphics.iter().filter(|g| matches!(g, Shape::Mask { .. })).count();
+        // Each mask on the page, and whether it is drawn over the symbols.
+        let masks = |p: &ImportedPage| {
+            p.graphics
+                .iter()
+                .filter_map(|g| match g {
+                    Shape::Mask { over, .. } => Some(*over),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = "0\nLINE\n10\n0\n20\n0\n11\n5\n21\n5\n";
 
         let after = page(&dxf(&format!("{insert}{over}"), ""), 1.0, &known)?;
         assert_eq!(after.symbols.len(), 1, "{after:?}");
-        assert_eq!(masks(&after), 1, "{after:?}");
-        assert_eq!(
-            said(&after),
-            vec![
-                "1 mask (WIPEOUT) drawn over a library symbol in the file placed below it: symbols are drawn \
-                 over all graphics, so it does not hide the symbol"
-                    .to_owned()
-            ]
-        );
+        assert_eq!(masks(&after), [true], "{after:?}");
+        assert!(said(&after).is_empty(), "{:?}", after.warnings);
 
         let before = page(&dxf(&format!("{over}{insert}"), ""), 1.0, &known)?;
-        assert_eq!((before.symbols.len(), masks(&before)), (1, 1), "{before:?}");
+        assert_eq!(before.symbols.len(), 1, "{before:?}");
+        assert_eq!(masks(&before), [false], "{before:?}");
         assert!(said(&before).is_empty(), "{:?}", before.warnings);
 
         let aside = page(&dxf(&format!("{insert}{beside}"), ""), 1.0, &known)?;
-        assert!(said(&aside).is_empty(), "{:?}", aside.warnings);
+        assert_eq!(masks(&aside), [false], "{aside:?}");
 
-        let two = page(&dxf(&format!("{insert}{over}{over}"), ""), 1.0, &known)?;
-        assert!(
-            said(&two)
-                .first()
-                .is_some_and(|w| w.starts_with("2 masks ") && w.contains("they do not")),
-            "{:?}",
-            two.warnings
-        );
+        // The entities around a marked mask keep their order, and only the covering masks are
+        // marked.
+        let mixed = page(
+            &dxf(&format!("{line}{insert}{over}{line}{beside}{over}{line}"), ""),
+            1.0,
+            &known,
+        )?;
+        assert_eq!(masks(&mixed), [true, false, true], "{mixed:?}");
+        let kinds: Vec<&str> = mixed
+            .graphics
+            .iter()
+            .map(|g| match g {
+                Shape::Line { .. } => "line",
+                Shape::Mask { .. } => "mask",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["line", "mask", "line", "mask", "mask", "line"]);
+        assert!(said(&mixed).is_empty(), "{:?}", mixed.warnings);
+
+        // Symbol A, a mask over it, then symbol B under the same mask: the file draws B over the
+        // mask, so the mask stays under the symbols (B visible, A too) and is warned about.
+        let a_then_b = page(&dxf(&format!("{insert}{over}{insert}"), ""), 1.0, &known)?;
+        assert_eq!(a_then_b.symbols.len(), 2, "{a_then_b:?}");
+        assert_eq!(masks(&a_then_b), [false], "{a_then_b:?}");
+        assert_eq!(said(&a_then_b).len(), 1, "{:?}", a_then_b.warnings);
+        // A symbol placed after the mask but beside it does not keep the mask under.
+        let b_aside = insert.replacen("10\n20\n", "10\n200\n", 1);
+        let a_then_aside = page(&dxf(&format!("{insert}{over}{b_aside}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&a_then_aside), [true], "{a_then_aside:?}");
+        assert!(said(&a_then_aside).is_empty(), "{:?}", a_then_aside.warnings);
+        // A later mask over B keeps the earlier mask under too (it would be drawn over B with
+        // the later one), and only the later one goes over the symbols.
+        let both = page(&dxf(&format!("{insert}{over}{insert}{over}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&both), [false, true], "{both:?}");
+        assert_eq!(said(&both).len(), 1, "{:?}", both.warnings);
+        // A fill after the mask, with symbol B placed after the fill away from the mask: the
+        // fill would be drawn over B with the mask, so the mask stays under and is warned about.
+        let solid = "0\nSOLID\n10\n190\n20\n20\n11\n210\n21\n20\n12\n190\n22\n30\n13\n210\n23\n30\n";
+        let a_fill_b = page(&dxf(&format!("{insert}{over}{solid}{b_aside}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&a_fill_b), [false], "{a_fill_b:?}");
+        assert_eq!(said(&a_fill_b).len(), 1, "{:?}", a_fill_b.warnings);
+        // The same with the fill inside a dimension's block.
+        let dim = "0\nDIMENSION\n2\n*D1\n10\n0\n20\n0\n";
+        let d1 = format!("0\nBLOCK\n2\n*D1\n10\n0\n20\n0\n{solid}0\nENDBLK\n");
+        let a_dim_b = page(&dxf(&format!("{insert}{over}{dim}{b_aside}"), &d1), 1.0, &known)?;
+        assert_eq!(masks(&a_dim_b), [false], "{a_dim_b:?}");
+        assert_eq!(said(&a_dim_b).len(), 1, "{:?}", a_dim_b.warnings);
+        // A fill and a line after the mask with no symbol after them keep the mask over.
+        let a_fill = page(&dxf(&format!("{b_aside}{insert}{over}{solid}{line}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&a_fill), [true], "{a_fill:?}");
+        assert!(said(&a_fill).is_empty(), "{:?}", a_fill.warnings);
         Ok(())
     }
 
@@ -3598,19 +3741,19 @@ mod tests {
         // The mask of the test above, from (10, 20) to (40, 35), mirrored to (-40, 20)..(-10, 35).
         let over = "0\nWIPEOUT\n10\n10\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
             71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n230\n-1\n";
-        let warned = |p: &ImportedPage| p.warnings.iter().any(|w| w.contains("WIPEOUT) drawn over"));
+        let marked = |p: &ImportedPage| p.graphics.iter().any(|g| matches!(g, Shape::Mask { over: true, .. }));
         let mirrored = page(
             &dxf(&format!("0\nINSERT\n2\nWC.COIL\n10\n-20\n20\n25\n{over}"), ""),
             1.0,
             &known,
         )?;
-        assert!(warned(&mirrored), "{:?}", mirrored.warnings);
+        assert!(marked(&mirrored), "{mirrored:?}");
         let unmirrored = page(
             &dxf(&format!("0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n{over}"), ""),
             1.0,
             &known,
         )?;
-        assert!(!warned(&unmirrored), "{:?}", unmirrored.warnings);
+        assert!(!marked(&unmirrored), "{unmirrored:?}");
         Ok(())
     }
 
@@ -4996,7 +5139,7 @@ mod tests {
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(g.len(), 2, "{g:?}");
         for shape in &g {
-            let Shape::Mask { points } = shape else {
+            let Shape::Mask { points, .. } = shape else {
                 unreachable!("not a mask: {shape:?}")
             };
             assert_eq!(points.len(), 4, "{points:?}");

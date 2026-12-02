@@ -832,6 +832,18 @@ thread_local! {
     pub(crate) static SAVES_BEFORE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+/// Removes a copy made for a picture that was not placed and returns the reason it was not
+/// placed, adding the copy's path and why when the copy could not be removed.
+fn discard_copy(copy: &Path, why_not_placed: String) -> String {
+    match std::fs::remove_file(copy) {
+        Ok(()) => why_not_placed,
+        Err(why) => format!(
+            "{why_not_placed}; the copy {} could not be removed: {why}",
+            copy.display()
+        ),
+    }
+}
+
 impl Open {
     pub fn load(dir: &Path) -> Result<Self, String> {
         let project = store::load(dir).map_err(|e| e.to_string())?;
@@ -968,6 +980,57 @@ impl Open {
             cover,
         });
         Ok(file)
+    }
+
+    /// Insert > Picture: copy the PNG or JPEG at `src` into the project's `pictures` folder and
+    /// place it among the drawings of page `page`, as one undo step (#2104). A different file
+    /// of the same name already there is kept and the copy gets a new name, as for the logo.
+    /// The picture keeps its proportions, fitted into a third of the sheet each way and centred
+    /// on it, to be moved and sized from there. Returns the project path and the index of the
+    /// new drawing in the page's graphics.
+    pub fn place_picture_from(&mut self, page: usize, src: &Path) -> Result<(String, usize), String> {
+        let (w, h) = self.project.pages.get(page).ok_or("No page is open.")?.size.mm();
+        let (file, made) = wc_core::Logo::copy_into_made(&self.dir, src)?;
+        // Read back as an export reads it (never through a link out of the project folder) and
+        // decoded whole, as the canvas will: a damaged picture is not placed, and a copy this
+        // call made is removed again (one that was there before is left alone).
+        let checked = (|| {
+            let data = match wc_pdf::read_picture(&self.dir, &file) {
+                Ok(Some(data)) => data,
+                Ok(None) => return Err(format!("cannot read {file}: the file is gone")),
+                Err(why) => return Err(format!("cannot read {file}: {why}")),
+            };
+            let img =
+                image::load_from_memory(&data).map_err(|e| format!("{file} is not a picture that can be read: {e}"))?;
+            let (pw, ph) = (img.width(), img.height());
+            if pw == 0 || ph == 0 {
+                return Err(format!("{file} is an empty picture"));
+            }
+            Ok((pw, ph))
+        })();
+        let (pw, ph) = match checked {
+            Ok(size) => size,
+            Err(e) => {
+                return Err(if made {
+                    discard_copy(&self.dir.join(&file), e)
+                } else {
+                    e
+                });
+            }
+        };
+        let scale = (w / 3.0 / f64::from(pw)).min(h / 3.0 / f64::from(ph));
+        let (hw, hh) = (f64::from(pw) * scale / 2.0, f64::from(ph) * scale / 2.0);
+        // A picture shown before under this name may have been another one.
+        self.underlays.remove(&file);
+        self.picture_problems.remove(&file);
+        self.checkpoint();
+        let graphics = &mut self.project.pages.get_mut(page).ok_or("No page is open.")?.graphics;
+        graphics.push(wc_core::geom::Shape::Picture {
+            min: Point::new(w / 2.0 - hw, h / 2.0 - hh),
+            max: Point::new(w / 2.0 + hw, h / 2.0 + hh),
+            file: file.clone(),
+        });
+        Ok((file, graphics.len() - 1))
     }
 
     /// Take the logo off the cover and the title blocks, as one undo step. Its file stays in the
@@ -11115,6 +11178,87 @@ pub(crate) mod tests {
             "nothing written outside"
         );
         assert!(o.project.meta.logo.is_none());
+    }
+
+    #[test]
+    fn a_picture_copy_that_cannot_be_removed_is_named_in_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.png");
+        std::fs::write(&gone, b"x").unwrap();
+        assert_eq!(super::discard_copy(&gone, "damaged".into()), "damaged");
+        assert!(!gone.exists());
+        // A folder cannot be removed as a file on any system, so the removal fails.
+        let stuck = dir.path().join("stuck.png");
+        std::fs::create_dir(&stuck).unwrap();
+        let e = super::discard_copy(&stuck, "damaged".into());
+        assert!(e.starts_with("damaged; the copy "), "{e}");
+        assert!(e.contains(&stuck.display().to_string()), "{e}");
+        let why = std::fs::remove_file(&stuck).unwrap_err().to_string();
+        assert!(!why.is_empty());
+        assert!(e.ends_with(&format!("could not be removed: {why}")), "{e}");
+        assert!(stuck.exists());
+    }
+
+    #[test]
+    fn insert_picture_copies_it_and_places_it_in_proportion_as_one_undo_step() {
+        let (tmp, mut o) = project();
+        let png = |w: u32, h: u32, rgb: [u8; 3]| {
+            let mut out = Vec::new();
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb(rgb)))
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .unwrap();
+            out
+        };
+        let src = tmp.path().join("Pump photo.png");
+        std::fs::write(&src, png(40, 20, [255, 0, 0])).unwrap();
+        let before = o.project.pages[0].graphics.len();
+        let (file, i) = o.place_picture_from(0, &src).unwrap();
+        assert_eq!(file, "pictures/Pump_photo.png");
+        assert_eq!(i, before);
+        assert_eq!(std::fs::read(o.dir.join(&file)).unwrap(), png(40, 20, [255, 0, 0]));
+        let (w, h) = o.project.pages[0].size.mm();
+        let Some(wc_core::geom::Shape::Picture { min, max, file: placed }) = o.project.pages[0].graphics.get(i) else {
+            unreachable!("no picture placed");
+        };
+        assert_eq!(placed, &file);
+        // Its proportions (2:1), inside the sheet and centred on it.
+        let (pw, ph) = (max.x - min.x, max.y - min.y);
+        assert!((pw / ph - 2.0).abs() < 1e-9, "{pw} x {ph}");
+        assert!(pw <= w / 3.0 + 1e-9 && ph <= h / 3.0 + 1e-9);
+        assert!(((min.x + max.x) / 2.0 - w / 2.0).abs() < 1e-9);
+        assert!(((min.y + max.y) / 2.0 - h / 2.0).abs() < 1e-9);
+        // Another picture of the same name gets its own file; the first is kept.
+        std::fs::write(&src, png(10, 30, [0, 0, 255])).unwrap();
+        let (second, j) = o.place_picture_from(0, &src).unwrap();
+        assert_eq!(second, "pictures/Pump_photo-2.png");
+        assert_eq!(j, i + 1);
+        assert_eq!(std::fs::read(o.dir.join(&file)).unwrap(), png(40, 20, [255, 0, 0]));
+        // Each placement is one undo step.
+        assert!(o.undo());
+        assert_eq!(o.project.pages[0].graphics.len(), before + 1);
+        assert!(o.undo());
+        assert_eq!(o.project.pages[0].graphics.len(), before);
+        // A picture whose header reads but whose pixels do not: refused, and the copy it made
+        // is removed again (#2104).
+        let mut damaged = png(40, 20, [0, 255, 0]);
+        damaged.truncate(40);
+        let bad = tmp.path().join("damaged.png");
+        std::fs::write(&bad, &damaged).unwrap();
+        let history = o.history_count();
+        let err = o.place_picture_from(0, &bad).unwrap_err();
+        assert!(err.contains("not a picture that can be read"), "{err}");
+        assert!(!o.dir.join("pictures/damaged.png").exists(), "the copy is removed");
+        assert_eq!(o.project.pages[0].graphics.len(), before);
+        assert_eq!(o.history_count(), history);
+        // Not a picture: refused, nothing changes.
+        let txt = tmp.path().join("notes.txt");
+        std::fs::write(&txt, "hello").unwrap();
+        let history = o.history_count();
+        assert!(o.place_picture_from(0, &txt).unwrap_err().contains("PNG or JPEG"));
+        assert_eq!(o.project.pages[0].graphics.len(), before);
+        assert_eq!(o.history_count(), history);
+        // No such page: refused before anything is copied.
+        assert!(o.place_picture_from(99, &src).is_err());
     }
 
     #[test]

@@ -149,7 +149,7 @@ their groups are:
   Cut list, WAGO marking, WAGO configurator), Settings (Project properties, Translations), Exit.
   It is a tab like the others, not a full-window page.
 - **Home**: Draw (Select, Symbol, Wire, Black box, Rotate, Mirror), Insert (Auto-wire, Macro,
-  Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
+  Picture, Save as macro), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Select all, Delete), Graphics.
   The ribbon opens on this tab. In a window about 1760 points wide or wider its groups fit on
   one row; narrower, they wrap onto more rows.
 - **Pages**: Pages (also Move page up or down, New folder, Move to folder, Rename
