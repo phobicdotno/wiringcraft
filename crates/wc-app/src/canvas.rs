@@ -541,8 +541,9 @@ const COARSE_COLUMNS: usize = 512;
 
 /// Rectangles (`[x0, y0, x1, y1]`) covering the inside of the outline `pts` (even-odd), at the
 /// resolution of a grid over its box: the fill of an outline too costly to cut into triangles.
-/// A grid cell an edge passes through counts as inside, so the rectangles cover the outline
-/// rather than fall short of it; the cost is bounded by [`COARSE_BUDGET`].
+/// A grid cell an edge passes through anywhere in its row counts as inside (not only where the
+/// edge crosses the row's middle, which a thin spike's tip can miss), so the rectangles cover
+/// the outline rather than fall short of it; the cost is bounded by [`COARSE_BUDGET`].
 fn coarse_fill(pts: &[Pos2]) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     let Some(&first) = pts.first() else { return out };
@@ -557,27 +558,49 @@ fn coarse_fill(pts: &[Pos2]) -> Vec<[f32; 4]> {
     let rows = (COARSE_BUDGET / pts.len()).clamp(COARSE_ROWS.0, COARSE_ROWS.1);
     let cols = COARSE_COLUMNS;
     let (row_h, col_w) = ((hi.y - lo.y) / rows as f32, (hi.x - lo.x) / cols as f32);
-    // Crossings per column on one row, then whether each column is inside.
+    let col_of = |x: f32| (((x - lo.x) / col_w).max(0.0) as usize).min(cols - 1);
+    // Crossings per column on one row, then whether each column is inside; and, as running
+    // differences, the columns an edge passes through anywhere within the row.
     let mut crossings = vec![0u32; cols];
+    let mut edges = vec![0i32; cols + 1];
     for r in 0..rows {
         crossings.iter_mut().for_each(|c| *c = 0);
+        edges.iter_mut().for_each(|c| *c = 0);
         let y = lo.y + (r as f32 + 0.5) * row_h;
+        let (y0, y1) = (lo.y + r as f32 * row_h, lo.y + (r + 1) as f32 * row_h);
         for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+            if a.y.min(b.y) <= y1 && a.y.max(b.y) >= y0 {
+                // The part of the edge within the row, clipped to its top and bottom.
+                let at = |yy: f32| a.x + (yy - a.y) / (b.y - a.y) * (b.x - a.x);
+                let (xa, xb) = if a.y == b.y {
+                    (a.x, b.x)
+                } else {
+                    let (ya, yb) = (a.y.clamp(y0, y1), b.y.clamp(y0, y1));
+                    (at(ya), at(yb))
+                };
+                let (c0, c1) = (col_of(xa.min(xb)), col_of(xa.max(xb)));
+                if let Some(d) = edges.get_mut(c0) {
+                    *d += 1;
+                }
+                if let Some(d) = edges.get_mut(c1 + 1) {
+                    *d -= 1;
+                }
+            }
             // Half-open in y, so a corner on the row counts once.
             if (a.y <= y) == (b.y <= y) {
                 continue;
             }
             let x = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
-            let col = (((x - lo.x) / col_w).max(0.0) as usize).min(cols - 1);
-            if let Some(c) = crossings.get_mut(col) {
+            if let Some(c) = crossings.get_mut(col_of(x)) {
                 *c += 1;
             }
         }
-        let (y0, y1) = (lo.y + r as f32 * row_h, lo.y + (r + 1) as f32 * row_h);
         let mut inside = false;
+        let mut on_edge = 0i32;
         let mut run: Option<usize> = None;
-        for (c, &n) in crossings.iter().enumerate() {
-            let covered = inside || n > 0;
+        for (c, (&n, &d)) in crossings.iter().zip(edges.iter()).enumerate() {
+            on_edge += d;
+            let covered = inside || n > 0 || on_edge > 0;
             inside ^= n % 2 == 1;
             match (covered, run) {
                 (true, None) => run = Some(c),
@@ -5107,6 +5130,11 @@ mod tests {
         for at in inside {
             assert!(paint(&mask, at), "{at:?} is hidden by the mask");
         }
+        // The tip of the +x spike, which the middle of no row crosses: the cells its edges
+        // pass through are covered too.
+        let tip = Pos2::new(299.9, 200.0);
+        assert!(paint(&fill, tip), "{tip:?} at a spike's tip is covered");
+        assert!(paint(&mask, tip), "{tip:?} at a spike's tip is hidden by the mask");
         assert!(!paint(&mask, Pos2::new(305.0, 200.0)), "outside the mask's box");
     }
 
