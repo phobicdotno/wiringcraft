@@ -38,8 +38,10 @@ pub struct Placed {
     pub min: (f64, f64),
     pub max: (f64, f64),
     /// Already drawn in the page's operators, in the graphics' order (a picture graphic, see
-    /// [`Pen::picture`]); only its resource is added. Otherwise it is drawn over the page.
-    pub inline: bool,
+    /// [`Pen::picture`]): its file, and how many of the page's [`Prim`]s were drawn before it,
+    /// so a vector export puts it in the same place. Only its resource is added. Otherwise
+    /// (`None`) it is drawn over the page.
+    pub inline: Option<(String, usize)>,
 }
 
 /// A picture ready to embed: JPEG data as stored, or Flate-compressed samples.
@@ -487,7 +489,7 @@ impl Doc {
                     continue;
                 };
                 let _ = write!(xobjects, " /Pic{k} {obj} 0 R");
-                if placed.inline {
+                if placed.inline.is_some() {
                     continue;
                 }
                 let (x0, x1) = (placed.min.0 * PT_PER_MM, placed.max.0 * PT_PER_MM);
@@ -858,10 +860,10 @@ impl Pen {
         self.polyline(&[a, b], false);
     }
 
-    /// A picture stretched over the rectangle from `min` to `max` (page millimetres, y down),
-    /// drawn here among the other operators. A rectangle that is not finite or has no area
-    /// draws nothing.
-    pub fn picture(&mut self, image: std::sync::Arc<PageImage>, min: (f64, f64), max: (f64, f64)) {
+    /// The picture of `file` stretched over the rectangle from `min` to `max` (page
+    /// millimetres, y down), drawn here among the other operators. A rectangle that is not
+    /// finite or has no area draws nothing.
+    pub fn picture(&mut self, file: &str, image: std::sync::Arc<PageImage>, min: (f64, f64), max: (f64, f64)) {
         let (a, b) = (self.p(min.0, max.1), self.p(max.0, min.1));
         if !all_finite(&[a, b]) || b.0 - a.0 <= 0.0 || b.1 - a.1 <= 0.0 {
             return;
@@ -879,7 +881,7 @@ impl Pen {
             image,
             min,
             max,
-            inline: true,
+            inline: Some((file.to_owned(), self.prims.len())),
         });
     }
 
@@ -1407,13 +1409,13 @@ mod tests {
                         image: Arc::clone(&logo),
                         min: (0.0, 0.0),
                         max: (10.0, 10.0),
-                        inline: false,
+                        inline: None,
                     },
                     Placed {
                         image: Arc::clone(&logo),
                         min: (20.0, 0.0),
                         max: (30.0, 10.0),
-                        inline: false,
+                        inline: None,
                     },
                 ],
                 ..Drawn::default()

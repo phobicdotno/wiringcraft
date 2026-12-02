@@ -194,8 +194,8 @@ page), a page can place pictures among its drawings as `picture` shapes:
 that leads out of the project folder (`..`, an absolute path, or a link to a file outside it)
 is refused when the picture is read, and the PDF export warns instead of drawing it. The
 picture is stretched over the rectangle from `min` (top-left) to `max` (bottom-right) and stays
-upright. The canvas and the PDF export show placed pictures; SVG and DXF leave them out with a
-warning (#2091).
+upright. The canvas, the PDF and the SVG export show placed pictures, each in its place among the
+page's drawings (#2091, #2105); DXF has no pictures and leaves them out with a warning.
 
 A page in a folder (book) of the Pages panel has a `folder` field with the folder's name, such
 as `"folder": "Power"`. The field is written only when the page has a folder, so a project

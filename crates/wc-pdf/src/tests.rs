@@ -5943,23 +5943,79 @@ fn placed_picture_files_are_read_and_unsafe_paths_refused() {
     );
 }
 
-/// SVG and DXF do not show placed pictures yet, and say so (#2091).
+/// The SVG export draws a placed picture in its place among the page's drawings, as the PDF
+/// does: a drawing after it covers it. A missing file is a warning, and only DXF leaves placed
+/// pictures out (#2105).
 #[test]
-fn svg_and_dxf_say_placed_pictures_are_left_out() {
+fn svg_draws_placed_pictures_in_their_place_and_dxf_says_it_leaves_them_out() {
+    let mut png = Vec::new();
+    let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([10, 200, 30])));
+    assert!(
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .is_ok()
+    );
+    let picture = |file: &str| Shape::Picture {
+        min: Point::new(40.0, 20.0),
+        max: Point::new(100.0, 60.0),
+        file: file.into(),
+    };
     let mut project = Project::new("x");
     let mut page = Page::new("p1", "1", "Photo");
-    page.graphics.push(Shape::Picture {
-        min: Point::new(0.0, 0.0),
-        max: Point::new(10.0, 10.0),
-        file: "pictures/photo.png".into(),
-    });
+    page.graphics = vec![
+        Shape::Line {
+            a: Point::new(11.0, 11.0),
+            b: Point::new(77.0, 77.0),
+        },
+        picture("pictures/photo.png"),
+        picture("pictures/gone.png"),
+        Shape::Line {
+            a: Point::new(12.0, 12.0),
+            b: Point::new(88.0, 88.0),
+        },
+    ];
     project.pages = vec![page];
-    let (_, report) = vector::page_drawings(&project, &BTreeMap::new(), &Options::default());
+    let mut underlays = BTreeMap::new();
+    underlays.insert("pictures/photo.png".to_string(), png);
+    let opts = Options {
+        underlays,
+        ..Default::default()
+    };
+    let (pages, report) = vector::page_drawings(&project, &BTreeMap::new(), &opts);
+    assert_eq!(
+        report.warnings,
+        ["page 1: picture pictures/gone.png is missing"],
+        "only the missing file"
+    );
+    let Some(page) = pages.first() else {
+        unreachable!("one page drawn");
+    };
+    let svg = vector::svg(page);
+    assert_eq!(svg.matches("<image ").count(), 1, "the missing one is not drawn");
+    let (Some(before), Some(at), Some(after)) = (
+        svg.find("points=\"11,11 77,77\""),
+        svg.find("<image x=\"40\" y=\"20\" width=\"60\" height=\"40\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,"),
+        svg.find("points=\"12,12 88,88\""),
+    ) else {
+        unreachable!("the picture and both lines are drawn:\n{svg}");
+    };
+    assert!(before < at && at < after, "drawn between the two lines");
+    // On the drawings' layer, as in the PDF.
+    let Some(layer) = svg[..at].rfind("<g ") else {
+        unreachable!("in a group");
+    };
+    assert!(
+        svg[layer..at].contains("id=\"drawings\""),
+        "{}",
+        &svg[layer..at]
+    );
+    // DXF has no pictures: it says so for each page, and leaves the drawing as it is.
+    let (_, report) = vector::page_lines(&project, &BTreeMap::new(), &opts);
     assert!(
         report
             .warnings
             .iter()
-            .any(|w| w == "page 1: 1 placed picture(s) left out: only the PDF export shows them"),
+            .any(|w| w
+                == "page 1: 2 placed picture(s) left out: DXF has no pictures (the PDF and SVG exports show them)"),
         "{:?}",
         report.warnings
     );

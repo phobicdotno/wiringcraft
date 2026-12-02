@@ -66,8 +66,11 @@ layers; a browser just draws them. A layer appears only when the sheet has somet
 
 ## Colours, line widths and pictures
 
-- **SVG** keeps the exact colours and line widths, and embeds the project logo and any scanned
-  underlay as PNG or JPEG pictures inside the file.
+- **SVG** keeps the exact colours and line widths, and embeds the project logo, any scanned
+  underlay and the pictures placed among a page's drawings (`picture` shapes) as PNG or JPEG
+  pictures inside the file. A placed picture goes in its place among the drawings, on the
+  Drawings layer, so a drawing after it covers it, as in the PDF; one whose file is missing or
+  cannot be read is left out with a warning.
 - **DXF** is the R12 ASCII format. Colours become the nearest AutoCAD colour index (black is
   colour 7, which a CAD program shows white on a dark background). Lines wider than the default
   0.25 mm pen are polylines that carry their width; thinner lines are plain lines. Filled shapes
@@ -76,8 +79,7 @@ layers; a browser just draws them. A layer appears only when the sheet has somet
   convex and has more than 512 points, stays a closed outline. A mask (an imported WIPEOUT) is
   white `SOLID`s in colour 255, white on any background, drawn after what it hides (R12 has no
   WIPEOUT), as is the white box of a panel layout's device. DXF has no pictures: the logo and underlays are left out, with a warning.
-- Pictures placed among a page's drawings (`picture` shapes) are left out of both SVG and DXF
-  for now, with a warning; the PDF export shows them.
+- DXF also leaves out pictures placed among a page's drawings, with a warning that counts them.
 
 ## From the command line
 
