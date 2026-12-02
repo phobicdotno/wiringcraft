@@ -3627,11 +3627,7 @@ mod tests {
         assert_eq!(masks(&a_then_b), [false], "{a_then_b:?}");
         assert_eq!(said(&a_then_b).len(), 1, "{:?}", a_then_b.warnings);
         // A symbol placed after the mask but beside it does not keep the mask under.
-        let b_aside = insert.replacen("10
-20
-", "10
-200
-", 1);
+        let b_aside = insert.replacen("10\n20\n", "10\n200\n", 1);
         let a_then_aside = page(&dxf(&format!("{insert}{over}{b_aside}"), ""), 1.0, &known)?;
         assert_eq!(masks(&a_then_aside), [true], "{a_then_aside:?}");
         assert!(said(&a_then_aside).is_empty(), "{:?}", a_then_aside.warnings);
