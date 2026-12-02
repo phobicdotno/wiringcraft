@@ -5787,6 +5787,25 @@ fn a_mask_over_the_symbols_is_drawn_after_them() {
         a: Point::new(85.0, 65.0),
         b: Point::new(115.0, 65.0),
     });
+    // A T of wires with its junction dot at (100, 70), under the mask: the dot is drawn before
+    // the mask, as the canvas paints it.
+    let wire = |id: &str, a: (f64, f64), b: (f64, f64)| Wire {
+        id: id.into(),
+        from: Endpoint::Point {
+            at: Point::new(a.0, a.1),
+        },
+        to: Endpoint::Point {
+            at: Point::new(b.0, b.1),
+        },
+        via: vec![],
+        number: None,
+        potential: None,
+        cable: None,
+        route: Default::default(),
+        spec: Default::default(),
+    };
+    p1.wires.push(wire("w1", (95.0, 70.0), (105.0, 70.0)));
+    p1.wires.push(wire("w2", (100.0, 70.0), (100.0, 75.0)));
     project.pages = vec![p1];
     let symbols = BTreeMap::from([("coil".to_owned(), sym("coil", SymbolRole::Main, ["A1", "A2"]))]);
     let (pages, _) = page_drawings(&project, &symbols, &Options::default());
@@ -5820,6 +5839,13 @@ fn a_mask_over_the_symbols_is_drawn_after_them() {
         _ => None,
     });
     assert_eq!(ink, Some((0.25, (0.0, 0.0, 0.0))), "{prims:?}");
+    let dot = prims
+        .iter()
+        .position(|p| matches!(p, crate::writer::Prim::Arc { center, filled: true, .. } if *center == (100.0, 70.0)));
+    assert!(
+        dot.is_some_and(|d| d < over),
+        "the junction dot under the mask: {prims:?}"
+    );
 }
 
 /// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so

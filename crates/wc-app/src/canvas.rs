@@ -5300,6 +5300,66 @@ mod tests {
         assert_eq!(with_line, alone + 1, "the later line is painted over the mask");
     }
 
+    /// A junction dot under a mask over the symbols is painted before the mask, so the mask hides
+    /// it as in the exports (#2101).
+    #[test]
+    fn a_mask_over_the_symbols_hides_a_junction_dot() {
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let wire = |id: &str, a: Point, b: Point| wc_core::Wire {
+            id: id.into(),
+            from: Endpoint::Point { at: a },
+            to: Endpoint::Point { at: b },
+            via: vec![],
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: Default::default(),
+        };
+        let p = &mut o.project.pages[page];
+        p.wires = vec![
+            wire("w1", Point::new(80.0, 60.0), Point::new(100.0, 60.0)),
+            wire("w2", Point::new(90.0, 60.0), Point::new(90.0, 80.0)),
+        ];
+        p.graphics = vec![Shape::Mask {
+            points: vec![
+                Point::new(70.0, 40.0),
+                Point::new(110.0, 40.0),
+                Point::new(110.0, 90.0),
+                Point::new(70.0, 90.0),
+            ],
+            over: true,
+        }];
+        let mut ed = Editor {
+            page,
+            ..Editor::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let t = crate::theme::Theme::of(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut o, &mut ed, false, 1.0, true));
+        });
+        let mask = out.shapes.iter().rposition(|c| match &c.shape {
+            EShape::Path(p) => p.fill == t.paper,
+            EShape::Mesh(m) => !m.vertices.is_empty() && m.vertices.iter().all(|v| v.color == t.paper),
+            _ => false,
+        });
+        let dot = out
+            .shapes
+            .iter()
+            .position(|c| matches!(&c.shape, EShape::Circle(k) if k.fill == t.wire));
+        let (Some(mask), Some(dot)) = (mask, dot) else {
+            unreachable!("the mask and the dot are painted: {}", out.shapes.len())
+        };
+        assert!(dot < mask, "the dot under the mask ({dot} vs {mask})");
+    }
+
     /// A click on a symbol hidden under a mask over the symbols picks the mask, which is what
     /// shows there; under an ordinary mask the symbol still wins (#2101).
     #[test]
