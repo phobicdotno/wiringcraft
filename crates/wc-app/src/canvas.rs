@@ -5068,9 +5068,9 @@ mod tests {
                 "no outline in place of the fill"
             );
             out.shapes.iter().any(|c| match &c.shape {
-                EShape::Mesh(m) => m.indices.chunks_exact(3).any(|t| {
+                EShape::Mesh(m) => m.indices.as_chunks::<3>().0.iter().any(|&[i0, i1, i2]| {
                     let v = |i: u32| m.vertices.get(i as usize).map(|v| (v.pos, v.color));
-                    let (Some((a, ca)), Some((b, _)), Some((c, _))) = (v(t[0]), v(t[1]), v(t[2])) else {
+                    let (Some((a, ca)), Some((b, _)), Some((c, _))) = (v(i0), v(i1), v(i2)) else {
                         return false;
                     };
                     ca == want && Rect::from_two_pos(a.min(b).min(c), a.max(b).max(c)).contains(at)
