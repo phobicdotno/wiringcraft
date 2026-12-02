@@ -50,7 +50,9 @@ From the `ENTITIES` and `BLOCKS` sections:
 - DIMENSION, drawn by the block the file keeps for it;
 - WIPEOUT, as a mask: its clip boundary filled with the paper's colour, so what is drawn before
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
-  dark mode; PDF and SVG fill it white.
+  dark mode; PDF and SVG fill it white. Placed library symbols are drawn over all graphics, so
+  a mask drawn after a symbol in the file does not hide that symbol: the import counts such
+  masks (one whose outline holds the symbol's insertion point) in a warning.
 
 A binary DXF is refused (`save as ASCII DXF`).
 
