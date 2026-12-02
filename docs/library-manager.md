@@ -12,9 +12,9 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has three: **Library sources**, **Symbols** and
-**Manufacturer parts**. Macros, title blocks, cable types, wire termination types, terminal
-types and the classification tree follow as their own tabs (issue #2035).
+The window has a tab per kind of item. Today it has four: **Library sources**, **Symbols**,
+**Manufacturer parts** and **Macros**. Title blocks, cable types, wire termination types,
+terminal types and the classification tree follow as their own tabs (issue #2035).
 
 ## Library sources
 
@@ -124,5 +124,31 @@ copy's file stays until the next save, as for symbols. So a project closed witho
 every part file as its saved lock pins it: no thrown-away edit comes back as a local change,
 and no unpinned file is left behind.
 
-In a shared session the window shows everything but changes nothing (sources, symbols and
-parts alike, attaching included): stop sharing, or leave the session, first. Sync still works.
+## Macros
+
+The tab lists the project's own macros (its `macros` folder) first, then each library
+source's, in the sources' order, each group by name. A row shows the macro's name, its file id
+and how many variants (value sets) it has; its description is the tooltip, and a file that
+cannot be read says so. **Search** looks for every word typed in the name, file id and
+description. Insert a macro from Insert > Macro as before.
+
+For a **project macro**:
+
+- **Rename** gives it the name typed. Its file takes the name's id (`Motor starter` becomes
+  `macros/motor-starter.json`), so a From table… rule naming the old id must be changed too.
+  A name whose id another project macro has (in any letter case) is refused.
+- **Delete** removes its file.
+- **Move to library** writes it into a library source's `macros` folder and deletes the
+  project's file. Refused when that source has a macro of the same id, and for a **git**
+  source, whose local copy the next sync resets (add it in that repository instead).
+
+A **library source's** macro is not changed here; **Copy to project** copies it into the
+project's `macros` folder under its own id (refused when the project has one), where it can be
+renamed and its placeholders edited.
+
+Unlike symbols and parts, macro files are written at once: each change is one undo step that
+puts the files back as they were (Redo does it again). Undo of Move to library brings the
+project's file back; the library's copy stays.
+
+In a shared session the window shows everything but changes nothing (sources, symbols,
+parts and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

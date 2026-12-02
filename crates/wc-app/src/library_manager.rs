@@ -24,7 +24,7 @@ use wc_core::Symbol;
 use wc_core::lock::ItemKind;
 use wc_core::project::LibrarySource;
 
-use crate::state::Open;
+use crate::state::{MacroEntry, Open};
 use crate::theme::Theme;
 
 /// The window's tabs.
@@ -34,6 +34,7 @@ pub enum Tab {
     Sources,
     Symbols,
     Parts,
+    Macros,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -522,6 +523,44 @@ impl Syncs {
     }
 }
 
+/// What the macros tab changes, shown on it.
+pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
+
+/// The macros listed for `query`, grouped by where they are (the project first, then each
+/// library source in its order), each group in name order. Every word of the query is looked
+/// for in the macro's name, file id and description, in any letter case.
+pub fn grouped_macros<'a>(rows: &'a [MacroEntry], query: &str) -> Vec<(String, Vec<&'a MacroEntry>)> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut groups: Vec<(String, Vec<&MacroEntry>)> = Vec::new();
+    for m in rows {
+        let id = m.path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        let hay = format!("{} {id} {}", m.name, m.description).to_lowercase();
+        if !words.iter().all(|w| hay.contains(w.as_str())) {
+            continue;
+        }
+        match groups.iter_mut().find(|(g, _)| *g == m.source) {
+            Some((_, list)) => list.push(m),
+            None => groups.push((m.source.clone(), vec![m])),
+        }
+    }
+    for (_, list) in &mut groups {
+        list.sort_by_key(|m| m.name.to_lowercase());
+    }
+    groups
+}
+
+/// A change made on the macros tab to the picked macro.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacroChange {
+    /// Give the project's macro the typed name.
+    Rename,
+    Delete,
+    /// Copy a library source's macro into the project.
+    CopyToProject,
+    /// Move the project's macro into this library source.
+    MoveTo(String),
+}
+
 /// The window's state.
 #[derive(Default)]
 pub struct LibraryManager {
@@ -560,6 +599,15 @@ pub struct LibraryManager {
     /// The form describes a new part, not the picked one.
     pub new_part: bool,
     pub part_form: PartForm,
+    /// The macros tab's search text.
+    pub macro_query: String,
+    /// The macros listed, and the project and library versions they were read for (a change
+    /// made here reads them again).
+    macro_rows: Vec<MacroEntry>,
+    macro_rows_for: Option<(u64, u64)>,
+    /// The macro picked in the list, by its file, and the name typed for it.
+    pub picked_macro: Option<PathBuf>,
+    pub macro_name: String,
 }
 
 impl LibraryManager {
@@ -593,6 +641,16 @@ impl LibraryManager {
         &self.part_rows
     }
 
+    /// The macros listed, read again when the project or its library changed.
+    pub fn macro_rows(&mut self, open: &Open) -> &[MacroEntry] {
+        let now = (open.revision(), open.library_load());
+        if self.macro_rows_for != Some(now) {
+            self.macro_rows = open.macros();
+            self.macro_rows_for = Some(now);
+        }
+        &self.macro_rows
+    }
+
     /// Show the window; returns false once it is closed, and what it asks of the app.
     /// `syncs` are the app's running syncs (see [`Syncs`]).
     pub fn show(&mut self, ctx: &egui::Context, open: &mut Open, syncs: &mut Syncs) -> (bool, Outcome) {
@@ -608,12 +666,14 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Sources, "Library sources");
                     ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
                     ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
+                    ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
                 });
                 ui.separator();
                 match self.tab {
                     Tab::Sources => self.sources_tab(ui, open, syncs),
                     Tab::Symbols => out = self.symbols_tab(ui, open),
                     Tab::Parts => out = self.parts_tab(ui, open),
+                    Tab::Macros => self.macros_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -1068,6 +1128,173 @@ impl LibraryManager {
         self.part_form_ui(ui, open)
     }
 
+    fn macros_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(MACROS_NOTE).color(theme.faint));
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.macro_query)
+                    .hint_text("name, file or description")
+                    .desired_width(300.0),
+            );
+        });
+        self.macro_rows(open);
+        let mut picked = None;
+        let groups = grouped_macros(&self.macro_rows, &self.macro_query);
+        if groups.is_empty() {
+            ui.label(RichText::new("No macros match.").color(theme.faint));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("library manager macros")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let searching = !self.macro_query.trim().is_empty();
+                for (source, rows) in &groups {
+                    egui::CollapsingHeader::new(format!("{source} ({})", rows.len()))
+                        .id_salt(("macros", source))
+                        .default_open(true)
+                        .open(searching.then_some(true))
+                        .show(ui, |ui| {
+                            for m in rows {
+                                let id = m.path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+                                let mut text = format!("{}  ({id})", m.name);
+                                if !m.value_sets.is_empty() {
+                                    text.push_str(&format!("  {} variants", m.value_sets.len()));
+                                }
+                                if m.error.is_some() {
+                                    text.push_str("  (cannot be read)");
+                                }
+                                let on = self.picked_macro.as_ref() == Some(&m.path);
+                                let r = ui.selectable_label(on, text);
+                                let hint = m.error.as_deref().unwrap_or(&m.description);
+                                let r = if hint.is_empty() { r } else { r.on_hover_text(hint) };
+                                if r.clicked() {
+                                    picked = Some(m.path.clone());
+                                }
+                            }
+                        });
+                }
+            });
+        if let Some(p) = picked {
+            self.pick_macro(p);
+        }
+        ui.separator();
+        let Some(m) = self
+            .picked_macro
+            .as_ref()
+            .and_then(|p| self.macro_rows.iter().find(|m| &m.path == p))
+            .cloned()
+        else {
+            ui.label(RichText::new("Pick a macro to rename, delete, copy or move it.").color(theme.faint));
+            return;
+        };
+        ui.label(RichText::new(format!("{} ({})", m.name, m.source)).strong());
+        if m.project {
+            let mut change = None;
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut self.macro_name).desired_width(220.0));
+                if ui
+                    .button("Rename")
+                    .on_hover_text("Give the macro this name; its file takes the name's id")
+                    .clicked()
+                {
+                    change = Some(MacroChange::Rename);
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Delete")
+                    .on_hover_text("Delete the project's macro; Undo brings it back")
+                    .clicked()
+                {
+                    change = Some(MacroChange::Delete);
+                }
+                let sources: Vec<String> = open.project.meta.libraries.iter().map(|l| l.name.clone()).collect();
+                ui.add_enabled_ui(!sources.is_empty(), |ui| {
+                    ui.menu_button("Move to library", |ui| {
+                        for name in sources {
+                            if ui.button(&name).clicked() {
+                                change = Some(MacroChange::MoveTo(name));
+                                ui.close_menu();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Write the macro into a library source's macros folder and delete the project's copy \
+                         (Undo brings the copy back; the library's file stays)",
+                    );
+                });
+            });
+            if let Some(c) = change {
+                self.apply_macro(open, c);
+            }
+        } else {
+            if ui
+                .button("Copy to project")
+                .on_hover_text("Copy this library macro into the project's macros folder, where it can be changed")
+                .clicked()
+            {
+                self.apply_macro(open, MacroChange::CopyToProject);
+            }
+            ui.label(
+                RichText::new("This is a library source's macro: it is changed in its library, not here.")
+                    .color(theme.faint),
+            );
+        }
+    }
+
+    /// Pick a macro in the list by its file: its name fills the field.
+    pub fn pick_macro(&mut self, path: PathBuf) {
+        if let Some(m) = self.macro_rows.iter().find(|m| m.path == path) {
+            self.macro_name = m.name.clone();
+        }
+        self.picked_macro = Some(path);
+    }
+
+    /// Change the picked macro; the outcome shows as the message.
+    pub fn apply_macro(&mut self, open: &mut Open, change: MacroChange) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(path) = self.picked_macro.clone() else {
+            return;
+        };
+        let name = self
+            .macro_rows
+            .iter()
+            .find(|m| m.path == path)
+            .map_or_else(|| path.display().to_string(), |m| m.name.clone());
+        let result = match change {
+            MacroChange::Rename => open.rename_macro(&path, &self.macro_name).map(|to| {
+                self.picked_macro = Some(to);
+                format!("Renamed macro {name} to {}.", self.macro_name.trim())
+            }),
+            MacroChange::Delete => open.delete_macro(&path).map(|()| {
+                self.picked_macro = None;
+                format!("Deleted macro {name}; Undo brings it back.")
+            }),
+            MacroChange::CopyToProject => open.copy_macro_to_project(&path).map(|to| {
+                self.picked_macro = Some(to);
+                format!("Copied macro {name} into the project.")
+            }),
+            MacroChange::MoveTo(source) => open.move_macro_to_source(&path, &source).map(|to| {
+                self.picked_macro = Some(to);
+                format!("Moved macro {name} to library {source}.")
+            }),
+        };
+        // What changed on disk is listed again.
+        self.macro_rows_for = None;
+        self.message = match result {
+            Ok(m) => m,
+            Err(e) => e,
+        };
+    }
+
     /// Empty the form for a new part.
     pub fn start_new_part(&mut self) {
         self.new_part = true;
@@ -1313,6 +1540,131 @@ mod tests {
             saved.meta.libraries.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
             ["starter", "shop", "web"]
         );
+        Ok(())
+    }
+
+    /// A macro of one line, named `name`, written as `<root>/macros/<id>.json`.
+    fn write_macro(root: &std::path::Path, id: &str, name: &str, description: &str) -> std::path::PathBuf {
+        let m = wc_core::macros::Macro {
+            name: name.into(),
+            description: description.into(),
+            graphics: vec![wc_core::Shape::Line {
+                a: wc_core::geom::Point::new(0.0, 0.0),
+                b: wc_core::geom::Point::new(10.0, 0.0),
+            }],
+            ..Default::default()
+        };
+        wc_core::macros::write_macro(root, id, &m).unwrap()
+    }
+
+    /// The macros tab lists the project's macros, then each library source's, searched by
+    /// name, file id and description; a project macro is renamed, moved to a library and
+    /// deleted, a library's is copied into the project, each one undo step (#2035).
+    #[test]
+    fn macros_are_listed_renamed_copied_moved_and_deleted_as_undo_steps() -> Result<(), String> {
+        let (tmp, mut o) = crate::state::tests::project();
+        // A folder library of the test's own (the starter library is the repository's).
+        let lib_root = tmp.path().join("shop");
+        std::fs::create_dir_all(lib_root.join("symbols")).map_err(|e| e.to_string())?;
+        let mut m = LibraryManager::for_project(&o);
+        m.new_name = "shop".into();
+        m.new_location = "../shop".into();
+        m.add(&mut o);
+        let starter = "shop".to_owned();
+        let motor = write_macro(&o.dir, "motor", "Motor", "DOL starter");
+        write_macro(&lib_root, "lamp", "Lamp", "Pilot light");
+        m.tab = Tab::Macros;
+        let rows = m.macro_rows(&o).to_vec();
+        let groups = grouped_macros(&rows, "");
+        assert_eq!(groups.first().map(|(g, _)| g.as_str()), Some("project"), "{groups:?}");
+        assert!(
+            groups
+                .iter()
+                .any(|(g, l)| *g == starter && l.iter().any(|e| e.name == "Lamp"))
+        );
+        let found = grouped_macros(&rows, "dol");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].1.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Motor"]
+        );
+        assert!(grouped_macros(&rows, "pilot lamp").iter().any(|(_, l)| l.len() == 1));
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t.starts_with("Motor")), "{shown:?}");
+
+        // Rename: the file takes the new name's id; Undo puts the old file back.
+        m.pick_macro(motor.clone());
+        m.macro_name = "Motor starter".into();
+        m.apply_macro(&mut o, MacroChange::Rename);
+        let renamed = o.dir.join("macros").join("motor-starter.json");
+        assert!(renamed.is_file() && !motor.exists(), "{}", m.message);
+        assert_eq!(m.picked_macro.as_ref(), Some(&renamed));
+        let back = wc_core::macros::read_macro(&renamed).map_err(|e| e.to_string())?;
+        assert_eq!(back.name, "Motor starter");
+        o.undo();
+        assert!(motor.is_file() && !renamed.exists(), "undo puts the old file back");
+        o.redo();
+        assert!(renamed.is_file() && !motor.exists(), "redo renames it again");
+        // A name whose id another macro has is refused, and nothing changes.
+        write_macro(&o.dir, "pump", "Pump", "");
+        m.pick_macro(renamed.clone());
+        m.macro_name = "PUMP".into();
+        m.apply_macro(&mut o, MacroChange::Rename);
+        assert!(m.message.contains("already"), "{}", m.message);
+        assert!(renamed.is_file());
+
+        // Delete, then Undo.
+        m.apply_macro(&mut o, MacroChange::Delete);
+        assert!(!renamed.exists(), "{}", m.message);
+        assert_eq!(m.picked_macro, None);
+        o.undo();
+        assert!(renamed.is_file(), "undo brings it back");
+
+        // A library macro is copied into the project, and is not deleted from here.
+        let lamp = lib_root.join("macros").join("lamp.json");
+        m.pick_macro(lamp.clone());
+        m.apply_macro(&mut o, MacroChange::Delete);
+        assert!(lamp.is_file() && m.message.contains("library"), "{}", m.message);
+        m.pick_macro(lamp.clone());
+        m.apply_macro(&mut o, MacroChange::CopyToProject);
+        let copied = o.dir.join("macros").join("lamp.json");
+        assert!(copied.is_file() && lamp.is_file(), "{}", m.message);
+        o.undo();
+        assert!(!copied.exists(), "undo takes the copy back");
+
+        // Move to the library: written there, the project's copy deleted (Undo brings it back).
+        m.pick_macro(renamed.clone());
+        m.apply_macro(&mut o, MacroChange::MoveTo(starter.clone()));
+        let moved = lib_root.join("macros").join("motor-starter.json");
+        assert!(moved.is_file() && !renamed.exists(), "{}", m.message);
+        o.undo();
+        assert!(
+            renamed.is_file() && moved.is_file(),
+            "the copy is back, the library keeps its file"
+        );
+        // Moving it again is refused: the library has that macro now.
+        m.pick_macro(renamed.clone());
+        m.apply_macro(&mut o, MacroChange::MoveTo(starter));
+        assert!(m.message.contains("already") && renamed.is_file(), "{}", m.message);
+
+        // A git source is refused: its next sync would drop the file.
+        o.project.meta.libraries.push(LibrarySource {
+            name: "web".into(),
+            kind: "git".into(),
+            location: "https://example.com/lib.git".into(),
+            reference: None,
+        });
+        m.pick_macro(renamed.clone());
+        m.apply_macro(&mut o, MacroChange::MoveTo("web".into()));
+        assert!(m.message.contains("git source") && renamed.is_file(), "{}", m.message);
+
+        // A shared session changes nothing.
+        m.shared = true;
+        m.apply_macro(&mut o, MacroChange::Delete);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert!(renamed.is_file());
         Ok(())
     }
 
