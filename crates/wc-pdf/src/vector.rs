@@ -46,6 +46,9 @@ pub struct Picture {
     pub at: Option<usize>,
 }
 
+/// A picture file's MIME type and bytes, checked once and shared by its placements.
+type Prepared = (&'static str, std::sync::Arc<Vec<u8>>);
+
 /// A picture file checked to be one the PDF export can show too, with its size in pixels.
 fn checked(bytes: &[u8]) -> Result<(&'static str, (u32, u32)), String> {
     let img = crate::picture::decode(bytes)?;
@@ -180,13 +183,21 @@ fn drawings(
             if with_pictures {
                 // The pictures the page drew among its drawings, where it drew them. One whose
                 // file is missing or unreadable was not drawn, and `draw_page` warned about it.
+                // A file placed more than once is checked and copied once, its copy shared.
+                let mut prepared: std::collections::HashMap<&str, Option<Prepared>> = std::collections::HashMap::new();
                 pictures.extend(drawn.pictures.iter().filter_map(|placed| {
                     let (file, at) = placed.inline.as_ref()?;
-                    let bytes = options.underlays.get(file)?;
-                    let (mime, _) = checked(bytes).ok()?;
+                    let (mime, bytes) = prepared
+                        .entry(file.as_str())
+                        .or_insert_with(|| {
+                            let bytes = options.underlays.get(file)?;
+                            let (mime, _) = checked(bytes).ok()?;
+                            Some((mime, std::sync::Arc::new(bytes.clone())))
+                        })
+                        .clone()?;
                     Some(Picture {
                         mime,
-                        bytes: std::sync::Arc::new(bytes.clone()),
+                        bytes,
                         min: placed.min,
                         max: placed.max,
                         on_top: false,
