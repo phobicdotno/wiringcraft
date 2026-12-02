@@ -1154,6 +1154,8 @@ impl chrome::Status for StatusView<'_> {
                 })
             }
             Action::Mirror if self.ed.panel.is_some() => false,
+            // A picture goes on the schematic page, which a panel shown hides.
+            Action::InsertPicture => has && self.ed.panel.is_none(),
             Action::Rotate | Action::Mirror if self.ed.tool == Tool::Place => has,
             Action::Rotate | Action::Mirror => {
                 has && self.ed.selection.iter().any(|s| matches!(s, Selection::Symbol(_)))
@@ -3556,6 +3558,24 @@ impl App {
                 Err(e) => self.ed.message = e,
             },
             Action::InsertMacro => self.dialog = Some(Dialog::Macros(open.macros())),
+            Action::InsertPicture => {
+                let src = match pick_open("Picture to place", &open.dir, ("Pictures", &["png", "jpg", "jpeg"])) {
+                    Picked::Path(f) => f,
+                    Picked::Cancelled => return,
+                    Picked::Failed(e) | Picked::Unsure(e) => {
+                        self.dialog = Some(Dialog::Message(e));
+                        return;
+                    }
+                };
+                match open.place_picture_from(page, &src) {
+                    Ok((file, i)) => {
+                        self.ed.message = format!("Placed {file}; drag it to move it.");
+                        self.ed.set_tool(Tool::Select);
+                        self.ed.selection = vec![Selection::Graphic(i)];
+                    }
+                    Err(e) => self.ed.message = format!("The picture was not placed: {e}"),
+                }
+            }
             Action::ExportDrawings => self.pending = Some(Pending::Export(Export::Drawings)),
             a if imports::Kind::of(a).is_some() => {
                 if let Some(kind) = imports::Kind::of(a) {
@@ -15750,6 +15770,17 @@ mod held_tests {
         ed.panel_pick = Some(0);
         assert_eq!(held_for(Action::Rotate, &ed, &project), None);
         assert_eq!(held_for(Action::Mirror, &ed, &project).as_deref(), Some("Kim"));
+    }
+
+    #[test]
+    fn insert_picture_is_refused_on_a_page_someone_else_holds() {
+        let mut project = wc_core::Project::new("x");
+        project.pages.push(wc_core::Page::new("p1", "1", "Mains"));
+        let mut ed = Editor::default();
+        ed.page = project.pages.len() - 1;
+        assert_eq!(held_for(Action::InsertPicture, &ed, &project), None);
+        ed.held_by.insert("p1".into(), "Kim".into());
+        assert_eq!(held_for(Action::InsertPicture, &ed, &project).as_deref(), Some("Kim"));
     }
 
     #[test]

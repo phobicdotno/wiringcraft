@@ -193,6 +193,8 @@ const MENUS: &[(&str, &[Item])] = &[
             Line,
             Do(Action::InsertMacro),
             Do(Action::SaveMacro),
+            Line,
+            Do(Action::InsertPicture),
         ],
     ),
     (
