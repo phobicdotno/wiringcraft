@@ -146,7 +146,8 @@ is the symbol's origin. Each pin points out from the side of the symbol it is ne
 DXF: pins are POINT entities, and circles on a layer named `PIN`, `PINS`, `WC_PIN`, `CONNECTION`
 or `CONNECTIONS` (in capitals). A text on such a layer within 6 mm of a pin names it; other pins
 are numbered 1, 2, ... Pins are ordered top to bottom, then left to right. Everything else on a
-pin layer is left out. The entities read and left out are those of a page import.
+pin layer is left out. The entities read and left out are those of a page import, except that
+an IMAGE is not read: a symbol holds no pictures.
 
 SVG: pins are shapes (`circle`, `rect`, `line` and the like) with `id="pin:NAME"`,
 `data-pin="NAME"` or `class="pin"` (numbered by their place); they are not drawn. The pin sits
@@ -166,6 +167,6 @@ widths, `<use>`, `<image>`, anything inside `<defs>`, `<symbol>`, `<marker>`, `<
 ## Part footprints
 
 `import footprint-dxf` reads a maker's outline drawing (the front view, in mm at 1:1) as a
-part's footprint for cabinet layouts. It reads the same entities as a page import and keeps all
-of them, moved so the drawing's top-left corner is at 0, 0; the drawing's extents give the
+part's footprint for cabinet layouts. It reads the same entities as a page import (except IMAGE,
+which only a page import places) and keeps all of them, moved so the drawing's top-left corner is at 0, 0; the drawing's extents give the
 footprint's width and height. Block references are always drawn, never placed as symbols.
