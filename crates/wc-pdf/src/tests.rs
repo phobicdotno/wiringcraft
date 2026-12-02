@@ -2913,7 +2913,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{4e2d}", 556.0),
+        ("\u{1f600}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4350,7 +4350,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д中"),
+        writer::text_runs("→Д\u{1f600}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4491,19 +4491,231 @@ fn a_missing_symbol_is_warned_about_once_per_page_with_its_placements() {
 
 #[test]
 fn text_the_pdf_cannot_print_is_warned_about_once_per_sheet() {
-    // Neither Helvetica nor the embedded Inter has Chinese: it prints as '?', so say so (Latin-1,
-    // the euro and dashes print in Helvetica, Ω and Cyrillic in Inter, and an arrow prints as
-    // '>' on purpose).
+    // No embedded font prints an emoji (beyond the Basic Multilingual Plane): it prints as '?', so say so (Latin-1, the euro and dashes
+    // print in Helvetica, Ω and Cyrillic in Inter, Chinese in the CJK font when there is one, and
+    // an arrow prints as '>' on purpose).
     let mut project = Project::new("Demo");
     project.pages = vec![
-        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 中文 中"),
+        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 😀😁 😀"),
         Page::new("p2", "2", "Pumpe – Ålesund 200 € → B"),
     ];
     let (_, report) = export(&project, &BTreeMap::new(), &Options::default());
-    assert_eq!(
-        report.warnings,
-        vec!["page 1: the PDF cannot print 中 文 in its text; they show as ?".to_string()]
+    // After it, any Chinese, Japanese and Korean font that could not be used, and why.
+    let mut expected = vec!["page 1: the PDF cannot print 😀 😁 in its text; they show as ?".to_string()];
+    expected.extend(
+        wc_core::font::cjk_font_problems()
+            .into_iter()
+            .map(|why| format!("Chinese, Japanese and Korean font left out: {why}")),
     );
+    assert_eq!(report.warnings, expected);
+}
+
+#[test]
+fn chinese_japanese_and_korean_print_with_the_cjk_font() {
+    // CI installs a CJK font on Linux and asks for it with this variable; elsewhere a computer
+    // without one prints those characters as '?' (see the test above).
+    let Some(cjk) = wc_core::font::cjk_font() else {
+        assert!(
+            std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+            "no CJK font found (set {} to one)",
+            wc_core::font::CJK_FONT_ENV
+        );
+        eprintln!("skipped: no Chinese, Japanese and Korean font on this computer");
+        return;
+    };
+    let mut project = Project::new("Demo");
+    project.pages = vec![
+        Page::new("p1", "1", "配电柜 +K1"),
+        Page::new("p2", "2", "制御盤 배전반 Шкаф"),
+    ];
+    let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+    let text = String::from_utf8_lossy(&pdf);
+    // Each character comes from the first CJK font that has it (on Windows, Microsoft YaHei
+    // for the Chinese and Japanese, then Malgun Gothic for the Hangul).
+    let mut used: std::collections::BTreeSet<wc_core::font::Embedded> = Default::default();
+    for c in "配电柜制御盤배전반".chars() {
+        let Some(g) = wc_core::font::unicode_glyph(c) else {
+            // Only a computer whose fonts lack it, and CI asks for all of them on Linux.
+            assert!(
+                std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_none_or(|v| v.is_empty()),
+                "no CJK font has {c}"
+            );
+            assert!(report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+            continue;
+        };
+        assert!(matches!(g.font, wc_core::font::Embedded::Cjk(_)), "{c}: {g:?}");
+        assert!(g.width > 500.0 && g.width < 1500.0, "{c}: {g:?}");
+        assert!(!report.warnings.iter().any(|w| w.contains(c)), "{:?}", report.warnings);
+        let code = format!("{:04X}", u32::from(c));
+        assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
+        used.insert(g.font);
+    }
+    // The title runs from Helvetica into the CJK fonts, by code point: a run per font, so 配 and
+    // 电 share one only when the same font has both.
+    let fonts: Vec<_> = "配电柜".chars().map(wc_core::font::unicode_glyph).collect();
+    if let [Some(pei), Some(dian), Some(gui)] = fonts[..] {
+        let mut expected = vec![("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned())];
+        for (g, code) in [(pei, "914D"), (dian, "7535")] {
+            match expected.last_mut() {
+                Some((f, codes)) if *f == writer::font_resource(g.font) => codes.push_str(code),
+                _ => expected.push((writer::font_resource(g.font), code.to_owned())),
+            }
+        }
+        assert_eq!(writer::text_runs("K1 配电"), expected);
+        if pei.font == dian.font && dian.font == gui.font {
+            assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
+        }
+    }
+    // Inter for the Cyrillic and a font per CJK font used, each an embedded subset with a
+    // ToUnicode map, so the text copies and searches as written.
+    assert_eq!(text.matches("/Subtype /Type0").count(), 1 + used.len());
+    assert_eq!(text.matches("/FontFile2 ").count(), 1 + used.len());
+    assert!(text.contains("+Inter-Regular /CIDSystemInfo"));
+    assert_eq!(text.matches("/Font << /F1 3 0 R /F2 ").count(), 2);
+    for font in &used {
+        let wc_core::font::Embedded::Cjk(i) = *font else {
+            unreachable!("only CJK fonts are collected");
+        };
+        let Some(f) = wc_core::font::cjk_font_at(usize::from(i)) else {
+            unreachable!("font {i} printed a glyph");
+        };
+        assert!(text.contains(&format!("+{} /CIDSystemInfo", f.name)), "{}", f.name);
+        assert!(text.contains(&format!(" /{} ", writer::font_resource(*font))));
+    }
+    // Only the glyphs used go in: the PDF is a small part of the fonts it prints with.
+    let fonts_used: usize = used
+        .iter()
+        .filter_map(|f| match *f {
+            wc_core::font::Embedded::Cjk(i) => wc_core::font::cjk_font_at(usize::from(i)),
+            wc_core::font::Embedded::Inter => None,
+        })
+        .map(|f| f.data.len())
+        .sum();
+    if fonts_used > 0 {
+        assert!(pdf.len() < fonts_used / 4, "{} of {fonts_used} bytes", pdf.len());
+    }
+    let _ = cjk;
+}
+
+/// `font` with its `cmap` replaced by one that maps only `chars`, each to the glyph it has in
+/// `font`: a test font that has just those characters.
+fn font_with_only(font: &[u8], chars: &[char]) -> Vec<u8> {
+    let Ok(face) = ttf_parser::Face::parse(font, 0) else {
+        unreachable!("the font does not parse");
+    };
+    // A format 12 subtable (Windows, full Unicode): one group per character.
+    let mut sub = Vec::new();
+    sub.extend_from_slice(&12u16.to_be_bytes());
+    sub.extend_from_slice(&0u16.to_be_bytes());
+    sub.extend_from_slice(&u32::try_from(16 + 12 * chars.len()).unwrap_or(0).to_be_bytes());
+    sub.extend_from_slice(&0u32.to_be_bytes());
+    sub.extend_from_slice(&u32::try_from(chars.len()).unwrap_or(0).to_be_bytes());
+    for &c in chars {
+        let Some(g) = face.glyph_index(c) else {
+            unreachable!("the font has no {c}");
+        };
+        sub.extend_from_slice(&u32::from(c).to_be_bytes());
+        sub.extend_from_slice(&u32::from(c).to_be_bytes());
+        sub.extend_from_slice(&u32::from(g.0).to_be_bytes());
+    }
+    let mut cmap = Vec::new();
+    for v in [0u16, 1, 3, 10] {
+        cmap.extend_from_slice(&v.to_be_bytes());
+    }
+    cmap.extend_from_slice(&12u32.to_be_bytes());
+    cmap.extend_from_slice(&sub);
+    // Appended at the end, with the table record pointed at it.
+    let mut out = font.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let at = out.len();
+    out.extend_from_slice(&cmap);
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let Some(rec) = (0..count).map(|i| 12 + 16 * i).find(|&r| &font[r..r + 4] == b"cmap") else {
+        unreachable!("the font has no cmap");
+    };
+    out.splice(rec + 8..rec + 12, u32::try_from(at).unwrap_or(0).to_be_bytes());
+    out.splice(rec + 12..rec + 16, u32::try_from(cmap.len()).unwrap_or(0).to_be_bytes());
+    out
+}
+
+/// Set in the test process [`two_cjk_fonts_each_print_what_the_other_lacks`] starts, which
+/// reads the two fonts it names in `WIRINGCRAFT_CJK_FONT`.
+const TWO_FONTS_CHILD: &str = "WIRINGCRAFT_TEST_TWO_CJK_FONTS";
+
+#[test]
+fn two_cjk_fonts_each_print_what_the_other_lacks() {
+    if std::env::var_os(TWO_FONTS_CHILD).is_some() {
+        // The first font has 中 and 文, the second 文 and 字 (none of 中, あ and 가).
+        let font = |c| wc_core::font::unicode_glyph(c).map(|g| g.font);
+        assert_eq!(font('中'), Some(wc_core::font::Embedded::Cjk(0)));
+        assert_eq!(
+            font('文'),
+            Some(wc_core::font::Embedded::Cjk(0)),
+            "the first font that has it"
+        );
+        assert_eq!(
+            font('字'),
+            Some(wc_core::font::Embedded::Cjk(1)),
+            "the next font that has it"
+        );
+        assert_eq!(font('\u{3042}'), None);
+        assert_eq!(
+            writer::text_runs("中文字"),
+            vec![("F3", "4E2D6587".to_owned()), ("F4", "5B57".to_owned())]
+        );
+        let mut project = Project::new("Demo");
+        project.pages = vec![Page::new("p1", "1", "中文字")];
+        let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let text = String::from_utf8_lossy(&pdf);
+        // Each font its own embedded subset, and no Inter.
+        assert_eq!(text.matches("/Subtype /Type0").count(), 2);
+        assert_eq!(text.matches("/FontFile2 ").count(), 2);
+        assert!(
+            text.contains(" /F3 ") && text.contains(" /F4 "),
+            "both fonts are page resources"
+        );
+        assert!(text.contains("<4E2D6587> Tj") && text.contains("<5B57> Tj"));
+        return;
+    }
+    let required = std::env::var_os("WIRINGCRAFT_REQUIRE_CJK_FONT").is_some_and(|v| !v.is_empty());
+    let Some(source) = wc_core::font::cjk_font().filter(|f| {
+        ttf_parser::Face::parse(&f.data, 0)
+            .is_ok_and(|face| "中文字".chars().all(|c| face.glyph_index(c).is_some_and(|g| g.0 != 0)))
+    }) else {
+        assert!(!required, "no CJK font with 中文字");
+        eprintln!("skipped: no Chinese font on this computer");
+        return;
+    };
+    let Ok(tmp) = tempfile::tempdir() else {
+        unreachable!("no temporary folder");
+    };
+    let first = tmp.path().join("first.ttf");
+    let second = tmp.path().join("second.ttf");
+    let wrote = std::fs::write(&first, font_with_only(&source.data, &['中', '文']))
+        .and_then(|()| std::fs::write(&second, font_with_only(&source.data, &['文', '字'])));
+    assert!(wrote.is_ok(), "{wrote:?}");
+    let Ok(paths) = std::env::join_paths([&first, &second]) else {
+        unreachable!("the paths cannot be joined");
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        unreachable!("no test program");
+    };
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "tests::two_cjk_fonts_each_print_what_the_other_lacks",
+            "--nocapture",
+        ])
+        .env(wc_core::font::CJK_FONT_ENV, paths)
+        .env(TWO_FONTS_CHILD, "1")
+        .output();
+    let Ok(out) = out else {
+        unreachable!("the test program does not run: {out:?}");
+    };
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{log}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(log.contains("1 passed"), "{log}");
 }
 
 #[test]

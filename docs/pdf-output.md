@@ -160,8 +160,33 @@ Characters WinAnsi has no code for, such as Cyrillic (`Ш1`), Greek (`Ω`, `μ`)
 Latin Extended, print with Inter, the interface font (SIL Open Font License). Only the glyphs the
 document uses are embedded (a TrueType subset), with a `ToUnicode` map, so the text can be copied
 and searched. Texts are measured with the same widths, so a Cyrillic title fits its box like a
-Latin one. Characters Inter has no glyph for either (Chinese, Japanese, emoji, control
-characters) print as `?`, and the export warns with the page number and the characters.
+Latin one.
+
+Chinese, Japanese and Korean print with a font found on the computer, embedded the same way (a
+subset with a `ToUnicode` map), so that the repository and the program do not carry a font of
+10 MB or more. It must have TrueType outlines (a `.ttf`, or the first font of a `.ttc`); fonts
+with CFF outlines, such as the OpenType Noto Sans CJK, are not used. A character comes from the
+first of these that has it, so a font made for Chinese that lacks Hangul is followed by a Korean
+one (each font is read only when a character the ones before it lack is printed):
+
+- Linux: WenQuanYi Zen Hei, then WenQuanYi Micro Hei (`fonts-wqy-zenhei`, `fonts-wqy-microhei`
+  on Debian and Ubuntu), Droid Sans Fallback and AR PL UMing.
+- Windows: Microsoft YaHei, SimSun, MS Gothic, Malgun Gothic and MingLiU (`%WINDIR%\Fonts`).
+- macOS: Arial Unicode, then STHeiti.
+
+The environment variable `WIRINGCRAFT_CJK_FONT` names other font files to use instead, first
+first, separated as in `PATH`; set but empty, none is used. A font named there need not have any
+particular character: one that only adds what the fonts before it lack is used for those. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
+embedding exception; the Windows and macOS fonts may be embedded in documents). The editor shows
+these characters with the same fonts (as many as it takes for Chinese, Japanese and Korean to
+each have one, so a font that only adds rarer characters prints them but the editor shows a box),
+and texts are measured with their widths.
+
+Characters no font has a glyph for (Chinese, Japanese and Korean on a computer without such a
+font, Ethiopic, emoji and others outside the Basic Multilingual Plane, control characters) print
+as `?`, and the export warns with the page number and the characters. When it does, it also names
+each Chinese, Japanese and Korean font file that could not be used (missing, unreadable, or
+without TrueType outlines) and why, so a wrong `WIRINGCRAFT_CJK_FONT` can be put right.
 Bookmarks, layer names and the document title can hold any character.
 
 Revision letters stay Latin-1 only: Cyrillic and Greek print, but their `А`, `В`, `Е`, `Ο` read
