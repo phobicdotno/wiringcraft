@@ -3057,15 +3057,19 @@ impl Open {
                 }
             }
         }
-        // So is a part file a failed library update could not put back.
-        if let Some(id) = self.part_repairs.get(&rel).cloned()
-            && let Ok(outside) = store::read_vendored_part(&self.dir, &id)
-            && outside.id == id
-        {
-            if let Some(entry) = self.project.lock.parts.get_mut(&id) {
-                entry.hash = outside.hash();
+        // So is a part file a failed library update could not put back. One that holds no
+        // part of that id cannot be taken in: it keeps waiting, so the save still refuses and
+        // asks again, and the lock never names a version the file does not hold.
+        if let Some(id) = self.part_repairs.get(&rel).cloned() {
+            match store::read_vendored_part(&self.dir, &id) {
+                Ok(outside) if outside.id == id => {
+                    if let Some(entry) = self.project.lock.parts.get_mut(&id) {
+                        entry.hash = outside.hash();
+                    }
+                    self.parts.insert(id, outside);
+                }
+                _ => return,
             }
-            self.parts.insert(id, outside);
         }
         self.drop_unwritten(&rel);
     }
@@ -10632,6 +10636,41 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&part_file).unwrap(), outside_bytes);
         assert_eq!(o.parts[pid], outside);
         assert_eq!(o.project.lock.parts[pid].hash, outside.hash());
+    }
+
+    #[test]
+    fn keeping_an_outside_part_file_that_holds_no_such_part_keeps_asking() {
+        let (tmp, mut o) = project();
+        o.place(1, "wc.coil", Point::new(20.0, 20.0)).unwrap();
+        let pid = "example.ex-ct-9-24dc";
+        o.ensure_part(pid).unwrap();
+        let old = o.parts[pid].clone();
+        changed_part_in_mine(&o, tmp.path(), pid);
+        let coil = o.symbols["wc.coil"].clone();
+        let lib = library_first(&mut o, tmp.path(), &coil);
+        o.save().unwrap();
+        let pin = o.project.lock.parts[pid].hash.clone();
+        let part_file = store::vendor_path(&o.dir, ItemKind::Part, pid).unwrap();
+        let before = std::fs::read(&part_file).unwrap();
+        o.block_after_snapshot = Some(part_file.clone());
+        o.update_library(&lib, None).unwrap_err();
+        std::fs::remove_dir(&part_file).unwrap();
+        let mut other = old.clone();
+        other.id = "example.other".into();
+        for bytes in [b"{ not json".to_vec(), serde_json::to_vec(&other).unwrap()] {
+            std::fs::write(&part_file, &bytes).unwrap();
+            assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
+            // Kept, it cannot be taken in: the save still refuses, and nothing is pinned.
+            o.keep_outside_version(&part_file);
+            assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
+            assert_eq!(o.project.lock.parts[pid].hash, pin);
+            assert_eq!(o.parts[pid], old);
+            assert_eq!(std::fs::read(&part_file).unwrap(), bytes);
+        }
+        // Writing over it puts the backup back.
+        o.write_over_outside_version(&part_file);
+        o.save().unwrap();
+        assert_eq!(std::fs::read(&part_file).unwrap(), before);
     }
 
     #[test]
