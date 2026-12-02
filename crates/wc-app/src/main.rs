@@ -456,6 +456,11 @@ struct App {
     fetch: Option<BaseFetch>,
     /// File > Import running on a worker thread ([`App::poll_import`]).
     importing: Option<Importing>,
+    /// File > Archive project or Unarchive running on a worker thread ([`App::poll_zip`]).
+    zipping: Option<Zipping>,
+    /// The folder Unarchive and open unpacked, opened once nothing holds the open project
+    /// ([`App::poll_unarchived`]).
+    unarchived: Option<PathBuf>,
     /// Actions that save the project, waiting one frame for the field that had the keyboard to
     /// enter what was typed in it ([`wait_for_typed_value`]).
     after_typed: Vec<Action>,
@@ -503,6 +508,83 @@ struct ImportAsNew {
 
 /// Said when something waits for an import that is running.
 const IMPORT_RUNNING: &str = "An import is running; wait until it is done.";
+
+/// File > Archive project or Unarchive running on a worker thread (#2093): the window keeps
+/// drawing while the zip is written or unpacked, and [`App::poll_zip`] takes the result in.
+struct Zipping {
+    work: ZipWork,
+    done: std::sync::mpsc::Receiver<ZipDone>,
+}
+
+/// What a [`Zipping`] does, and what is done with its result.
+#[derive(Debug, Clone, PartialEq)]
+enum ZipWork {
+    /// Archive project into `file`. `note` (from the save dialog) and whether the project had
+    /// unsaved changes go into the message.
+    Archive { file: PathBuf, note: String, unsaved: bool },
+    /// Unarchive `file`, then open the project unpacked (`and_open`) or say where it went.
+    Unarchive { file: PathBuf, and_open: bool },
+}
+
+impl ZipWork {
+    /// Said in the status bar while it runs.
+    fn running(&self) -> String {
+        match self {
+            ZipWork::Archive { file, .. } => format!("Archiving the project to {}…", file.display()),
+            ZipWork::Unarchive { file, .. } => format!("Unarchiving {}…", file.display()),
+        }
+    }
+}
+
+/// What the worker of a [`Zipping`] sends back when it ends.
+#[derive(Debug)]
+enum ZipDone {
+    Archived(Result<project_zip::Archived, String>),
+    Unarchived(Result<PathBuf, String>),
+}
+
+impl Zipping {
+    /// Run `work` on a worker thread.
+    fn start(work: ZipWork, project: Option<PathBuf>) -> Zipping {
+        let (tx, done) = std::sync::mpsc::channel();
+        let job = work.clone();
+        std::thread::spawn(move || {
+            let r = match (&job, project) {
+                (ZipWork::Archive { file, .. }, Some(dir)) => ZipDone::Archived(project_zip::archive(&dir, file)),
+                (ZipWork::Archive { .. }, None) => ZipDone::Archived(Err("no project is open".into())),
+                (ZipWork::Unarchive { file, .. }, _) => ZipDone::Unarchived(project_zip::unarchive(file)),
+            };
+            // The window may be gone: nobody is left to tell.
+            let _ = tx.send(r);
+        });
+        Zipping { work, done }
+    }
+}
+
+/// Said when something waits for Archive project or Unarchive.
+const ZIP_RUNNING: &str = "A project archive is being written or unpacked; wait until it is done.";
+
+/// The file actions that wait while Archive project or Unarchive runs (#2093): those that
+/// write or replace the project folder, open or close a project, or make another archive.
+/// The exports, which write their own files from the project in memory, and editing go on.
+fn waits_for_zip(a: Action) -> bool {
+    matches!(
+        a,
+        Action::NewProject
+            | Action::Open
+            | Action::OpenArchive
+            | Action::OpenRecent
+            | Action::ProjectManager
+            | Action::Save
+            | Action::SaveAs
+            | Action::Commit
+            | Action::CloseProject
+            | Action::ArchiveProject
+            | Action::Unarchive
+            | Action::UnarchiveOpen
+            | Action::Exit
+    ) || a.name().starts_with("Import")
+}
 
 /// The actions that would change or select on the schematic under the symbol editor: held back
 /// while it is open, from the keys, the menu, the toolbar and the assistant alike.
@@ -1272,6 +1354,8 @@ impl App {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            zipping: None,
+            unarchived: None,
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
@@ -1324,6 +1408,11 @@ impl App {
         // The import writes to the open project's folder and is taken into it when it ends.
         if self.importing.is_some() {
             self.dialog = Some(Dialog::Message(format!("The project was not opened: {IMPORT_RUNNING}")));
+            return;
+        }
+        // An archive being written reads the open project's folder (#2093).
+        if self.zipping.is_some() {
+            self.dialog = Some(Dialog::Message(format!("The project was not opened: {ZIP_RUNNING}")));
             return;
         }
         let dir = &match prefs::absolute(dir) {
@@ -1401,6 +1490,8 @@ impl App {
     fn save_as_refused(&self) -> Option<&'static str> {
         if self.importing.is_some() {
             Some(IMPORT_RUNNING)
+        } else if self.zipping.is_some() {
+            Some(ZIP_RUNNING)
         } else if self.share.active() {
             Some(
                 "Save as is not available in a shared session: it would end the session. Stop sharing (or leave) first.",
@@ -1718,6 +1809,8 @@ impl App {
     fn import_refused(&self) -> Option<&'static str> {
         if self.importing.is_some() {
             Some(IMPORT_RUNNING)
+        } else if self.zipping.is_some() {
+            Some(ZIP_RUNNING)
         } else if self.assistant.busy() {
             // Its turn's undo step would take the import's in with it.
             Some("The assistant is working on the project; import when it is done.")
@@ -1744,13 +1837,12 @@ impl App {
     }
 
     /// File > Archive project with the zip file asked for with the save dialog `pick` (#2036):
-    /// the project as saved goes in, and the message says so when it has unsaved changes.
+    /// the project as saved goes in, on a worker thread (#2093), and the message says so when
+    /// it has unsaved changes.
     fn archive_project(&mut self, pick: PickSave<'_>) {
         let Some(open) = self.open.as_ref() else { return };
-        if self.importing.is_some() {
-            self.dialog = Some(Dialog::Message(format!(
-                "The project was not archived: {IMPORT_RUNNING}"
-            )));
+        if let Some(why) = self.zip_refused() {
+            self.dialog = Some(Dialog::Message(format!("The project was not archived: {why}")));
             return;
         }
         // A command started while the file was being picked: its files are not read now.
@@ -1781,49 +1873,154 @@ impl App {
                 return;
             }
         };
-        let unsaved = if self.unsaved() {
-            " The changes not saved yet are not in it: save, then archive again to take them in."
-        } else {
-            ""
+        let work = ZipWork::Archive {
+            file,
+            note,
+            unsaved: self.unsaved(),
         };
-        let msg = match project_zip::archive(&open.dir, &file) {
-            Ok(done) => {
-                let links = if done.links.is_empty() {
-                    String::new()
-                } else {
-                    let list: Vec<String> = done.links.iter().map(|l| l.display().to_string()).collect();
-                    format!(" Links are not archived, so these were left out: {}.", list.join(", "))
-                };
-                format!(
-                    "{note}Archived the project to {} ({} files).{unsaved}{links}",
-                    file.display(),
-                    done.files
-                )
-            }
-            Err(e) => format!("{note}The project was not archived: {e}"),
-        };
-        self.dialog = Some(Dialog::Message(msg));
+        let dir = open.dir.clone();
+        self.start_zip(work, Some(dir));
     }
 
     /// File > Unarchive, or Unarchive and open (`and_open`), with the project zip `file`
-    /// picked (#2036): it is unpacked into a new folder next to it, which then opens (asking
-    /// about unsaved changes first, as Open does) or is named in a message.
+    /// picked (#2036): it is unpacked into a new folder next to it on a worker thread (#2093),
+    /// and then opens (asking about unsaved changes first, as Open does) or is named in a message.
     fn unarchive(&mut self, file: &Path, and_open: bool) {
-        match project_zip::unarchive(file) {
-            Ok(dir) if and_open => {
-                let mut prefs = std::mem::take(&mut self.prefs);
-                self.open_dir(&dir, &mut prefs);
-                self.prefs = prefs;
-            }
-            Ok(dir) => {
-                self.dialog = Some(Dialog::Message(format!(
-                    "Unarchived {} into {}. Open it with File > Open.",
-                    file.display(),
-                    dir.display()
-                )));
-            }
-            Err(e) => self.dialog = Some(Dialog::Message(format!("Nothing was unarchived: {e}"))),
+        if let Some(why) = self.zip_refused() {
+            self.dialog = Some(Dialog::Message(format!("Nothing was unarchived: {why}")));
+            return;
         }
+        let work = ZipWork::Unarchive {
+            file: file.to_path_buf(),
+            and_open,
+        };
+        self.start_zip(work, None);
+    }
+
+    /// Why Archive project or Unarchive cannot start now: one is running already, or an import is.
+    fn zip_refused(&self) -> Option<&'static str> {
+        if self.zipping.is_some() {
+            Some(ZIP_RUNNING)
+        } else if self.importing.is_some() {
+            Some(IMPORT_RUNNING)
+        } else {
+            None
+        }
+    }
+
+    /// Start `work` on a worker thread (on the project folder `project` for an archive); the
+    /// status bar says it runs until [`App::poll_zip`] takes the result in.
+    fn start_zip(&mut self, work: ZipWork, project: Option<PathBuf>) {
+        applog::info(&format!("{:?} started", work));
+        self.zipping = Some(Zipping::start(work, project));
+    }
+
+    /// Archive project or Unarchive that runs: take its result in once the worker has ended,
+    /// else ask for the next frame to look again.
+    fn poll_zip(&mut self, ctx: &egui::Context) {
+        let Some(running) = self.zipping.as_ref() else { return };
+        let done = match running.done.try_recv() {
+            Ok(done) => done,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => match running.work {
+                ZipWork::Archive { .. } => ZipDone::Archived(Err("the archive stopped without an answer".into())),
+                ZipWork::Unarchive { .. } => ZipDone::Unarchived(Err("the unpacking stopped without an answer".into())),
+            },
+        };
+        let Some(running) = self.zipping.take() else { return };
+        self.end_zip(running.work, done);
+    }
+
+    /// Show what an ended Archive project or Unarchive did, and open the project unpacked by
+    /// Unarchive and open.
+    fn end_zip(&mut self, work: ZipWork, done: ZipDone) {
+        applog::info(&format!("{:?} ended", work));
+        let msg = match (work, done) {
+            (ZipWork::Archive { file, note, unsaved }, ZipDone::Archived(r)) => match r {
+                Ok(done) => {
+                    // Edits made while it ran are not in it either.
+                    let unsaved = if unsaved || self.unsaved() {
+                        " The changes not saved yet are not in it: save, then archive again to take them in."
+                    } else {
+                        ""
+                    };
+                    let links = if done.links.is_empty() {
+                        String::new()
+                    } else {
+                        let list: Vec<String> = done.links.iter().map(|l| l.display().to_string()).collect();
+                        format!(" Links are not archived, so these were left out: {}.", list.join(", "))
+                    };
+                    format!(
+                        "{note}Archived the project to {} ({} files).{unsaved}{links}",
+                        file.display(),
+                        done.files
+                    )
+                }
+                Err(e) => format!("{note}The project was not archived: {e}"),
+            },
+            (ZipWork::Unarchive { and_open: true, .. }, ZipDone::Unarchived(Ok(dir))) => {
+                // Opened once a typed value is entered and no form or editor holds the open
+                // project ([`App::poll_unarchived`]).
+                self.unarchived = Some(dir);
+                return;
+            }
+            (ZipWork::Unarchive { file, .. }, ZipDone::Unarchived(Ok(dir))) => format!(
+                "Unarchived {} into {}. Open it with File > Open.",
+                file.display(),
+                dir.display()
+            ),
+            (ZipWork::Unarchive { .. }, ZipDone::Unarchived(Err(e))) => format!("Nothing was unarchived: {e}"),
+            (work, done) => format!("{work:?} ended with {done:?}."),
+        };
+        // A form opened while it ran keeps its edits: the message goes to the status line.
+        match &mut self.dialog {
+            None => self.dialog = Some(Dialog::Message(msg)),
+            Some(Dialog::Message(m)) => {
+                m.push('\n');
+                m.push_str(&msg);
+            }
+            Some(_) => self.ed.message = msg,
+        }
+    }
+
+    /// Open the project Unarchive and open unpacked, once the open project can be left: a
+    /// value being typed is entered first (so its change is asked about), and an assistant
+    /// turn, an import, an editor or an open dialog are waited for, as for a fetched base project.
+    fn poll_unarchived(&mut self, ctx: &egui::Context) {
+        if self.unarchived.is_none() {
+            return;
+        }
+        if self.open_project_busy() {
+            self.ed.message = "The project is unarchived; it opens once the open project's work is done.".into();
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        if ctx.memory(|m| m.focused()).is_some() {
+            enter_typed_value(ctx);
+            ctx.request_repaint();
+            return;
+        }
+        let Some(dir) = self.unarchived.take() else { return };
+        let mut prefs = std::mem::take(&mut self.prefs);
+        self.open_dir(&dir, &mut prefs);
+        self.prefs = prefs;
+    }
+
+    /// Whether something still works on the open project, so another project must not replace
+    /// it yet: an assistant turn or command, an import or archive, the symbol, terminal strip
+    /// or library editor, or an open dialog (other than the base fetch's progress).
+    fn open_project_busy(&self) -> bool {
+        self.assistant.busy()
+            || self.assistant.command_running()
+            || self.importing.is_some()
+            || self.zipping.is_some()
+            || self.symbol_editor.is_some()
+            || self.strip_editor.is_some()
+            || self.library_manager.is_some()
+            || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
     }
 
     /// File > Open archive with the file picked (or another tool's project file picked in
@@ -2141,10 +2338,19 @@ impl App {
 
     /// Closing the window would stop the import half way through writing the project folder:
     /// while one runs, a close that was asked for is called off.
+    /// The same holds for an archive being written or unpacked (#2093): it would be left half
+    /// done.
     fn hold_close_while_importing(&mut self, ctx: &egui::Context) {
-        if self.importing.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        let why = if self.importing.is_some() {
+            IMPORT_RUNNING
+        } else if self.zipping.is_some() {
+            ZIP_RUNNING
+        } else {
+            return;
+        };
+        if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.ed.message = format!("The window was not closed: {IMPORT_RUNNING}");
+            self.ed.message = format!("The window was not closed: {why}");
         }
     }
 
@@ -2156,7 +2362,7 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if self.importing.is_some() {
+        if self.importing.is_some() || self.zipping.is_some() {
             // Called off by `hold_close_while_importing`: a later close asks again.
             self.closing = Closing::No;
             return;
@@ -2464,6 +2670,11 @@ impl App {
         // The import owns the project folder until its result is taken in.
         if self.importing.is_some() && !allowed_while_importing(a) {
             self.ed.message = format!("{} was not done: {IMPORT_RUNNING}", a.info().label);
+            return;
+        }
+        // Archive project or Unarchive reads or writes project folders until it ends (#2093).
+        if self.zipping.is_some() && waits_for_zip(a) {
+            self.ed.message = format!("{} was not done: {ZIP_RUNNING}", a.info().label);
             return;
         }
         if let Some(name) = self.open.as_ref().and_then(|o| held_for(a, &self.ed, &o.project)) {
@@ -6226,14 +6437,8 @@ impl App {
         // Made. The open project is not saved or replaced while something still works on it:
         // an assistant turn or command, an open dialog, or the symbol or terminal strip editor.
         // The new project waits until they are done, and Cancel is no longer offered.
-        if self.assistant.busy()
-            || self.assistant.command_running()
-            || self.importing.is_some()
-            || self.symbol_editor.is_some()
-            || self.strip_editor.is_some()
-            || self.library_manager.is_some()
-            || self.dialog.as_ref().is_some_and(|d| !matches!(d, Dialog::Fetching(_)))
-        {
+        // An archive being written reads the open project's folder (#2093).
+        if self.open_project_busy() {
             if matches!(self.dialog, Some(Dialog::Fetching(_))) {
                 self.dialog = None;
             }
@@ -8159,10 +8364,12 @@ impl eframe::App for App {
         self.live_check(ctx);
         if self.fetch_may_open() {
             self.poll_fetch(ctx);
+            self.poll_unarchived(ctx);
         } else {
             ctx.request_repaint();
         }
         self.poll_import(ctx);
+        self.poll_zip(ctx);
         self.log_messages();
         // In the frame the field gives up the keyboard (for the assistant's open, a close or a
         // save) its value is entered only by the panels, after the assistant's tools ran: an
@@ -8201,7 +8408,8 @@ impl eframe::App for App {
                         self.live.failed.is_some(),
                     )
                 });
-                if panels::status_bar(ui, self.open.as_ref(), &self.ed, live) {
+                let zipping = self.zipping.as_ref().map(|z| z.work.running());
+                if panels::status_bar(ui, self.open.as_ref(), &self.ed, live, zipping.as_deref()) {
                     self.show_live_check_list();
                 }
             });
@@ -10885,6 +11093,8 @@ mod nudge_tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            zipping: None,
+            unarchived: None,
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
@@ -14028,12 +14238,25 @@ mod nudge_tests {
         assert!(m.contains("notes.txt") && m.contains(".tewzip"), "{m}");
     }
 
+    /// Wait for the Archive project or Unarchive that runs to end, taking its result in each
+    /// frame as the window does ([`App::poll_zip`], #2093).
+    fn finish_zip(app: &mut App, ctx: &egui::Context) {
+        assert!(app.zipping.is_some(), "an archive or unarchive runs");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while app.zipping.is_some() {
+            assert!(std::time::Instant::now() < until, "the worker ends");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.poll_zip(ctx);
+        }
+    }
+
     /// File > Archive project writes the project to the zip the save dialog names and says
     /// when unsaved changes are not in it; Unarchive unpacks it next to the zip, and
-    /// Unarchive and open asks about the open project's unsaved changes first (#2036).
+    /// Unarchive and open asks about the open project's unsaved changes first (#2036). Both
+    /// run on a worker thread and say so when they end (#2093).
     #[test]
     fn archive_project_and_unarchive_it_again() {
-        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
         app.run(Action::ArchiveProject);
         assert!(matches!(app.pending, Some(Pending::ArchiveProject)));
         app.pending = None;
@@ -14041,6 +14264,8 @@ mod nudge_tests {
         let to = zip.clone();
         let pick = move |_: &str, _: &Path, _: &str, _: Option<(&str, &[&str])>| Picked::Path(to.clone());
         app.archive_project(&pick);
+        assert!(app.dialog.is_none(), "nothing said until it ends");
+        finish_zip(&mut app, &ctx);
         let Some(Dialog::Message(m)) = app.dialog.take() else {
             unreachable!("a message")
         };
@@ -14050,8 +14275,10 @@ mod nudge_tests {
         let cancel = |_: &str, _: &Path, _: &str, _: Option<(&str, &[&str])>| Picked::Cancelled;
         app.archive_project(&cancel);
         assert!(app.dialog.is_none(), "nothing said on Cancel");
+        assert!(app.zipping.is_none(), "nothing runs on Cancel");
 
         app.unarchive(&zip, false);
+        finish_zip(&mut app, &ctx);
         let Some(Dialog::Message(m)) = app.dialog.take() else {
             unreachable!("a message")
         };
@@ -14061,6 +14288,8 @@ mod nudge_tests {
 
         let before = app.open.as_ref().map(|o| o.dir.clone());
         app.unarchive(&zip, true);
+        finish_zip(&mut app, &ctx);
+        app.poll_unarchived(&ctx);
         assert!(tmp.path().join("archives").join("Plant-2").is_dir());
         assert!(
             matches!(app.dialog, Some(Dialog::Unsaved(_))),
@@ -14070,10 +14299,163 @@ mod nudge_tests {
 
         app.dialog = None;
         app.unarchive(&tmp.path().join("missing.zip"), true);
+        finish_zip(&mut app, &ctx);
         let Some(Dialog::Message(m)) = &app.dialog else {
             unreachable!("a message")
         };
         assert!(m.starts_with("Nothing was unarchived"), "{m}");
+    }
+
+    /// An archive that ends while a form is open leaves the form and its edits, telling on the
+    /// status line, and says edits made while it ran are not in it. A fetched base project
+    /// waits for it (#2093).
+    #[test]
+    fn an_archive_that_ends_keeps_an_open_form_and_tells_of_edits_made_meanwhile() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        app.open.as_mut().unwrap().dirty = false;
+        let (tx, done) = std::sync::mpsc::channel();
+        let work = ZipWork::Archive {
+            file: tmp.path().join("Plant.zip"),
+            note: String::new(),
+            unsaved: false,
+        };
+        app.zipping = Some(Zipping { work, done });
+        assert!(
+            app.open_project_busy(),
+            "a fetched base project is not opened meanwhile"
+        );
+        app.dialog = Some(Dialog::Commit("half typed".into(), false));
+        app.open.as_mut().unwrap().dirty = true;
+        tx.send(ZipDone::Archived(Ok(project_zip::Archived {
+            files: 3,
+            links: Vec::new(),
+        })))
+        .unwrap();
+        app.poll_zip(&ctx);
+        assert!(app.zipping.is_none());
+        assert!(
+            matches!(&app.dialog, Some(Dialog::Commit(m, _)) if m == "half typed"),
+            "the form stays"
+        );
+        let m = &app.ed.message;
+        assert!(m.contains("Archived the project") && m.contains("not saved yet"), "{m}");
+    }
+
+    /// Unarchive and open that ends while a form is open waits for it to close, then asks
+    /// about the open project's unsaved changes as before (#2093).
+    #[test]
+    fn unarchive_and_open_waits_for_an_open_form() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let zip = tmp.path().join("archives").join("Plant.zip");
+        project_zip::archive(&dir, &zip).unwrap();
+        app.open.as_mut().unwrap().dirty = false;
+        app.unarchive(&zip, true);
+        app.dialog = Some(Dialog::Commit("half typed".into(), false));
+        finish_zip(&mut app, &ctx);
+        app.poll_unarchived(&ctx);
+        assert_eq!(
+            app.open.as_ref().map(|o| o.dir.clone()),
+            Some(dir.clone()),
+            "not opened yet"
+        );
+        assert!(matches!(&app.dialog, Some(Dialog::Commit(m, _)) if m == "half typed"));
+        assert!(app.ed.message.contains("opens once"), "{}", app.ed.message);
+        app.dialog = None;
+        app.poll_unarchived(&ctx);
+        assert!(app.unarchived.is_none());
+        let opened = app.open.as_ref().map(|o| o.dir.clone()).unwrap();
+        assert_ne!(opened, dir);
+        assert_eq!(opened.file_name(), Some(std::ffi::OsStr::new("Plant")));
+    }
+
+    /// While Archive project or Unarchive runs on its worker (#2093), the status bar says so,
+    /// the file actions and a second archive wait, the view and edits go on, and the window
+    /// is not closed; once it ends they work again.
+    #[test]
+    fn file_actions_wait_while_an_archive_runs() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let zip = tmp.path().join("Plant.zip");
+        // Held until the test lets it go, so the archive is seen running.
+        let (tx, done) = std::sync::mpsc::channel();
+        let work = ZipWork::Archive {
+            file: zip.clone(),
+            note: String::new(),
+            unsaved: false,
+        };
+        assert!(work.running().contains("Plant.zip"), "{}", work.running());
+        app.zipping = Some(Zipping { work, done });
+
+        for a in [
+            Action::Save,
+            Action::Open,
+            Action::NewProject,
+            Action::ImportPdf,
+            Action::ArchiveProject,
+            Action::Commit,
+        ] {
+            app.ed.message.clear();
+            app.run(a);
+            assert!(app.ed.message.contains(ZIP_RUNNING), "{a:?}: {}", app.ed.message);
+            assert!(app.pending.is_none(), "{a:?} asks for no file");
+        }
+        assert!(waits_for_zip(Action::ImportWagoConfigurator) && waits_for_zip(Action::Exit));
+        assert!(!waits_for_zip(Action::ExportPdf) && !waits_for_zip(Action::ZoomIn));
+        app.ed.message.clear();
+        app.run(Action::ZoomIn);
+        assert!(app.ed.message.is_empty(), "{}", app.ed.message);
+        assert_eq!(app.import_refused(), Some(ZIP_RUNNING));
+        assert_eq!(app.save_as_refused(), Some(ZIP_RUNNING));
+        app.unarchive(&zip, false);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert!(m.contains(ZIP_RUNNING), "{m}");
+        let other = tmp.path().join("other");
+        wc_core::store::create(&other, "Other").unwrap();
+        let before = app.open.as_ref().map(|o| o.dir.clone());
+        let mut prefs = std::mem::take(&mut app.prefs);
+        app.replace_project(&other, &mut prefs);
+        app.prefs = prefs;
+        assert_eq!(app.open.as_ref().map(|o| o.dir.clone()), before, "not opened");
+        app.dialog = None;
+
+        let mut close = egui::RawInput::default();
+        close
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let out = egui::Context::default().run(close, |ctx| app.hold_close_while_importing(ctx));
+        let cancelled = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(cancelled, "the window stays open");
+        assert!(app.ed.message.contains(ZIP_RUNNING), "{}", app.ed.message);
+
+        // Still running: polling leaves it.
+        app.poll_zip(&ctx);
+        assert!(app.zipping.is_some());
+        tx.send(ZipDone::Archived(Ok(project_zip::Archived {
+            files: 3,
+            links: Vec::new(),
+        })))
+        .unwrap();
+        app.poll_zip(&ctx);
+        assert!(app.zipping.is_none());
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert!(m.contains("Archived the project") && m.contains("3 files"), "{m}");
+        app.ed.message.clear();
+        app.run(Action::ArchiveProject);
+        assert!(
+            matches!(app.pending, Some(Pending::ArchiveProject)),
+            "{}",
+            app.ed.message
+        );
     }
 
     /// A close asked for while a field has the keyboard waits a frame for the typed value; a
@@ -14732,6 +15114,8 @@ mod menu_action_tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            zipping: None,
+            unarchived: None,
             after_typed: Vec::new(),
             closing: Closing::No,
             title: String::new(),
