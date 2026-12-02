@@ -23,6 +23,7 @@ mod macro_form;
 mod panel_view;
 mod panels;
 mod prefs;
+mod print;
 mod project_manager;
 mod project_zip;
 mod racks_form;
@@ -208,6 +209,18 @@ enum Dialog {
         langs: Vec<String>,
         first: usize,
         second: usize,
+    },
+    /// File > Print: all pages and the reports, or (`current`) only the page shown (#2075).
+    Print {
+        current: bool,
+    },
+    /// File > Page setup, being edited.
+    PageSetup(print::PageSetup),
+    /// File > Print setup: the printer name being edited (empty: the default printer) and the
+    /// printers the system lists.
+    PrintSetup {
+        printer: String,
+        found: Vec<String>,
     },
     /// Project check findings.
     Check(Vec<wc_report::Finding>),
@@ -1087,6 +1100,8 @@ impl chrome::Status for StatusView<'_> {
             | Action::ToggleObjectSnap
             | Action::ToggleLineWeights
             | Action::Parameters
+            | Action::PageSetup
+            | Action::PrintSetup
             | Action::Layers
             | Action::ToggleAutoWire
             | Action::LiveCheck
@@ -2903,6 +2918,13 @@ impl App {
                     osnap: self.prefs.object_snap(),
                 });
             }
+            Action::PageSetup => self.dialog = Some(Dialog::PageSetup(self.prefs.page_setup)),
+            Action::PrintSetup => {
+                self.dialog = Some(Dialog::PrintSetup {
+                    printer: self.prefs.print_setup.printer.clone(),
+                    found: print::printers(),
+                });
+            }
             Action::Layers => self.set_layers_open(!self.show_layers),
             Action::ToggleAutoWire => {
                 self.prefs.auto_wire = !self.prefs.auto_wire;
@@ -3476,6 +3498,7 @@ impl App {
                     warnings: None,
                 });
             }
+            Action::Print => self.dialog = Some(Dialog::Print { current: false }),
             Action::ExportPdf => {
                 // A project with translations is asked which language to print, then where to save;
                 // one without is asked only where, and printed in the language it is drawn in.
@@ -3864,6 +3887,9 @@ impl App {
             Dialog::Check(_) => "Project check",
             Dialog::Translations(_) => "Translations",
             Dialog::PdfLanguage { .. } => "Export PDF",
+            Dialog::Print { .. } => "Print",
+            Dialog::PageSetup(_) => "Page setup",
+            Dialog::PrintSetup { .. } => "Print setup",
             Dialog::Rules { .. } => "Check rules",
             Dialog::Commit(..) => "Record a version",
             Dialog::NewBranch(..) => "New branch",
@@ -4507,6 +4533,108 @@ impl App {
                             }
                         }
                         if ui.button("Cancel").clicked() || escape {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::Print { current } => {
+                    ui.radio_value(current, false, "All pages and the reports");
+                    ui.radio_value(current, true, "The page shown");
+                    ui.label(
+                        RichText::new(format!(
+                            "To {}, {}. Change them in Print setup and Page setup.",
+                            self.prefs.print_setup.shown(),
+                            self.prefs.page_setup.summary()
+                        ))
+                        .color(theme::Theme::of(ui.ctx()).muted),
+                    );
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Print").clicked() {
+                            let current = *current;
+                            then = Some(Box::new(move |app: &mut App| app.print(current)));
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::PageSetup(setup) => {
+                    egui::Grid::new("pagesetup").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                        ui.label("Sheet");
+                        egui::ComboBox::from_id_salt("pagesetup_sheet")
+                            .selected_text(setup.sheet.label())
+                            .show_ui(ui, |ui| {
+                                for s in print::Sheet::ALL {
+                                    ui.selectable_value(&mut setup.sheet, s, s.label());
+                                }
+                            });
+                        ui.end_row();
+                        let sized = setup.sheet != print::Sheet::AsDrawn;
+                        ui.label("Orientation");
+                        ui.add_enabled_ui(sized, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.radio_value(&mut setup.orientation, print::Orientation::Landscape, "Landscape");
+                                ui.radio_value(&mut setup.orientation, print::Orientation::Portrait, "Portrait");
+                            });
+                        });
+                        ui.end_row();
+                        ui.label("Scale");
+                        ui.add_enabled_ui(sized, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.radio_value(&mut setup.fit, true, "Fit to the sheet");
+                                ui.radio_value(&mut setup.fit, false, "At");
+                                ui.add_enabled(
+                                    !setup.fit,
+                                    egui::DragValue::new(&mut setup.percent)
+                                        .range(print::PERCENT_LIMITS.0..=print::PERCENT_LIMITS.1)
+                                        .suffix(" %"),
+                                );
+                            });
+                        });
+                        ui.end_row();
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            self.prefs.page_setup = *setup;
+                            self.prefs.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
+                Dialog::PrintSetup { printer, found } => {
+                    ui.label("Printer (empty for the system's default printer)");
+                    ui.add(egui::TextEdit::singleline(printer).desired_width(280.0));
+                    if found.is_empty() {
+                        ui.label(
+                            RichText::new("The system lists no printers; a name can still be typed.")
+                                .color(theme::Theme::of(ui.ctx()).muted),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.selectable_label(printer.trim().is_empty(), "Default").clicked() {
+                                printer.clear();
+                            }
+                            for f in found.iter() {
+                                if ui.selectable_label(printer.trim() == f, f.as_str()).clicked() {
+                                    printer.clone_from(f);
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("OK").clicked() {
+                            self.prefs.print_setup.printer = printer.trim().to_owned();
+                            self.prefs.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             keep = false;
                         }
                     });
@@ -6281,6 +6409,17 @@ impl App {
         }
     }
 
+    /// Print all pages and the reports, or (`current`) the page shown, with this user's Page
+    /// setup and Print setup, and say how it went (#2075).
+    fn print(&mut self, current: bool) {
+        let Some(open) = self.open.as_ref() else { return };
+        let page = current
+            .then(|| open.project.pages.get(self.ed.page).map(|p| p.id.clone()))
+            .flatten();
+        let m = print_pdf(open, page, &self.prefs.page_setup, &self.prefs.print_setup, print::run);
+        self.dialog = Some(Dialog::Message(m));
+    }
+
     /// Open the check rules dialog on the project's rules.
     fn edit_rules(&mut self) {
         if let Some(o) = self.open.as_ref() {
@@ -7717,7 +7856,7 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
             (Key::N, Action::NewProject),
             (Key::W, Action::CloseProject),
             (Key::Q, Action::Exit),
-            (Key::P, Action::ExportPdf),
+            (Key::P, Action::Print),
             (Key::K, Action::Commit),
             (Key::R, Action::Reports),
             (Key::E, Action::Check),
@@ -7736,6 +7875,7 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
                 Key::N => Some(Action::AddPage),
                 Key::Z => Some(Action::Redo),
                 Key::S => Some(Action::SaveAs),
+                Key::P => Some(Action::ExportPdf),
                 _ => None,
             };
             if let Some(sa) = shifted
@@ -7828,12 +7968,38 @@ fn export_pdf_in(open: &Open, langs: &[String]) -> String {
 
 /// [`export_pdf_in`] to the file `path`.
 fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
+    let (bytes, pages, warnings) = match pdf_document(open, langs, Vec::new(), None) {
+        Ok(made) => made,
+        Err(why) => return format!("Export failed: {why}"),
+    };
+    match write_creating(path, bytes) {
+        Ok(()) => {
+            let mut m = format!("Exported {pages} pages to\n{}", path.display());
+            if !warnings.is_empty() {
+                m.push_str("\n\nWarnings:\n");
+                m.push_str(&warnings.join("\n"));
+            }
+            m
+        }
+        Err(e) => format!("Export failed: {e}"),
+    }
+}
+
+/// The project's PDF as an export makes it: its texts in `langs` (empty: as drawn), only the
+/// pages with the ids in `pages` (empty: all, with the reports), each on `paper` when one is
+/// given (a print, #2075). Returns the file, how many pages it has, and the warnings.
+fn pdf_document(
+    open: &Open,
+    langs: &[String],
+    pages: Vec<String>,
+    paper: Option<wc_pdf::Paper>,
+) -> Result<(Vec<u8>, usize, Vec<String>), String> {
     let (translated, missing) = if langs.is_empty() {
         (std::borrow::Cow::Borrowed(&open.project), Vec::new())
     } else {
         let dict = match wc_core::translate::Dictionary::load(&open.dir) {
             Ok(d) => d,
-            Err(e) => return format!("Export failed: {e}"),
+            Err(e) => return Err(e.to_string()),
         };
         let (p, m) = wc_core::translate::translate(&open.project, &dict, langs);
         (std::borrow::Cow::Owned(p), m)
@@ -7848,10 +8014,10 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
     };
     let (kinds, unknown) = pdf_report_choice(&project.meta);
     if !unknown.is_empty() {
-        return format!(
-            "Export failed: project.toml: pdf_reports names no report {} (choose the reports again in Project properties)",
+        return Err(format!(
+            "project.toml: pdf_reports names no report {} (choose the reports again in Project properties)",
             unknown.join(", ")
-        );
+        ));
     }
     // Report pages print their reports in their place among the pages (an empty one too, as
     // the page is there), and those reports are not printed again after the pages.
@@ -7871,20 +8037,24 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
         Vec::new()
     };
     let pictures = wc_pdf::read_pictures(&open.dir, project);
+    // Chosen pages print alone: no reports, panel layouts or topology sheets after them.
+    let whole = pages.is_empty();
     let options = wc_pdf::Options {
-        reports,
+        pages,
+        reports: if whole { reports } else { Vec::new() },
         underlays: pictures.files,
         unreadable: pictures.unreadable,
-        panels: project.panels.clone(),
-        networks,
+        panels: if whole { project.panels.clone() } else { Vec::new() },
+        networks: if whole { networks } else { Vec::new() },
         footprints: wc_pdf::footprints(open.parts.values()),
         cables: wc_core::wire_length::cable_diameters(project, &open.parts),
         heat: wc_report::heat_notes(&inputs),
+        paper,
         ..Default::default()
     };
     let (bytes, report) = wc_pdf::export(project, &open.symbols, &options);
     if report.pages == 0 {
-        return format!("Export failed: {}", wc_pdf::NOTHING_TO_EXPORT);
+        return Err(wc_pdf::NOTHING_TO_EXPORT.into());
     }
     let mut warnings = report.warnings;
     warnings.extend(
@@ -7900,16 +8070,38 @@ fn export_pdf_to(open: &Open, langs: &[String], path: &Path) -> String {
             m.used.join(", ")
         )
     }));
-    match write_creating(path, bytes) {
+    Ok((bytes, report.pages, warnings))
+}
+
+/// File > Print (#2075): the PDF of all pages and the reports (`current`: only the page with
+/// that id), on the sheet of `setup`, written to a spool file and handed to `send` (the system
+/// print command in the app, a stand-in in tests). Returns what to tell the person.
+fn print_pdf(
+    open: &Open,
+    current: Option<String>,
+    setup: &print::PageSetup,
+    printer: &print::PrintSetup,
+    send: impl FnOnce(std::process::Command) -> Result<(), String>,
+) -> String {
+    let pages: Vec<String> = current.into_iter().collect();
+    let (bytes, n, warnings) = match pdf_document(open, &[], pages, setup.paper()) {
+        Ok(made) => made,
+        Err(why) => return format!("Print failed: {why}"),
+    };
+    let file = print::spool_file(&open.project.meta.name);
+    if let Err(e) = write_creating(&file, bytes) {
+        return format!("Print failed: cannot write {}: {e}", file.display());
+    }
+    match send(print::command(&file, &printer.printer)) {
         Ok(()) => {
-            let mut m = format!("Exported {} pages to\n{}", report.pages, path.display());
+            let mut m = format!("Sent {n} pages to {} ({}).", printer.shown(), setup.summary());
             if !warnings.is_empty() {
                 m.push_str("\n\nWarnings:\n");
                 m.push_str(&warnings.join("\n"));
             }
             m
         }
-        Err(e) => format!("Export failed: {e}"),
+        Err(why) => format!("Print failed: {why}\nThe PDF is kept at {}.", file.display()),
     }
 }
 
@@ -10129,6 +10321,30 @@ mod renderer_tests {
         };
         assert!(press(true).is_empty(), "Ctrl+N does nothing under a dialog");
         assert!(matches!(press(false).as_slice(), [Action::NewProject]));
+    }
+
+    /// Ctrl+P prints and Ctrl+Shift+P exports the PDF (#2075).
+    #[test]
+    fn ctrl_p_prints_and_ctrl_shift_p_exports_the_pdf() {
+        let ctx = egui::Context::default();
+        let press = |modifiers: Modifiers| {
+            let raw = egui::RawInput {
+                modifiers,
+                events: vec![egui::Event::Key {
+                    key: Key::P,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut got = Vec::new();
+            let _ = ctx.run(raw, |ctx| got = ctrl_shortcuts(ctx, false, false));
+            got
+        };
+        assert_eq!(press(Modifiers::COMMAND), [Action::Print]);
+        assert_eq!(press(Modifiers::COMMAND | Modifiers::SHIFT), [Action::ExportPdf]);
     }
 
     #[test]
@@ -13219,6 +13435,112 @@ mod nudge_tests {
         let open = app.open.as_ref().unwrap();
         assert_eq!(open.dir, first, "not joined while the Open waits");
         assert!(open.dirty, "nothing was saved without asking");
+    }
+
+    /// File > Print, Page setup and Print setup open their dialogs, and a print hands the PDF
+    /// of the chosen pages, on the chosen sheet, to the print command (#2075).
+    #[test]
+    fn print_page_setup_and_print_setup_open_their_dialogs_and_print_hands_over_a_pdf() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let enabled = |app: &App, a: Action| {
+            use chrome::Status;
+            StatusView {
+                open: app.open.as_ref(),
+                ed: &app.ed,
+                prefs: &app.prefs,
+                clipboard: &app.clipboard,
+                sharing: false,
+                share_undo: false,
+                share_redo: false,
+                show_layers: false,
+                symbol_editor: None,
+            }
+            .enabled(a)
+        };
+        for (a, open) in [
+            (Action::Print, true),
+            (Action::PageSetup, false),
+            (Action::PrintSetup, false),
+        ] {
+            assert!(enabled(&app, a), "{a:?}");
+            app.run(a);
+            assert!(
+                match a {
+                    Action::Print => matches!(app.dialog, Some(Dialog::Print { current: false })),
+                    Action::PageSetup => matches!(app.dialog, Some(Dialog::PageSetup(s)) if s == app.prefs.page_setup),
+                    _ => matches!(app.dialog, Some(Dialog::PrintSetup { .. })),
+                },
+                "{a:?}"
+            );
+            app_frame(&mut app, &ctx, Vec::new(), false);
+            assert!(app.dialog.is_some(), "{a:?} draws");
+            app.dialog = None;
+            // Print needs a project; the two setups do not.
+            let kept = app.open.take();
+            assert_eq!(enabled(&app, a), !open, "{a:?} without a project");
+            app.open = kept;
+        }
+        // The page shown, on A4 portrait fitted, to a named printer: the command gets the PDF.
+        let setup = print::PageSetup {
+            sheet: print::Sheet::A4,
+            orientation: print::Orientation::Portrait,
+            ..print::PageSetup::default()
+        };
+        let printer = print::PrintSetup {
+            printer: "Office".into(),
+        };
+        let Some(open) = app.open.as_ref() else {
+            unreachable!("the test app has a project")
+        };
+        let shown = open.project.pages.get(app.ed.page).map(|p| p.id.clone());
+        let mut sent = None;
+        let m = print_pdf(open, shown, &setup, &printer, |cmd| {
+            sent = Some(
+                cmd.get_args()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>(),
+            );
+            Ok(())
+        });
+        assert!(
+            m.starts_with("Sent 1 pages to printer Office (A4 portrait, fitted)."),
+            "{m}"
+        );
+        let args = sent.unwrap_or_default();
+        let file = if cfg!(windows) {
+            let script = args.last().cloned().unwrap_or_default();
+            assert!(script.contains("PrintTo") && script.contains("Office"), "{script}");
+            script
+                .split('\'')
+                .nth(1)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default()
+        } else {
+            assert_eq!(args.get(..2), Some(&["-d".to_owned(), "Office".to_owned()][..]));
+            args.last().map(std::path::PathBuf::from).unwrap_or_default()
+        };
+        let pdf = std::fs::read(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        let text = String::from_utf8_lossy(&pdf);
+        assert_eq!(text.matches("/Type /Page ").count(), 1, "only the page shown");
+        assert!(text.contains("/MediaBox [0 0 595.28 841.89]"), "on A4 portrait");
+        // All pages and the reports, as drawn, and a printer that refuses: said, PDF kept.
+        let m = print_pdf(
+            open,
+            None,
+            &print::PageSetup::default(),
+            &print::PrintSetup::default(),
+            |_| Err("lp: no default destination".into()),
+        );
+        assert!(m.starts_with("Print failed: lp: no default destination"), "{m}");
+        if let Some(kept) = m.split("The PDF is kept at ").nth(1) {
+            let kept = kept.trim_end_matches('.');
+            assert!(std::path::Path::new(kept).exists(), "{kept}");
+            let _ = std::fs::remove_file(kept);
+        } else {
+            unreachable!("no kept file named: {m}")
+        }
     }
 
     /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and

@@ -3419,6 +3419,62 @@ fn an_upright_a1_page_prints_on_an_upright_a1_sheet() {
     );
 }
 
+/// File > Page setup (#2075): with a sheet chosen, every page is printed on it, fitted and
+/// centred or at the chosen scale; without one each page keeps its own size.
+#[test]
+fn a_print_puts_every_page_on_the_chosen_sheet() {
+    let mut project = Project::new("x");
+    let mut page = Page::new("p1", "1", "Sheet");
+    page.size = PageSize::A3;
+    page.symbols.push(place("s1", "coil", 50.0, "-K1"));
+    project.pages = vec![page];
+    let mut symbols = BTreeMap::new();
+    symbols.insert("coil".to_string(), sym("coil", SymbolRole::Main, ["A1", "A2"]));
+    let on = |paper: Option<Paper>| {
+        let (pdf, report) = export(
+            &project,
+            &symbols,
+            &Options {
+                paper,
+                ..Options::default()
+            },
+        );
+        assert_eq!(report.pages, 1);
+        String::from_utf8_lossy(&pdf).into_owned()
+    };
+    // A3 landscape (420 x 297 mm) fitted onto A4 portrait (210 x 297 mm): half size, centred
+    // up and down.
+    let fitted = on(Some(Paper {
+        size_mm: (210.0, 297.0),
+        scale: None,
+    }));
+    assert!(fitted.contains("/MediaBox [0 0 595.28 841.89]"), "A4 portrait sheet");
+    assert!(
+        fitted.contains("q 0.500000 0 0 0.500000 0.000 210.472 cm"),
+        "fitted and centred"
+    );
+    // At full size on A3 landscape: no shrinking, no moving.
+    let full = on(Some(Paper {
+        size_mm: (420.0, 297.0),
+        scale: Some(1.0),
+    }));
+    assert!(full.contains("/MediaBox [0 0 1190.55 841.89]"));
+    assert!(full.contains("q 1.000000 0 0 1.000000 0.000 0.000 cm"));
+    // An export keeps the page's own sheet and draws it untransformed.
+    let own = on(None);
+    assert!(own.contains("/MediaBox [0 0 1190.55 841.89]"));
+    assert!(!own.contains("q 1.000000 0 0 1.000000"));
+    // A scale that is no number prints at full size rather than breaking the file.
+    assert_eq!(
+        Paper {
+            size_mm: (210.0, 297.0),
+            scale: Some(f64::NAN),
+        }
+        .place((420.0, 297.0), (210.0, 297.0)),
+        (1.0, 0.0, 0.0)
+    );
+}
+
 #[test]
 fn a_report_after_a_short_first_page_prints_on_the_larger_sheet() {
     let mut project = Project::new("x");
