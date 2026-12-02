@@ -12137,6 +12137,26 @@ mod nudge_tests {
             error: None,
         });
         click_button(&mut app, &ctx, "Pick a template…");
+        // Let the list's popup settle for a few frames before the click. Windows CI once found
+        // no "Standard" in it after the two frames `click_button` waits, so say what was
+        // painted if it is missing.
+        let mut painted = Vec::new();
+        for _ in 0..5 {
+            let out = app_frame_output(&mut app, &ctx, Vec::new(), false);
+            painted = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        assert!(
+            painted.iter().any(|t| t == "Standard"),
+            "the template list shows Standard (popup open: {}); painted: {painted:?}",
+            ctx.memory(|m| m.any_popup_open())
+        );
         click_button(&mut app, &ctx, "Standard");
         assert!(
             matches!(&app.dialog, Some(Dialog::NewProject { base, .. }) if *base == kept.display().to_string()),
