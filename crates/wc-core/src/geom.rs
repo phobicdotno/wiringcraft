@@ -146,9 +146,10 @@ pub enum Shape {
     /// what is drawn before it in the same drawing order is hidden under it (a DWG/DXF WIPEOUT).
     Mask {
         points: Vec<Point>,
-        /// Drawn over the page's placed symbols and their tags, after them, instead of in the
-        /// graphics' order (which is under the symbols): a WIPEOUT a file draws after a symbol
-        /// to hide part of it (#2101). Only a page's own graphics take it.
+        /// Drawn over the page's placed symbols and their tags: a WIPEOUT a file draws after a
+        /// symbol to hide part of it (#2101). The page's graphics from the first such mask on
+        /// are drawn after the symbols, still in their own order, so what the file draws after
+        /// the mask stays over it (see [`over_symbols_from`]). Only a page's own graphics take it.
         #[serde(default, skip_serializing_if = "is_false")]
         over: bool,
     },
@@ -450,6 +451,16 @@ const DIM_OVERSHOOT: f64 = 1.5;
 const DIM_ARROW: f64 = 2.5;
 /// Gap between the dimension line and its text baseline, in mm.
 const DIM_TEXT_GAP: f64 = 1.0;
+
+/// Where a page's graphics go over its placed symbols: the index of the first mask marked
+/// `over` (#2101), or the number of graphics when there is none. The graphics before it are
+/// drawn under the symbols, the rest after the symbols and their tags, each part in its order.
+pub fn over_symbols_from(graphics: &[Shape]) -> usize {
+    graphics
+        .iter()
+        .position(|g| matches!(g, Shape::Mask { over: true, .. }))
+        .unwrap_or(graphics.len())
+}
 
 /// A length in mm as a dimension shows it: one decimal, without a trailing ".0".
 pub fn format_length(mm: f64) -> String {

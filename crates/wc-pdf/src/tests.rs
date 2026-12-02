@@ -5764,8 +5764,8 @@ fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
 }
 
 /// A mask marked to go over the symbols is drawn after the placed symbols and their tags, so
-/// it hides them; an ordinary mask stays in the graphics' order, under the symbols (#2101). PDF,
-/// SVG and DXF export draw from the same primitives.
+/// it hides them, and the graphics after it stay over it; an ordinary mask before it stays
+/// under the symbols (#2101). PDF, SVG and DXF export draw from the same primitives.
 #[test]
 fn a_mask_over_the_symbols_is_drawn_after_them() {
     let mut project = Project::new("Masks");
@@ -5780,8 +5780,13 @@ fn a_mask_over_the_symbols_is_drawn_after_them() {
         ],
         over,
     };
-    p1.graphics.push(square(90.0, true));
     p1.graphics.push(square(89.0, false));
+    p1.graphics.push(square(90.0, true));
+    // A line the drawing draws across the mask after it stays over the mask.
+    p1.graphics.push(Shape::Line {
+        a: Point::new(85.0, 65.0),
+        b: Point::new(115.0, 65.0),
+    });
     project.pages = vec![p1];
     let symbols = BTreeMap::from([("coil".to_owned(), sym("coil", SymbolRole::Main, ["A1", "A2"]))]);
     let (pages, _) = page_drawings(&project, &symbols, &Options::default());
@@ -5802,6 +5807,13 @@ fn a_mask_over_the_symbols_is_drawn_after_them() {
         .iter()
         .position(|p| matches!(p, crate::writer::Prim::Text { text, .. } if text.contains("K1")));
     assert!(tag.is_some_and(|t| t < over), "and after its tag: {prims:?}");
+    let line = prims.iter().position(
+        |p| matches!(p, crate::writer::Prim::Path { points, filled: false, .. } if points.first() == Some(&(85.0, 65.0))),
+    );
+    assert!(
+        line.is_some_and(|l| over < l),
+        "the later line over the mask: {prims:?}"
+    );
 }
 
 /// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so

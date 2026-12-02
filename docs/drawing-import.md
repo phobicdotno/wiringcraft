@@ -52,10 +52,15 @@ From the `ENTITIES` and `BLOCKS` sections:
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
   dark mode; PDF and SVG fill it white. Placed library symbols are drawn over the page's
   graphics, so a mask drawn after a symbol in the file (one whose outline holds the symbol's
-  insertion point) is marked to be drawn over the symbols (`over = true`): it hides the symbol
-  on screen and in PDF, SVG and DXF export as in the drawing. A drawing with too many symbols
-  and masks to check them all is checked up to a limit, and a warning says the check stopped;
-  the masks not checked stay under the symbols. Masks inside blocks are not checked yet.
+  insertion point) is marked to be drawn over the symbols (`over = true`): from the first such
+  mask on, the page's graphics are drawn after the symbols, in their order, so the mask hides
+  the symbol on screen and in PDF, SVG and DXF export as in the drawing, and what the file
+  draws after the mask stays over it. When a mask from there on also covers a symbol the file
+  places after that mask (which the file draws over the mask), the masks up to it stay under
+  the symbols and a warning counts the ones that then do not hide their symbol. A drawing with
+  too many symbols and masks to check them all is checked up to a limit, and a warning says
+  the check stopped; the masks not checked stay under the symbols. Masks inside blocks are not
+  checked yet.
 
 - IMAGE (a picture placed in the drawing) becomes a page picture over its rectangle, when its
   image definition's file is a PNG or JPEG next to the drawing: at the relative path the

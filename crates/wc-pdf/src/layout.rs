@@ -841,20 +841,22 @@ pub fn draw_page(
     // Free graphics: texts, lines and rectangles drawn on the sheet, and imported drawings.
     pen.colour(0.0, 0.0, 0.0);
     pen.width(0.25);
-    if !page.graphics.is_empty() {
+    // Graphics from the first mask over the symbols on are drawn after the symbols (#2101).
+    let split = wc_core::geom::over_symbols_from(&page.graphics);
+    let (under, over) = page.graphics.split_at(split);
+    // Each picture file is decoded once per page, however often the page shows it.
+    let mut decoded: BTreeMap<String, Option<std::sync::Arc<crate::writer::PageImage>>> = BTreeMap::new();
+    let mut draw_graphics = |pen: &mut Pen, graphics: &[Shape], warnings: &mut Vec<String>| {
+        if graphics.is_empty() {
+            return;
+        }
         pen.begin_layer(Layer::Drawings);
-        // Each picture file is decoded once per page, however often the page shows it.
-        let mut decoded: BTreeMap<&str, Option<std::sync::Arc<crate::writer::PageImage>>> = BTreeMap::new();
-        for g in &page.graphics {
-            // A mask over the symbols is drawn after them, below.
-            if matches!(g, Shape::Mask { over: true, .. }) {
-                continue;
-            }
+        for g in graphics {
             let Shape::Picture { min, max, file } = g else {
-                draw_shape(&mut pen, g);
+                draw_shape(pen, g);
                 continue;
             };
-            let img = decoded.entry(file.as_str()).or_insert_with(|| {
+            let img = decoded.entry(file.clone()).or_insert_with(|| {
                 let found = match options.underlays.get(file) {
                     Some(bytes) => crate::picture::decode(bytes).map_err(|why| format!("picture {file}: {why}")),
                     None => Err(match options.unreadable.get(file) {
@@ -873,7 +875,8 @@ pub fn draw_page(
             }
         }
         pen.end_layer();
-    }
+    };
+    draw_graphics(&mut pen, under, warnings);
 
     // Revision clouds and the revision table.
     if !page.clouds.is_empty() || page.revision_table.is_some() {
@@ -1040,20 +1043,9 @@ pub fn draw_page(
         }
     }
 
-    // Masks a drawing puts over its symbols (#2101): after the symbols and their tags, so
-    // they hide them, in the drawings' layer.
-    let mut over = page
-        .graphics
-        .iter()
-        .filter(|g| matches!(g, Shape::Mask { over: true, .. }))
-        .peekable();
-    if over.peek().is_some() {
-        pen.begin_layer(Layer::Drawings);
-        for g in over {
-            draw_shape(&mut pen, g);
-        }
-        pen.end_layer();
-    }
+    // The graphics from a mask a drawing puts over its symbols on (#2101): after the symbols
+    // and their tags, so the mask hides them and what the drawing draws after it stays on top.
+    draw_graphics(&mut pen, over, warnings);
 
     for (symbol, n) in missing {
         let placements = if n > 1 {

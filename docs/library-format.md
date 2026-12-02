@@ -87,7 +87,7 @@ Each shape in `graphics` has a `kind`:
 | `arc` | `center`, `radius`, `start`, `end` in degrees, clockwise as seen on paper |
 | `text` | `at`, `text`; optional `height` (default 2.5), `align` (`left` default, `center`, `right`), `angle` (degrees, counter-clockwise on paper) |
 | `dimension` | `a`, `b`; optional `offset` and `height` |
-| `mask` | `points`: a closed outline filled with the paper's colour and no line, hiding what is drawn before it (an imported DWG/DXF WIPEOUT); on a page, optional `over = true` draws it after the placed symbols and their tags, so it hides them too |
+| `mask` | `points`: a closed outline filled with the paper's colour and no line, hiding what is drawn before it (an imported DWG/DXF WIPEOUT); on a page, optional `over = true` draws it, and the page's graphics after it, after the placed symbols and their tags, so it hides them too |
 | `picture` | `min`, `max`, `file`: a PNG or JPEG file in the project folder stretched over the rectangle. Pages only (see [project-format.md](project-format.md)); a symbol shows just its frame |
 
 Points are `{"x": ..., "y": ...}`. The starter symbols are drawn on a 5 mm grid with the origin

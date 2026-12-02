@@ -1361,29 +1361,29 @@ pub fn show(
         matches!(ed.tool, Tool::Select),
     );
 
-    for (i, g) in page
-        .graphics
-        .iter()
-        .enumerate()
-        .filter(|_| ed.layers.shown(Layer::Drawings))
-    {
-        // A mask over the symbols is painted after them, below.
-        if matches!(g, Shape::Mask { over: true, .. }) {
-            continue;
+    // The graphics from the first mask over the symbols on are painted after the symbols and
+    // their tags, as the exports draw them (#2101); the rest here, under the symbols.
+    let over_from = wc_core::geom::over_symbols_from(&page.graphics);
+    let paint_graphics = |open: &mut Open, range: std::ops::Range<usize>| {
+        if !ed.layers.shown(Layer::Drawings) {
+            return;
         }
-        let selected = ed.is_selected(&Selection::Graphic(i));
-        let c = if selected { t.selection } else { t.ink };
-        if let Shape::Picture { min, max, file } = g {
-            paint_picture(&painter, &xf, open, ui.ctx(), (*min, *max), file, t.faint);
-        } else {
-            paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
+        for (i, g) in page.graphics.iter().enumerate().take(range.end).skip(range.start) {
+            let selected = ed.is_selected(&Selection::Graphic(i));
+            let c = if selected { t.selection } else { t.ink };
+            if let Shape::Picture { min, max, file } = g {
+                paint_picture(&painter, &xf, open, ui.ctx(), (*min, *max), file, t.faint);
+            } else {
+                paint_shape(&painter, &xf, g, Stroke::new(line_width(&xf, weights, 0.25, 0.8), c));
+            }
+            if selected {
+                let (a, b) = crate::edit::graphic_bounds(g);
+                let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
+                painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Outside);
+            }
         }
-        if selected {
-            let (a, b) = crate::edit::graphic_bounds(g);
-            let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
-            painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Outside);
-        }
-    }
+    };
+    paint_graphics(open, 0..over_from);
 
     // Revision clouds and the revision table, drawn from the same shapes as the PDF.
     // A selected one is drawn in the selection colour, as a graphic is.
@@ -1515,22 +1515,8 @@ pub fn show(
         }
     }
 
-    // Masks a drawing puts over its symbols (#2101), painted after the symbols and their tags
-    // as the exports draw them.
-    for (i, g) in page
-        .graphics
-        .iter()
-        .enumerate()
-        .filter(|(_, g)| matches!(g, Shape::Mask { over: true, .. }))
-        .filter(|_| ed.layers.shown(Layer::Drawings))
-    {
-        paint_shape(&painter, &xf, g, Stroke::NONE);
-        if ed.is_selected(&Selection::Graphic(i)) {
-            let (a, b) = crate::edit::graphic_bounds(g);
-            let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
-            painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Outside);
-        }
-    }
+    // A drawing's mask over its symbols and what the drawing draws after it (#2101).
+    paint_graphics(open, over_from..page.graphics.len());
 
     // Junction dots where three or more wire branches meet.
     let polylines: Vec<Vec<(f64, f64)>> = page
@@ -5234,7 +5220,8 @@ mod tests {
     }
 
     /// A mask marked to go over the symbols is painted after the placed symbols and their tags,
-    /// as the exports draw it; an ordinary mask is painted before them (#2101).
+    /// as the exports draw it, and a line drawn after it after the mask; an ordinary mask is
+    /// painted before them (#2101).
     #[test]
     fn a_mask_over_the_symbols_is_painted_after_them() {
         let (_tmp, mut o) = project();
@@ -5250,8 +5237,9 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let paper = crate::theme::Theme::of(&ctx).paper;
-        // Where in one frame the mask's fill and the coil's tag are painted.
-        let order = |o: &mut Open, ed: &mut Editor, over: bool| {
+        // Where in one frame the mask's fill and the coil's tag are painted, and how many line
+        // segments are painted after the mask.
+        let order = |o: &mut Open, ed: &mut Editor, over: bool, line: bool| {
             o.project.pages[page].graphics = vec![Shape::Mask {
                 points: vec![
                     Point::new(70.0, 40.0),
@@ -5261,6 +5249,13 @@ mod tests {
                 ],
                 over,
             }];
+            if line {
+                // Drawn across the mask after it.
+                o.project.pages[page].graphics.push(Shape::Line {
+                    a: Point::new(60.0, 65.0),
+                    b: Point::new(120.0, 65.0),
+                });
+            }
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
                 ..Default::default()
@@ -5280,12 +5275,19 @@ mod tests {
             let (Some(mask), Some(tag)) = (mask, tag) else {
                 unreachable!("the mask and the tag are painted: {:?}", out.shapes.len())
             };
-            (mask, tag)
+            let segments = out.shapes[mask..]
+                .iter()
+                .filter(|c| matches!(c.shape, EShape::LineSegment { .. }))
+                .count();
+            (mask, tag, segments)
         };
-        let (mask, tag) = order(&mut o, &mut ed, true);
+        let (mask, tag, alone) = order(&mut o, &mut ed, true, false);
         assert!(mask > tag, "over the symbols: after the tag ({mask} vs {tag})");
-        let (mask, tag) = order(&mut o, &mut ed, false);
+        let (mask, tag, _) = order(&mut o, &mut ed, false, false);
         assert!(mask < tag, "an ordinary mask: before the tag ({mask} vs {tag})");
+        // A line the drawing draws after the mask is painted after it, so it stays visible.
+        let (_, _, with_line) = order(&mut o, &mut ed, true, true);
+        assert_eq!(with_line, alone + 1, "the later line is painted over the mask");
     }
 
     /// A contact at (50, 20) and a coil placed off to the side, ready to be dragged under it.

@@ -2749,6 +2749,10 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     // Their masks are drawn over the symbols (#2101).
     let mut placed: Vec<(f64, f64)> = Vec::new();
     let mut masks_over: Vec<usize> = Vec::new();
+    // Every WIPEOUT checked, with how many symbols were placed before it, and the last one past
+    // the check's limit: what goes over the symbols must not hide a symbol placed after it.
+    let mut wipeouts: Vec<(usize, usize)> = Vec::new();
+    let mut last_unchecked: Option<usize> = None;
     let mut mask_work = MASK_COVER_WORK;
     let mut cover_stopped = false;
     // Attributes follow their INSERT in the entity list.
@@ -2846,11 +2850,18 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                 }
             }
             None => {
-                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 && !cover_stopped {
-                    match covers_a_placed_symbol(e, &placed, &mut mask_work) {
-                        Some(true) => masks_over.push(plain.len()),
-                        Some(false) => {}
-                        None => cover_stopped = true,
+                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 {
+                    if !cover_stopped {
+                        match covers_a_placed_symbol(e, &placed, &mut mask_work) {
+                            Some(true) => masks_over.push(plain.len()),
+                            Some(false) => {}
+                            None => cover_stopped = true,
+                        }
+                    }
+                    if cover_stopped {
+                        last_unchecked = Some(plain.len());
+                    } else {
+                        wipeouts.push((plain.len(), placed.len()));
                     }
                 }
                 plain.push(e.clone());
@@ -2858,6 +2869,37 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
             }
         }
         i = j;
+    }
+    // The graphics from the first mask over the symbols on are all drawn over the symbols, in
+    // their order, so what the file draws after the mask stays over it. A WIPEOUT among them
+    // that covers a symbol the file places after it would then hide that symbol, which the file
+    // draws over the mask: the masks up to the last such WIPEOUT stay under the symbols.
+    let mut last_bad = last_unchecked;
+    if last_bad.is_none()
+        && let Some(&first) = masks_over.first()
+    {
+        for &(k, n) in wipeouts.iter().rev().take_while(|&&(k, _)| k >= first) {
+            let Some(e) = plain.get(k) else { continue };
+            match covers_a_placed_symbol(e, placed.get(n..).unwrap_or_default(), &mut mask_work) {
+                Some(false) => continue,
+                Some(true) => {}
+                None => cover_stopped = true,
+            }
+            last_bad = Some(k);
+            break;
+        }
+    }
+    if let Some(b) = last_bad {
+        let under = masks_over.iter().filter(|&&m| m <= b).count();
+        masks_over.retain(|&m| m > b);
+        if under > 0 {
+            let (s, they) = if under == 1 { ("", "it does") } else { ("s", "they do") };
+            tag_warnings.push(format!(
+                "{under} mask{s} (WIPEOUT) drawn over a library symbol in the file placed below it: a symbol \
+                 the file places later lies under a mask too, and symbols are drawn together, so {they} \
+                 not hide the symbol"
+            ));
+        }
     }
     if cover_stopped {
         tag_warnings.push(
@@ -3577,6 +3619,27 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["line", "mask", "line", "mask", "mask", "line"]);
         assert!(said(&mixed).is_empty(), "{:?}", mixed.warnings);
+
+        // Symbol A, a mask over it, then symbol B under the same mask: the file draws B over the
+        // mask, so the mask stays under the symbols (B visible, A too) and is warned about.
+        let a_then_b = page(&dxf(&format!("{insert}{over}{insert}"), ""), 1.0, &known)?;
+        assert_eq!(a_then_b.symbols.len(), 2, "{a_then_b:?}");
+        assert_eq!(masks(&a_then_b), [false], "{a_then_b:?}");
+        assert_eq!(said(&a_then_b).len(), 1, "{:?}", a_then_b.warnings);
+        // A symbol placed after the mask but beside it does not keep the mask under.
+        let b_aside = insert.replacen("10
+20
+", "10
+200
+", 1);
+        let a_then_aside = page(&dxf(&format!("{insert}{over}{b_aside}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&a_then_aside), [true], "{a_then_aside:?}");
+        assert!(said(&a_then_aside).is_empty(), "{:?}", a_then_aside.warnings);
+        // A later mask over B keeps the earlier mask under too (it would be drawn over B with
+        // the later one), and only the later one goes over the symbols.
+        let both = page(&dxf(&format!("{insert}{over}{insert}{over}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&both), [false, true], "{both:?}");
+        assert_eq!(said(&both).len(), 1, "{:?}", both.warnings);
         Ok(())
     }
 
