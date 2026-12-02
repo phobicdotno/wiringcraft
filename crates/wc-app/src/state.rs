@@ -11193,7 +11193,9 @@ pub(crate) mod tests {
         let e = super::discard_copy(&stuck, "damaged".into());
         assert!(e.starts_with("damaged; the copy "), "{e}");
         assert!(e.contains(&stuck.display().to_string()), "{e}");
-        assert!(e.contains("could not be removed: "), "{e}");
+        let why = std::fs::remove_file(&stuck).unwrap_err().to_string();
+        assert!(!why.is_empty());
+        assert!(e.ends_with(&format!("could not be removed: {why}")), "{e}");
         assert!(stuck.exists());
     }
 
