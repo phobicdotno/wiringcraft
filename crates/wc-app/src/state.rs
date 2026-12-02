@@ -677,6 +677,9 @@ pub struct Open {
     /// Changes with every library reload ([`Open::refresh_library`]), which may find the
     /// files of the project's library copy changed while the loaded project stays the same.
     library_load: u64,
+    /// Counts the macros saved into the project's macros folder without an undo step (Save as
+    /// macro, Save page as macro), so lists of macros read them again.
+    macro_writes: u64,
     /// The `history` count right after a properties form made its own undo step, so later
     /// typing in the form joins that step only while nothing else has touched the history.
     form_step: Option<u64>,
@@ -832,6 +835,24 @@ thread_local! {
     pub(crate) static SAVES_BEFORE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+/// Read back a macro file just written, for its undo step.
+fn read_back_macro(path: &Path) -> std::io::Result<String> {
+    #[cfg(test)]
+    if READ_BACK_FINDS_A_FOLDER.with(|f| f.replace(false)) {
+        // Something put a folder where the file was: it cannot be read, written or removed
+        // as a file.
+        std::fs::remove_file(path)?;
+        std::fs::create_dir(path)?;
+    }
+    std::fs::read_to_string(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the next macro read back finds a folder in the file's place.
+    static READ_BACK_FINDS_A_FOLDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Removes a copy made for a picture that was not placed and returns the reason it was not
 /// placed, adding the copy's path and why when the copy could not be removed.
 fn discard_copy(copy: &Path, why_not_placed: String) -> String {
@@ -863,6 +884,7 @@ impl Open {
             history: 0,
             revision: next_revision(),
             library_load: next_revision(),
+            macro_writes: 0,
             form_step: None,
             branch: wc_vcs::Git::new(dir).current_branch().unwrap_or_default(),
             underlays: BTreeMap::new(),
@@ -1729,6 +1751,11 @@ impl Open {
     /// Which library reload is shown: see the `library_load` field.
     pub fn library_load(&self) -> u64 {
         self.library_load
+    }
+
+    /// How many macros were saved without an undo step: see the `macro_writes` field.
+    pub fn macro_writes(&self) -> u64 {
+        self.macro_writes
     }
 
     /// Note an edit of the project, its symbols or its parts made without an undo step (a
@@ -5101,6 +5128,7 @@ impl Open {
         let path = wc_core::macros::write_macro(&self.dir, &id, &clip.to_macro(name, description))
             .map_err(|e| e.to_string())?;
         self.written_on_purpose(&path);
+        self.macro_writes += 1;
         Ok(path)
     }
 
@@ -5121,6 +5149,7 @@ impl Open {
         let id = wc_core::macros::macro_id(name);
         let path = wc_core::macros::write_macro(&self.dir, &id, &m).map_err(|e| e.to_string())?;
         self.written_on_purpose(&path);
+        self.macro_writes += 1;
         Ok(path)
     }
 
@@ -5160,13 +5189,246 @@ impl Open {
     /// was, Redo writes it again, and a change taken back whole ([`Open::back_to`]) puts it
     /// back too.
     fn record_file_edit(&mut self, edit: FileEdit) {
+        self.record_file_edits(vec![edit]);
+    }
+
+    /// Make several project files this window just rewrote, made or removed one undo step
+    /// together, as [`Open::record_file_edit`] does one.
+    fn record_file_edits(&mut self, edits: Vec<FileEdit>) {
         if self.marks > 0 {
-            self.mark_edits.push(edit.clone());
+            self.mark_edits.extend(edits.iter().cloned());
         }
         self.checkpoint();
         if let Some(step) = self.undo.last_mut() {
-            step.files.push(edit);
+            step.files.extend(edits);
         }
+    }
+
+    /// The project's own macro file at `path` and its text: refused for a library source's
+    /// macro or a file that is not in the project's `macros` folder, also when a link (the
+    /// `macros` folder or the file itself) leads out of it. A file waiting to be repaired gives
+    /// the text it is to hold, not the wrong text it holds now, so Undo puts that back.
+    fn project_macro_text(&self, path: &Path) -> Result<String, String> {
+        let dir = self.dir.join(wc_core::macros::MACROS_DIR);
+        let not_ours = || {
+            format!(
+                "{} is not one of the project's macros: a library source's macros are changed in their library.",
+                path.display()
+            )
+        };
+        if path.parent() != Some(dir.as_path()) {
+            return Err(not_ours());
+        }
+        // Where the file really is, with links followed, against the project folder's own
+        // `macros` folder: a linked folder or file is another one's macro.
+        let real = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let project = std::fs::canonicalize(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        let linked = std::fs::symlink_metadata(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if linked.file_type().is_symlink() || real.parent() != Some(project.join(wc_core::macros::MACROS_DIR).as_path())
+        {
+            return Err(format!(
+                "{} is not one of the project's macros: it is reached through a link out of the project's macros folder, \
+                 so it is changed where it really is.",
+                path.display()
+            ));
+        }
+        let rel = path.strip_prefix(&self.dir).unwrap_or(path);
+        match self.unwritten_files.get(rel) {
+            Some(Some(bytes)) => String::from_utf8(bytes.clone()).map_err(|e| format!("{}: {e}", path.display())),
+            _ => std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Take back a macro file this window just wrote at `to`, after a later step failed: the
+    /// earlier text `before` goes back (written whole, never left half written), or the new
+    /// file goes when there was none. When that fails too, the earlier state is kept as a
+    /// repair the next save puts back (asking first, as the file's content is not known), so
+    /// it is not lost. Returns `why` with what could not be taken back.
+    fn take_back_macro_write(&mut self, to: &Path, before: Option<&str>, why: String) -> String {
+        let undone = match before {
+            Some(text) => store::write_if_changed(to, text).map(|_| ()).map_err(|e| e.to_string()),
+            None => std::fs::remove_file(to).map_err(|e| e.to_string()),
+        };
+        match undone {
+            Ok(()) => why,
+            Err(e) => {
+                let rel = to.strip_prefix(&self.dir).unwrap_or(to).to_path_buf();
+                let found = match snapshot_file(to) {
+                    Ok(bytes) => Found::Bytes(bytes),
+                    Err(e) => Found::Unread(e),
+                };
+                self.unwritten_files
+                    .insert(rel.clone(), before.map(|t| t.as_bytes().to_vec()));
+                self.unwritten_found.insert(rel, found);
+                // Owed to the next save, so Save is offered and closing asks first.
+                self.dirty = true;
+                format!(
+                    "{why}; {} could not be put back as it was ({e}): the next save puts it back.",
+                    to.display()
+                )
+            }
+        }
+    }
+
+    /// The path of a new macro `id` in the `macros` folder of `root`, refused when a macro of
+    /// that id is there already, in any letter case (Windows and macOS file names ignore it).
+    fn free_macro_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+        if let Some((taken, _)) = wc_core::macros::list_macros(root)
+            .into_iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(id))
+        {
+            return Err(format!("A macro {taken} is there already: rename or delete it first."));
+        }
+        Ok(root.join(wc_core::macros::MACROS_DIR).join(format!("{id}.json")))
+    }
+
+    /// Give the project's macro at `path` the name `name`, as one undo step. Its file takes
+    /// the id of the new name ([`wc_core::macros::macro_id`]); a name with the same id only
+    /// changes the name in the file. Returns the macro's file.
+    pub fn rename_macro(&mut self, path: &Path, name: &str) -> Result<PathBuf, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the macro a name.".into());
+        }
+        let before = self.project_macro_text(path)?;
+        let mut m: wc_core::macros::Macro =
+            serde_json::from_str(&before).map_err(|e| format!("{}: {e}", path.display()))?;
+        let id = wc_core::macros::macro_id(name);
+        let same = path.file_stem().and_then(|s| s.to_str()) == Some(id.as_str());
+        if same && m.name == name {
+            return Ok(path.to_path_buf());
+        }
+        m.name = name.to_owned();
+        let to = if same {
+            path.to_path_buf()
+        } else {
+            Self::free_macro_path(&self.dir, &id)?
+        };
+        let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
+        self.written_on_purpose(&to);
+        let after = match read_back_macro(&to) {
+            Ok(text) => text,
+            Err(e) => {
+                let why = format!("{}: {e}", to.display());
+                return Err(self.take_back_macro_write(&to, same.then_some(before.as_str()), why));
+            }
+        };
+        let dir = self.dir.clone();
+        let rel = |p: &Path| p.strip_prefix(&dir).unwrap_or(p).to_path_buf();
+        let mut edits = Vec::new();
+        if same {
+            edits.push(FileEdit {
+                path: rel(path),
+                before: Some(before),
+                after: Some(after),
+            });
+        } else {
+            if let Err(e) = std::fs::remove_file(path) {
+                // The new file is taken back, so nothing is left half done.
+                return Err(discard_copy(
+                    &to,
+                    format!("{} could not be renamed: {e}", path.display()),
+                ));
+            }
+            self.written_on_purpose(path);
+            edits.push(FileEdit {
+                path: rel(path),
+                before: Some(before),
+                after: None,
+            });
+            edits.push(FileEdit {
+                path: rel(&to),
+                before: None,
+                after: Some(after),
+            });
+        }
+        self.record_file_edits(edits);
+        Ok(to)
+    }
+
+    /// Delete the project's macro at `path`, as one undo step: Undo writes it back.
+    pub fn delete_macro(&mut self, path: &Path) -> Result<(), String> {
+        let before = self.project_macro_text(path)?;
+        std::fs::remove_file(path).map_err(|e| format!("{} could not be deleted: {e}", path.display()))?;
+        self.written_on_purpose(path);
+        self.record_file_edit(FileEdit {
+            path: path.strip_prefix(&self.dir).unwrap_or(path).to_path_buf(),
+            before: Some(before),
+            after: None,
+        });
+        Ok(())
+    }
+
+    /// Copy a library source's macro at `path` into the project's `macros` folder under its
+    /// own id, as one undo step. Refused when the project has a macro of that id. Returns the
+    /// new file.
+    pub fn copy_macro_to_project(&mut self, path: &Path) -> Result<PathBuf, String> {
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| format!("{} is not a macro file.", path.display()))?;
+        let m = wc_core::macros::read_macro(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // A `macros` folder that is a link would put the copy outside the project.
+        let macros = self.dir.join(wc_core::macros::MACROS_DIR);
+        if std::fs::symlink_metadata(&macros).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "Macro {id} is not copied: the project's macros folder {} is a link out of the project, so the copy \
+                 would not be the project's own.",
+                macros.display()
+            ));
+        }
+        let to = Self::free_macro_path(&self.dir, id)?;
+        let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
+        self.written_on_purpose(&to);
+        let after = match read_back_macro(&to) {
+            Ok(text) => text,
+            Err(e) => return Err(self.take_back_macro_write(&to, None, format!("{}: {e}", to.display()))),
+        };
+        self.record_file_edit(FileEdit {
+            path: to.strip_prefix(&self.dir).unwrap_or(&to).to_path_buf(),
+            before: None,
+            after: Some(after),
+        });
+        Ok(to)
+    }
+
+    /// Move the project's macro at `path` into the `macros` folder of library source
+    /// `source`: the file is written there (a library's file, which Undo does not take back)
+    /// and the project's copy is deleted as one undo step. Refused when the source has a
+    /// macro of that id, or is a git source. Returns the library's file.
+    pub fn move_macro_to_source(&mut self, path: &Path, source: &str) -> Result<PathBuf, String> {
+        let text = self.project_macro_text(path)?;
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| format!("{} is not a macro file.", path.display()))?;
+        // A git source's clone is reset to the remote on the next sync (#2081).
+        if self
+            .project
+            .meta
+            .libraries
+            .iter()
+            .any(|l| l.name == source && l.kind == "git")
+        {
+            return Err(format!(
+                "Macro {id} is not moved: library source {source} is a git source, whose local copy is reset to the \
+                 remote on the next sync. Add the macro in that source's repository (commit and push there), then sync."
+            ));
+        }
+        let lib = wc_library::Library::open(&self.dir, &self.project).map_err(|e| e.to_string())?;
+        let root = lib
+            .sources
+            .iter()
+            .find(|s| s.name == source)
+            .map(|s| s.root.clone())
+            .ok_or_else(|| format!("The project has no library source {source}."))?;
+        let m: wc_core::macros::Macro = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let to = Self::free_macro_path(&root, id)?;
+        let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
+        if let Err(e) = self.delete_macro(path) {
+            return Err(discard_copy(&to, e));
+        }
+        Ok(to)
     }
 
     /// Why a guest's window does not change the translations in a shared session: the session
@@ -7982,6 +8244,108 @@ pub(crate) mod tests {
         assert_eq!(Path::new(&lib.location), Path::new("../srv/shared/library"));
     }
     use wc_core::project::LibrarySource;
+
+    /// A macro file waiting to be repaired is deleted with the text it is to hold as its Undo,
+    /// a macro saved without an undo step is counted for lists of macros, and a macros folder
+    /// that is a link out of the project is not changed from here.
+    #[test]
+    fn project_macro_changes_keep_a_pending_repair_and_stay_in_the_project() {
+        let (tmp, mut o) = project();
+        o.place(1, "wc.coil", Point::new(40.0, 40.0)).unwrap();
+        let saved = o.macro_writes();
+        let path = o.save_page_macro(1, "Motor", "").unwrap();
+        assert_eq!(o.macro_writes(), saved + 1, "lists of macros read them again");
+        let intended = std::fs::read_to_string(&path).unwrap();
+        let wrong = intended.replace("\"Motor\"", "\"Wrong\"");
+        assert_ne!(wrong, intended);
+        std::fs::write(&path, &wrong).unwrap();
+        let rel = path.strip_prefix(&o.dir).unwrap().to_path_buf();
+        o.unwritten_files.insert(rel, Some(intended.clone().into_bytes()));
+        o.delete_macro(&path).unwrap();
+        assert!(!path.exists());
+        o.undo();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            intended,
+            "Undo writes the intended text"
+        );
+
+        // A write taken back after a failed step: when even that fails (here the file is a
+        // folder, which cannot be written as a file), the earlier text is kept for the next
+        // save to put back.
+        let stuck = o.dir.join(wc_core::macros::MACROS_DIR).join("stuck.json");
+        std::fs::create_dir_all(&stuck).unwrap();
+        o.save().unwrap();
+        assert!(!o.dirty);
+        let e = o.take_back_macro_write(&stuck, Some("earlier"), "not read back".into());
+        assert!(
+            e.starts_with("not read back; ") && e.contains("the next save puts it back"),
+            "{e}"
+        );
+        let rel = stuck.strip_prefix(&o.dir).unwrap().to_path_buf();
+        assert_eq!(o.unwritten_files.get(&rel), Some(&Some(b"earlier".to_vec())));
+        assert!(o.unwritten_found.contains_key(&rel));
+        assert!(o.dirty, "the repair is owed to a save, which closing asks about");
+        o.unwritten_files.remove(&rel);
+        o.unwritten_found.remove(&rel);
+        std::fs::remove_dir(&stuck).unwrap();
+        // The same through Copy to project in a saved project: the copy cannot be read back
+        // nor taken away, so its removal is owed to the next save and the project is unsaved.
+        let lib = tmp.path().join("lib2").join(wc_core::macros::MACROS_DIR);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::copy(&path, lib.join("lamp.json")).unwrap();
+        o.save().unwrap();
+        assert!(!o.dirty);
+        READ_BACK_FINDS_A_FOLDER.with(|f| f.set(true));
+        let e = o.copy_macro_to_project(&lib.join("lamp.json")).unwrap_err();
+        assert!(e.contains("the next save puts it back"), "{e}");
+        let copied = o.dir.join(wc_core::macros::MACROS_DIR).join("lamp.json");
+        let rel_copy = copied.strip_prefix(&o.dir).unwrap().to_path_buf();
+        assert_eq!(
+            o.unwritten_files.get(&rel_copy),
+            Some(&None),
+            "the copy is owed a removal"
+        );
+        assert!(o.dirty);
+        o.unwritten_files.remove(&rel_copy);
+        o.unwritten_found.remove(&rel_copy);
+        std::fs::remove_dir(&copied).unwrap();
+        // When it can be taken back, only the reason is told and nothing is kept.
+        std::fs::write(&stuck, "later").unwrap();
+        assert_eq!(o.take_back_macro_write(&stuck, Some("earlier"), "x".into()), "x");
+        assert_eq!(std::fs::read_to_string(&stuck).unwrap(), "earlier");
+        assert_eq!(o.take_back_macro_write(&stuck, None, "y".into()), "y");
+        assert!(!stuck.exists() && !o.unwritten_files.contains_key(&rel));
+
+        #[cfg(unix)]
+        {
+            let elsewhere = tmp.path().join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let macros = o.dir.join(wc_core::macros::MACROS_DIR);
+            std::fs::rename(&macros, elsewhere.join("macros")).unwrap();
+            std::os::unix::fs::symlink(elsewhere.join("macros"), &macros).unwrap();
+            let e = o.delete_macro(&path).unwrap_err();
+            assert!(e.contains("link"), "{e}");
+            let e = o.rename_macro(&path, "Pump").unwrap_err();
+            assert!(e.contains("link"), "{e}");
+            assert!(
+                elsewhere.join("macros").join("motor.json").is_file(),
+                "the linked file stays"
+            );
+            // Nor is a library macro copied through the link.
+            let lib = tmp.path().join("lib").join(wc_core::macros::MACROS_DIR);
+            std::fs::create_dir_all(&lib).unwrap();
+            std::fs::copy(elsewhere.join("macros").join("motor.json"), lib.join("lamp.json")).unwrap();
+            let e = o.copy_macro_to_project(&lib.join("lamp.json")).unwrap_err();
+            assert!(e.contains("link"), "{e}");
+            assert!(
+                !elsewhere.join("macros").join("lamp.json").exists(),
+                "nothing is written through the link"
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = tmp;
+    }
 
     pub(crate) fn project() -> (tempfile::TempDir, Open) {
         let tmp = tempfile::tempdir().unwrap();
