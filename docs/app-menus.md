@@ -86,6 +86,8 @@ the schematic behind it.
 - ---
 - **Macro**: insert a saved group of symbols and wires from the project or the library, or place one once per row of a table with **From table…** ([details](macros-and-templates.md#pages-from-a-table)).
 - **Save as macro**: save the selected symbols, wires and drawings as a macro.
+- ---
+- **Picture**: pick a PNG or JPEG file; it is copied into the project's `pictures/` folder (a different file of the same name gets a new name) and placed among the page's drawings, centred on the sheet with its proportions kept and selected, so it can be dragged into place. One undo step. Not offered on a page someone else holds in a shared session, nor while a panel layout is shown. Also on the Graphics toolbar.
 
 ### Page
 

@@ -135,7 +135,7 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
                 image: img.clone(),
                 min: (min.x, min.y),
                 max: (max.x, max.y),
-                inline: false,
+                inline: None,
             });
         }
     };

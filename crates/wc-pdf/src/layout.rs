@@ -874,7 +874,12 @@ pub fn draw_page(
             });
             if let Some(img) = img {
                 let (a, b) = (tuple(*min), tuple(*max));
-                pen.picture(img.clone(), (a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+                pen.picture(
+                    file,
+                    img.clone(),
+                    (a.0.min(b.0), a.1.min(b.1)),
+                    (a.0.max(b.0), a.1.max(b.1)),
+                );
             }
         }
         pen.end_layer();
