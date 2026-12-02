@@ -35,6 +35,8 @@ pub enum Action {
     PlaceSymbol,
     DrawWire,
     InsertMacro,
+    /// Insert > Picture: a PNG or JPEG placed among the page's drawings (#2104).
+    InsertPicture,
     SaveMacro,
     TextTool,
     LineTool,
@@ -174,6 +176,7 @@ impl Action {
             Action::PlaceSymbol
                 | Action::DrawWire
                 | Action::InsertMacro
+                | Action::InsertPicture
                 | Action::TextTool
                 | Action::LineTool
                 | Action::RectTool
@@ -224,6 +227,7 @@ impl Action {
         Action::PlaceSymbol,
         Action::DrawWire,
         Action::InsertMacro,
+        Action::InsertPicture,
         Action::SaveMacro,
         Action::TextTool,
         Action::LineTool,
@@ -453,6 +457,12 @@ impl Action {
                 "Macro",
                 "Insert a saved group of symbols and wires from the project or the library",
                 Icon::Macro,
+                "",
+            ),
+            Action::InsertPicture => i(
+                "Picture",
+                "Place a PNG or JPEG picture on the page; it is copied into the project",
+                Icon::Picture,
                 "",
             ),
             Action::SaveMacro => i(
@@ -1054,6 +1064,7 @@ pub const TOOLBAR: &[&[Action]] = &[
         Action::DimensionTool,
         Action::CloudTool,
         Action::RevisionTableTool,
+        Action::InsertPicture,
     ],
     &[
         Action::AddPage,
@@ -1145,7 +1156,12 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
             ),
             (
                 "Insert",
-                &[Action::ToggleAutoWire, Action::InsertMacro, Action::SaveMacro],
+                &[
+                    Action::ToggleAutoWire,
+                    Action::InsertMacro,
+                    Action::InsertPicture,
+                    Action::SaveMacro,
+                ],
             ),
             (
                 "Edit",

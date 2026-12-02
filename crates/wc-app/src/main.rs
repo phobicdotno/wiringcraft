@@ -1154,6 +1154,8 @@ impl chrome::Status for StatusView<'_> {
                 })
             }
             Action::Mirror if self.ed.panel.is_some() => false,
+            // A picture goes on the schematic page, which a panel shown hides.
+            Action::InsertPicture => has && self.ed.panel.is_none(),
             Action::Rotate | Action::Mirror if self.ed.tool == Tool::Place => has,
             Action::Rotate | Action::Mirror => {
                 has && self.ed.selection.iter().any(|s| matches!(s, Selection::Symbol(_)))
@@ -2666,8 +2668,9 @@ impl App {
     /// one waits, another is not taken (the first stays and the action says so).
     fn run(&mut self, a: Action) {
         // Save as would apply the black box form before its picker is refused: refused here
-        // first, so a refused Save as changes nothing (#1019).
-        if a == Action::SaveAs && self.pending.is_some() {
+        // first, so a refused Save as changes nothing (#1019). Insert > Picture opens its picker
+        // at once, so it would not wait behind the one waiting either (#2104).
+        if matches!(a, Action::SaveAs | Action::InsertPicture) && self.pending.is_some() {
             self.ed.message = format!(
                 "{} was not done: another file dialog is waiting to open; try again after it.",
                 a.info().label
@@ -3556,6 +3559,36 @@ impl App {
                 Err(e) => self.ed.message = e,
             },
             Action::InsertMacro => self.dialog = Some(Dialog::Macros(open.macros())),
+            // The schematic page is hidden behind the panel, as for Paste (#824).
+            Action::InsertPicture if self.ed.panel.is_some() => {
+                self.ed.message = format!(
+                    "{} works on schematic pages: close the panel layout first.",
+                    a.info().label
+                );
+            }
+            // A picture could not be seen or picked on a hidden or locked Drawings layer; refused
+            // before the file is copied into the project.
+            Action::InsertPicture if self.prefs.layers.refusal(layers::Layer::Drawings).is_some() => {
+                self.ed.message = self.prefs.layers.refusal(layers::Layer::Drawings).unwrap_or_default();
+            }
+            Action::InsertPicture => {
+                let src = match pick_open("Picture to place", &open.dir, ("Pictures", &["png", "jpg", "jpeg"])) {
+                    Picked::Path(f) => f,
+                    Picked::Cancelled => return,
+                    Picked::Failed(e) | Picked::Unsure(e) => {
+                        self.dialog = Some(Dialog::Message(e));
+                        return;
+                    }
+                };
+                match open.place_picture_from(page, &src) {
+                    Ok((file, i)) => {
+                        self.ed.message = format!("Placed {file}; drag it to move it.");
+                        self.ed.set_tool(Tool::Select);
+                        self.ed.selection = vec![Selection::Graphic(i)];
+                    }
+                    Err(e) => self.ed.message = format!("The picture was not placed: {e}"),
+                }
+            }
             Action::ExportDrawings => self.pending = Some(Pending::Export(Export::Drawings)),
             a if imports::Kind::of(a).is_some() => {
                 if let Some(kind) = imports::Kind::of(a) {
@@ -14365,6 +14398,54 @@ mod nudge_tests {
         assert_eq!(actions, [Action::ZoomIn]);
     }
 
+    /// Insert > Picture is refused, before any picker opens or file is copied, while a panel
+    /// layout is shown, while the Drawings layer is hidden or locked, and while another file
+    /// dialog waits to open (#2104).
+    #[test]
+    fn insert_picture_is_refused_where_the_picture_could_not_be_placed() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        let Some(o) = app.open.as_ref() else { unreachable!() };
+        let pictures = o.dir.join("pictures");
+        let graphics = |app: &App| {
+            app.open
+                .as_ref()
+                .map(|o| o.project.pages.iter().map(|p| p.graphics.len()).sum::<usize>())
+        };
+        let before = graphics(&app);
+        let mark = o.undo_mark();
+
+        app.ed.panel = Some(0);
+        app.run(Action::InsertPicture);
+        assert!(
+            app.ed.message.contains("close the panel layout first"),
+            "{}",
+            app.ed.message
+        );
+        app.ed.panel = None;
+
+        app.prefs.layers.set_shown(layers::Layer::Drawings, false);
+        app.run(Action::InsertPicture);
+        assert!(app.ed.message.contains("hidden or locked"), "{}", app.ed.message);
+        app.prefs.layers.set_shown(layers::Layer::Drawings, true);
+        app.prefs.layers.set_locked(layers::Layer::Drawings, true);
+        app.run(Action::InsertPicture);
+        assert!(app.ed.message.contains("hidden or locked"), "{}", app.ed.message);
+        app.prefs.layers.set_locked(layers::Layer::Drawings, false);
+
+        app.pending = Some(Pending::Open);
+        app.run(Action::InsertPicture);
+        assert!(
+            app.ed.message.contains("another file dialog is waiting"),
+            "{}",
+            app.ed.message
+        );
+        assert!(matches!(app.pending, Some(Pending::Open)), "the waiting dialog stays");
+
+        assert_eq!(graphics(&app), before);
+        assert_eq!(app.open.as_ref().map(|o| o.undo_mark()), Some(mark));
+        assert!(!pictures.exists(), "nothing copied");
+    }
+
     /// Copy panel layout adds a layout with the shown one's plate and location but none of its
     /// devices, shows it, and is one undo step.
     #[test]
@@ -15750,6 +15831,17 @@ mod held_tests {
         ed.panel_pick = Some(0);
         assert_eq!(held_for(Action::Rotate, &ed, &project), None);
         assert_eq!(held_for(Action::Mirror, &ed, &project).as_deref(), Some("Kim"));
+    }
+
+    #[test]
+    fn insert_picture_is_refused_on_a_page_someone_else_holds() {
+        let mut project = wc_core::Project::new("x");
+        project.pages.push(wc_core::Page::new("p1", "1", "Mains"));
+        let mut ed = Editor::default();
+        ed.page = project.pages.len() - 1;
+        assert_eq!(held_for(Action::InsertPicture, &ed, &project), None);
+        ed.held_by.insert("p1".into(), "Kim".into());
+        assert_eq!(held_for(Action::InsertPicture, &ed, &project).as_deref(), Some("Kim"));
     }
 
     #[test]
