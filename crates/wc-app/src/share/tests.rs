@@ -2814,6 +2814,77 @@ fn a_guest_gets_the_hosts_logo_and_underlays() -> TestResult {
     Ok(())
 }
 
+/// A picture placed among the drawings of page `id` of `open` (#2091), showing `file`.
+fn place_picture(open: &mut Open, id: &str, file: &str) -> TestResult {
+    open.project
+        .page_mut(id)
+        .ok_or("no page")?
+        .graphics
+        .push(wc_core::geom::Shape::Picture {
+            min: wc_core::Point::new(10.0, 10.0),
+            max: wc_core::Point::new(40.0, 30.0),
+            file: file.into(),
+        });
+    Ok(())
+}
+
+/// The file of the first picture placed among the drawings of page `id` of `open`.
+fn placed_file(open: &Open, id: &str) -> Option<String> {
+    open.project.page(id)?.graphics.iter().find_map(|g| match g {
+        wc_core::geom::Shape::Picture { file, .. } => Some(file.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_guest_gets_the_pictures_placed_on_the_hosts_pages() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (mut h, _log, mut host_open, mut g, mut guest_open) = session_with(tmp.path(), |o| {
+        std::fs::create_dir_all(o.dir.join("pictures"))?;
+        std::fs::write(o.dir.join("pictures/photo.png"), PNG)?;
+        place_picture(o, "p0002", "pictures/photo.png")
+    })?;
+    guest_open
+        .picture_problems
+        .insert("pictures/photo.png".into(), "the file is missing".into());
+    frames((&mut h, &mut host_open, "p0002"), (&mut g, &mut guest_open, "p0003"));
+    assert_eq!(placed_file(&guest_open, "p0002").as_deref(), Some("pictures/photo.png"));
+    assert_eq!(file_bytes(&guest_open.dir, "pictures/photo.png")?, PNG);
+    assert!(guest_open.picture_problems.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_picture_a_guest_places_reaches_the_host_and_the_others() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (mut h, log, mut host_open, mut g, mut guest_open) = session(tmp.path())?;
+    let mut k = guest(&mut h, "Kari", &tmp.path().join("kari"));
+    h.frame(Some(&mut host_open), Some("p0002".into()), false);
+    let ids = pending(&h);
+    approve(&mut h, ids[0], true);
+    let mut kari_open = k.frame(None, None, false).ok_or("Kari got no project")?;
+    frames((&mut h, &mut host_open, "p0002"), (&mut g, &mut guest_open, "p0003"));
+
+    let file = "pictures/site.png";
+    std::fs::create_dir_all(guest_open.dir.join("pictures"))?;
+    std::fs::write(guest_open.dir.join(file), PNG)?;
+    place_picture(&mut guest_open, "p0003", file)?;
+    for _ in 0..3 {
+        frames((&mut h, &mut host_open, "p0002"), (&mut g, &mut guest_open, "p0003"));
+        k.frame(Some(&mut kari_open), Some("p0001".into()), false);
+    }
+    assert_eq!(placed_file(&host_open, "p0003").as_deref(), Some(file), "{:?}", g.notes);
+    assert_eq!(placed_file(&kari_open, "p0003").as_deref(), Some(file));
+    for dir in [&host_open.dir, &kari_open.dir] {
+        assert_eq!(file_bytes(dir, file)?, PNG, "{}", dir.display());
+    }
+    // Sent once: more frames send nothing new.
+    let n = log.messages().len();
+    frames((&mut h, &mut host_open, "p0002"), (&mut g, &mut guest_open, "p0003"));
+    assert_eq!(log.messages().len(), n);
+    Ok(())
+}
+
 #[test]
 fn a_logo_picked_by_a_guest_reaches_the_host_and_the_others() -> TestResult {
     let tmp = tempfile::tempdir()?;
@@ -3753,6 +3824,55 @@ fn a_picture_renamed_for_some_references_leaves_the_others() -> TestResult {
         Some(file.as_str()),
         "the reference not picked keeps its file"
     );
+    Ok(())
+}
+
+#[test]
+fn a_placed_picture_renamed_for_its_page_leaves_the_other_references() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let mut open = project(tmp.path())?;
+    std::fs::create_dir_all(open.dir.join("pictures"))?;
+    std::fs::write(open.dir.join("pictures/brand.png"), PNG)?;
+    let file = "pictures/brand.png".to_owned();
+    open.project.meta.logo = Some(wc_core::Logo {
+        file: file.clone(),
+        cover: None,
+    });
+    let (a, b) = (open.project.pages[1].id.clone(), open.project.pages[2].id.clone());
+    place_picture(&mut open, &a, &file)?;
+    place_picture(&mut open, &a, &file)?;
+    place_picture(&mut open, &b, &file)?;
+    assert_eq!(used_pictures(&open.project), [file.clone()].into());
+    let (new, _) = rename_picture(
+        &mut open,
+        &file,
+        Some(&[PicRef::Placed(a.clone(), file.clone())].into()),
+    )?;
+    let files = |id: &str| -> Vec<String> {
+        open.project
+            .page(id)
+            .map(|p| {
+                p.graphics
+                    .iter()
+                    .filter_map(|g| match g {
+                        wc_core::geom::Shape::Picture { file, .. } => Some(file.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        files(&a),
+        [new.clone(), new.clone()],
+        "both pictures of the picked page"
+    );
+    assert_eq!(files(&b), std::slice::from_ref(&file), "another page keeps its file");
+    assert_eq!(
+        open.project.meta.logo.as_ref().map(|l| l.file.as_str()),
+        Some(file.as_str())
+    );
+    assert_eq!(used_pictures(&open.project), [file, new].into());
     Ok(())
 }
 
@@ -6389,6 +6509,14 @@ fn one_undo_takes_back_a_guest_underlay_that_was_renamed_for_the_session() -> Te
                 .and_then(|p| p.underlay.as_ref())
                 .map(|u| u.file.clone())
         },
+    )
+}
+
+#[test]
+fn one_undo_takes_back_a_guest_placed_picture_that_was_renamed_for_the_session() -> TestResult {
+    renamed_pick_then_one_undo(
+        |open, file| place_picture(open, "p0003", file),
+        |open| placed_file(open, "p0003"),
     )
 }
 

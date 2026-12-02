@@ -14,7 +14,7 @@
 //! Symbol and part files travel too: a guest gets the project's vendored files when it joins,
 //! and a symbol or part someone uses for the first time goes out as an `AddItems` edit with its
 //! file, so every copy can draw it and the host's folder and history keep it. Picture files
-//! (the logo, page underlays) do the same: a guest gets the project's pictures when it joins,
+//! (the logo, page underlays, pictures placed among a page's drawings) do the same: a guest gets the project's pictures when it joins,
 //! and a picture someone starts using goes out as an `AddPicture` edit before the change that
 //! names it, so every copy shows it and the host's folder keeps it with that change's commit.
 //! A change that picks a picture whose name the session has for another file waits until this
@@ -1352,21 +1352,32 @@ pub fn take_files(
     failed
 }
 
-/// The picture files `project` uses: its logo and its pages' underlays, by project path.
+/// The picture files `project` uses: its logo, its pages' underlays and the pictures placed
+/// among its pages' drawings, by project path.
 pub fn used_pictures(project: &Project) -> std::collections::BTreeSet<String> {
-    project
-        .pages
-        .iter()
-        .filter_map(|p| p.underlay.as_ref().map(|u| u.file.clone()))
-        .chain(project.meta.logo.as_ref().map(|l| l.file.clone()))
-        .collect()
+    pic_refs(project).into_iter().map(|(_, file)| file).collect()
 }
 
-/// A reference to a picture in a project: the logo, or a page's underlay (by page id).
+/// The files of the pictures placed among `page`'s drawings, each once, in drawing order.
+fn placed_pictures(page: &Page) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for g in &page.graphics {
+        if let wc_core::geom::Shape::Picture { file, .. } = g
+            && !out.contains(&file.as_str())
+        {
+            out.push(file);
+        }
+    }
+    out
+}
+
+/// A reference to a picture in a project: the logo, a page's underlay (by page id), or the
+/// pictures of one file placed among a page's drawings (by page id and that file).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum PicRef {
     Logo,
     Underlay(String),
+    Placed(String, String),
 }
 
 /// The picture `r` names in `project`, if any.
@@ -1374,6 +1385,7 @@ fn pic_ref_file<'a>(project: &'a Project, r: &PicRef) -> Option<&'a str> {
     match r {
         PicRef::Logo => project.meta.logo.as_ref().map(|l| l.file.as_str()),
         PicRef::Underlay(id) => project.page(id)?.underlay.as_ref().map(|u| u.file.as_str()),
+        PicRef::Placed(id, file) => placed_pictures(project.page(id)?).into_iter().find(|f| f == file),
     }
 }
 
@@ -1388,6 +1400,11 @@ fn pic_refs(project: &Project) -> Vec<(PicRef, String)> {
             p.underlay
                 .as_ref()
                 .map(|u| (PicRef::Underlay(p.id.clone()), u.file.clone()))
+        }))
+        .chain(project.pages.iter().flat_map(|p| {
+            placed_pictures(p)
+                .into_iter()
+                .map(|f| (PicRef::Placed(p.id.clone(), f.to_owned()), f.to_owned()))
         }))
         .collect()
 }
@@ -1414,10 +1431,13 @@ fn first_carried(
 fn carries(edit: &ProjectEdit, r: &PicRef, file: &str) -> bool {
     let underlay =
         |page: &wc_core::Page, id: &str| page.id == id && page.underlay.as_ref().is_some_and(|u| u.file == file);
+    let placed = |page: &wc_core::Page, id: &str| page.id == id && placed_pictures(page).contains(&file);
     match (edit, r) {
         (ProjectEdit::SetMeta { meta, .. }, PicRef::Logo) => meta.logo.as_ref().is_some_and(|l| l.file == file),
         (ProjectEdit::AddPage { page }, PicRef::Underlay(id)) => underlay(page, id),
         (ProjectEdit::SetPages { pages, .. }, PicRef::Underlay(id)) => pages.iter().any(|p| underlay(p, id)),
+        (ProjectEdit::AddPage { page }, PicRef::Placed(id, _)) => placed(page, id),
+        (ProjectEdit::SetPages { pages, .. }, PicRef::Placed(id, _)) => pages.iter().any(|p| placed(p, id)),
         (ProjectEdit::Batch { edits }, _) => edits.iter().any(|e| carries(e, r, file)),
         _ => false,
     }
@@ -1447,7 +1467,7 @@ fn withdraw_picks(
                 && match (carriers.get(&key).copied().flatten(), r) {
                     (Some(seq), _) => edits.contains(&seq),
                     (None, PicRef::Logo) => meta,
-                    (None, PicRef::Underlay(id)) => pages.contains(id),
+                    (None, PicRef::Underlay(id) | PicRef::Placed(id, _)) => pages.contains(id),
                 };
             !refused && pic_ref_file(&open.project, r) == Some(file.as_str())
         });
@@ -1726,6 +1746,15 @@ fn rename_picture(open: &mut Open, file: &str, only: Option<&BTreeSet<PicRef>>) 
             && renames(&PicRef::Underlay(page.id.clone()))
         {
             u.file = new.clone();
+        }
+        if renames(&PicRef::Placed(page.id.clone(), file.to_owned())) {
+            for g in &mut page.graphics {
+                if let wc_core::geom::Shape::Picture { file: f, .. } = g
+                    && f == file
+                {
+                    *f = new.clone();
+                }
+            }
         }
     }
     open.edited();
@@ -2754,7 +2783,7 @@ impl Held {
             items.extend(jumper_parts.iter().map(|id| item_name(ItemKind::Part, id)));
             held.now.meta = Some(Box::new(local.meta.clone()));
         }
-        // A logo or underlay picked here waits for its picture ([`waiting_pictures`]).
+        // A logo, underlay or placed picture picked here waits for its picture ([`waiting_pictures`]).
         for (r, file) in pic_refs(local) {
             let name = picture_name(&file);
             if pic_ref_file(base, &r) == Some(file.as_str()) || !waiting.contains(&name) {
@@ -2763,7 +2792,7 @@ impl Held {
             items.insert(name);
             match r {
                 PicRef::Logo => held.now.meta = Some(Box::new(local.meta.clone())),
-                PicRef::Underlay(id) => {
+                PicRef::Underlay(id) | PicRef::Placed(id, _) => {
                     let page = local.page(&id).cloned();
                     held.now.pages.insert(id, page);
                 }
@@ -4055,7 +4084,7 @@ impl Share {
         if undo {
             waiting.extend(self.holding.iter().cloned());
         }
-        // A logo or underlay picked here under a name the session has for another file waits
+        // A logo, underlay or placed picture picked here under a name the session has for another file waits
         // until this copy gives its file a name of its own: the pick then goes out as one
         // change, and one Undo takes it back.
         let skip: BTreeSet<String> = self
@@ -4144,8 +4173,10 @@ impl Share {
         if let Some(p) = out.page {
             // A page edit has no `seq`: its pick keeps the target rule, also once a later
             // project edit names the picture there again.
-            let carried = first_carried(&self.picks, &self.pick_carriers, |r, f| {
-                matches!(r, PicRef::Underlay(id) if *id == p.id) && p.underlay.as_ref().is_some_and(|u| u.file == f)
+            let carried = first_carried(&self.picks, &self.pick_carriers, |r, f| match r {
+                PicRef::Underlay(id) => *id == p.id && p.underlay.as_ref().is_some_and(|u| u.file == f),
+                PicRef::Placed(id, _) => *id == p.id && placed_pictures(&p).contains(&f),
+                PicRef::Logo => false,
             });
             self.pick_carriers.extend(carried.into_iter().map(|key| (key, None)));
             role.edit_page(p, &mut self.notes);
