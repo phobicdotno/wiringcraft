@@ -310,13 +310,16 @@ impl Doc {
         // Inter as /F2, the CJK fonts as /F3 and up.
         let mut next_free = 6 + 3 * n + used.len() + image_obj.len() + shared.len();
         let mut fonts = "/F1 3 0 R".to_owned();
+        // Characters beyond U+FFFF print from a font of their own per plane (/F2-2, /F3-2...).
         let cjk = (0..wc_core::font::cjk_font_count()).filter_map(|i| u8::try_from(i).ok().map(Embedded::Cjk));
         for embedded in std::iter::once(Embedded::Inter).chain(cjk) {
-            let font_obj = next_free;
-            if let Some(font) = unicode_font_objects(&self.pages, embedded, font_obj) {
-                next_free += font.len();
-                let _ = write!(fonts, " /{} {font_obj} 0 R", font_resource(embedded));
-                objs.extend(font);
+            for plane in 0..=wc_core::font::MAX_PLANE {
+                let font_obj = next_free;
+                if let Some(font) = unicode_font_objects(&self.pages, embedded, plane, font_obj) {
+                    next_free += font.len();
+                    let _ = write!(fonts, " /{} {font_obj} 0 R", plane_font_resource(embedded, plane));
+                    objs.extend(font);
+                }
             }
         }
         // Soft masks of transparent pictures come last, numbered as they are needed.
@@ -561,12 +564,35 @@ impl Doc {
 
 /// The page resource name of an embedded font: `/F2` for Inter, `/F3` for the first CJK font
 /// and on up for the next ones.
+#[cfg(test)]
 pub fn font_resource(font: Embedded) -> &'static str {
-    const CJK: [&str; wc_core::font::MAX_CJK_FONTS] = ["F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"];
-    match font {
-        Embedded::Inter => "F2",
-        Embedded::Cjk(i) => CJK.get(usize::from(i)).copied().unwrap_or("F3"),
-    }
+    plane_font_resource(font, 0)
+}
+
+/// The page resource name of the part of an embedded font that prints the characters of Unicode
+/// `plane`: [`font_resource`] for the Basic Multilingual Plane, and that name with `-1` to `-3`
+/// after it for the planes beyond U+FFFF, whose characters are coded by their last 16 bits.
+pub fn plane_font_resource(font: Embedded, plane: u8) -> &'static str {
+    const NAMES: [[&str; 4]; 1 + wc_core::font::MAX_CJK_FONTS] = [
+        ["F2", "F2-1", "F2-2", "F2-3"],
+        ["F3", "F3-1", "F3-2", "F3-3"],
+        ["F4", "F4-1", "F4-2", "F4-3"],
+        ["F5", "F5-1", "F5-2", "F5-3"],
+        ["F6", "F6-1", "F6-2", "F6-3"],
+        ["F7", "F7-1", "F7-2", "F7-3"],
+        ["F8", "F8-1", "F8-2", "F8-3"],
+        ["F9", "F9-1", "F9-2", "F9-3"],
+        ["F10", "F10-1", "F10-2", "F10-3"],
+    ];
+    let row = match font {
+        Embedded::Inter => 0,
+        Embedded::Cjk(i) => 1 + usize::from(i),
+    };
+    NAMES
+        .get(row)
+        .and_then(|names| names.get(usize::from(plane)))
+        .copied()
+        .unwrap_or("F2")
 }
 
 /// The objects of the embedded `font` (Inter as `/F2`, or a CJK font as `/F3` and up), numbered from
@@ -574,10 +600,17 @@ pub fn font_resource(font: Embedded) -> &'static str {
 /// `CIDFontType2`, the font descriptor, the font file (a subset holding the glyphs the pages
 /// print), the `ToUnicode` map that lets readers copy and search the text, and the
 /// `CIDToGIDMap`. `None` when no
-/// page has text that needs it. A character's code (its CID) is its code point, mapped to its
-/// glyph by the `CIDToGIDMap`: characters that share a glyph (Ω and the ohm sign) keep their
-/// own codes, so each copies as itself.
-fn unicode_font_objects(pages: &[PageData], embedded: Embedded, first: usize) -> Option<Vec<(usize, Vec<u8>)>> {
+/// page has text of Unicode `plane` that needs it. A character's code (its CID) is the last 16
+/// bits of its code point (all of it in the Basic Multilingual Plane), mapped to its glyph by the
+/// `CIDToGIDMap`: characters that share a glyph (Ω and the ohm sign) keep their own codes, so
+/// each copies as itself, and the `ToUnicode` map gives a character beyond U+FFFF back as its
+/// surrogate pair.
+fn unicode_font_objects(
+    pages: &[PageData],
+    embedded: Embedded,
+    plane: u8,
+    first: usize,
+) -> Option<Vec<(usize, Vec<u8>)>> {
     // Code to the character, its glyph id and its width (per 1000 em).
     let mut glyphs: BTreeMap<u16, (char, u16, f64)> = BTreeMap::new();
     for page in pages {
@@ -586,10 +619,11 @@ fn unicode_font_objects(pages: &[PageData], embedded: Embedded, first: usize) ->
                 continue;
             };
             for c in text.chars() {
-                if let (Some(g), Ok(code)) = (wc_core::font::unicode_glyph(c), u16::try_from(u32::from(c)))
+                if let Some(g) = wc_core::font::unicode_glyph(c)
                     && g.font == embedded
+                    && u32::from(c) >> 16 == u32::from(plane)
                 {
-                    glyphs.entry(code).or_insert((c, g.id, g.width));
+                    glyphs.entry(plane_code(c)).or_insert((c, g.id, g.width));
                 }
             }
         }
@@ -700,6 +734,11 @@ fn unicode_font_objects(pages: &[PageData], embedded: Embedded, first: usize) ->
             ),
         ),
     ])
+}
+
+/// `c`'s code in the embedded font that prints its plane: the last 16 bits of its code point.
+fn plane_code(c: char) -> u16 {
+    u16::try_from(u32::from(c) & 0xFFFF).unwrap_or(0)
 }
 
 /// A stream object: `dict` (an open dictionary, without its `>>`) with the length of `data`
@@ -1023,12 +1062,14 @@ impl Pen {
 
 /// `s` split into runs for the page's fonts: `/F1` (Helvetica, WinAnsi codes as [`pdf_text`]
 /// writes them), and for the characters WinAnsi has no code for, `/F2` (the embedded Inter) or
-/// `/F3` and up (the embedded CJK fonts), with two-byte codes. Each run is a hex string.
+/// `/F3` and up (the embedded CJK fonts), with two-byte codes; a character beyond U+FFFF from the
+/// font's part for its plane ([`plane_font_resource`]). Each run is a hex string.
 pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
     let mut runs: Vec<(&'static str, String)> = Vec::new();
     for c in s.chars() {
         let glyph = wc_core::font::unicode_glyph(c);
-        let font = glyph.map_or("F1", |g| font_resource(g.font));
+        let plane = u8::try_from(u32::from(c) >> 16).unwrap_or(0);
+        let font = glyph.map_or("F1", |g| plane_font_resource(g.font, plane));
         if runs.last().is_none_or(|(f, _)| *f != font) {
             runs.push((font, String::new()));
         }
@@ -1036,10 +1077,11 @@ pub fn text_runs(s: &str) -> Vec<(&'static str, String)> {
             continue;
         };
         match glyph {
-            // The character's code point is its code in the embedded font (see
-            // `unicode_font_objects`), so two characters sharing a glyph still copy apart.
+            // The character's code point (its last 16 bits beyond U+FFFF) is its code in the
+            // embedded font (see `unicode_font_objects`), so two characters sharing a glyph
+            // still copy apart.
             Some(_) => {
-                let _ = write!(hex, "{:04X}", u32::from(c));
+                let _ = write!(hex, "{:04X}", plane_code(c));
             }
             None => {
                 let _ = write!(hex, "{:02X}", winansi_byte(c));

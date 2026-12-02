@@ -2913,7 +2913,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{1f600}", 556.0),
+        ("\u{F0000}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4406,7 +4406,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д\u{1f600}"),
+        writer::text_runs("→Д\u{F0000}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4656,6 +4656,13 @@ fn chinese_japanese_and_korean_print_with_the_cjk_font() {
 /// `font` with its `cmap` replaced by one that maps only `chars`, each to the glyph it has in
 /// `font`: a test font that has just those characters.
 fn font_with_only(font: &[u8], chars: &[char]) -> Vec<u8> {
+    let pairs: Vec<(char, char)> = chars.iter().map(|&c| (c, c)).collect();
+    font_mapping(font, &pairs)
+}
+
+/// `font` with its `cmap` replaced by one that maps each first character of `pairs` to the glyph
+/// `font` has for the second: a test font with characters it was not drawn for.
+fn font_mapping(font: &[u8], pairs: &[(char, char)]) -> Vec<u8> {
     let Ok(face) = ttf_parser::Face::parse(font, 0) else {
         unreachable!("the font does not parse");
     };
@@ -4663,12 +4670,12 @@ fn font_with_only(font: &[u8], chars: &[char]) -> Vec<u8> {
     let mut sub = Vec::new();
     sub.extend_from_slice(&12u16.to_be_bytes());
     sub.extend_from_slice(&0u16.to_be_bytes());
-    sub.extend_from_slice(&u32::try_from(16 + 12 * chars.len()).unwrap_or(0).to_be_bytes());
+    sub.extend_from_slice(&u32::try_from(16 + 12 * pairs.len()).unwrap_or(0).to_be_bytes());
     sub.extend_from_slice(&0u32.to_be_bytes());
-    sub.extend_from_slice(&u32::try_from(chars.len()).unwrap_or(0).to_be_bytes());
-    for &c in chars {
-        let Some(g) = face.glyph_index(c) else {
-            unreachable!("the font has no {c}");
+    sub.extend_from_slice(&u32::try_from(pairs.len()).unwrap_or(0).to_be_bytes());
+    for &(c, from) in pairs {
+        let Some(g) = face.glyph_index(from) else {
+            unreachable!("the font has no {from}");
         };
         sub.extend_from_slice(&u32::from(c).to_be_bytes());
         sub.extend_from_slice(&u32::from(c).to_be_bytes());
@@ -4692,6 +4699,101 @@ fn font_with_only(font: &[u8], chars: &[char]) -> Vec<u8> {
     out.splice(rec + 8..rec + 12, u32::try_from(at).unwrap_or(0).to_be_bytes());
     out.splice(rec + 12..rec + 16, u32::try_from(cmap.len()).unwrap_or(0).to_be_bytes());
     out
+}
+
+/// Set in the test process [`a_character_beyond_u_ffff_prints_from_the_font_that_has_it`]
+/// starts, which reads the font it names in `WIRINGCRAFT_CJK_FONT`.
+const ASTRAL_CHILD: &str = "WIRINGCRAFT_TEST_ASTRAL_CJK_FONT";
+
+#[test]
+fn a_character_beyond_u_ffff_prints_from_the_font_that_has_it() {
+    if std::env::var_os(ASTRAL_CHILD).is_some() {
+        // The font has 中 and the Extension B ideograph U+20000 (𠀀), and no emoji.
+        let font = |c| wc_core::font::unicode_glyph(c).map(|g| g.font);
+        assert_eq!(font('\u{20000}'), Some(wc_core::font::Embedded::Cjk(0)));
+        assert_eq!(font('中'), Some(wc_core::font::Embedded::Cjk(0)));
+        assert_eq!(font('\u{1F600}'), None);
+        // 中 by its code point, 𠀀 by its last 16 bits from the font's part for plane 2.
+        assert_eq!(
+            writer::text_runs("中\u{20000}"),
+            vec![("F3", "4E2D".to_owned()), ("F3-2", "0000".to_owned())]
+        );
+        let mut project = Project::new("Demo");
+        project.pages = vec![Page::new("p1", "1", "中\u{20000} \u{1F600}")];
+        let (pdf, report) = export(&project, &BTreeMap::new(), &Options::default());
+        // The emoji no font has still prints as `?`, with the warning; 𠀀 gives none.
+        assert!(
+            report.warnings.iter().any(|w| w.contains('\u{1F600}')),
+            "{:?}",
+            report.warnings
+        );
+        assert!(
+            !report.warnings.iter().any(|w| w.contains('\u{20000}')),
+            "{:?}",
+            report.warnings
+        );
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains(" /F3-2 "), "plane 2 is a page resource");
+        assert!(text.contains("<4E2D> Tj") && text.contains("<0000> Tj"), "both drawn");
+        // Two embedded subsets of the one font, each with its own ToUnicode map: 𠀀 copies as
+        // its surrogate pair, 中 as itself.
+        assert_eq!(text.matches("/Subtype /Type0").count(), 2);
+        assert!(text.contains("<0000> <D840DC00>"), "𠀀 copies as itself");
+        assert!(text.contains("<4E2D> <4E2D>"), "中 copies as itself");
+        // A reader gives the text back, when there is one to ask.
+        let Ok(tmp) = tempfile::tempdir() else {
+            unreachable!("no temporary folder");
+        };
+        let path = tmp.path().join("astral.pdf");
+        assert!(std::fs::write(&path, &pdf).is_ok());
+        // UTF-8 asked for, as on Windows pdftotext writes Latin-1 by default (and drops 中𠀀).
+        let read = std::process::Command::new("pdftotext")
+            .args(["-enc", "UTF-8"])
+            .arg(&path)
+            .arg("-")
+            .output();
+        // Skipped only without pdftotext: one that is there must read the file.
+        match read {
+            Ok(out) => {
+                assert!(
+                    out.status.success(),
+                    "pdftotext refused the PDF ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let got = String::from_utf8_lossy(&out.stdout);
+                assert!(got.contains("中\u{20000}"), "{got}");
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("pdftotext not run: {e}"),
+            Err(e) => unreachable!("pdftotext could not be run: {e}"),
+        }
+        return;
+    }
+    let Ok(tmp) = tempfile::tempdir() else {
+        unreachable!("no temporary folder");
+    };
+    // Inter's glyphs stand in: Д drawn for 中 and Ж for 𠀀.
+    let path = tmp.path().join("astral.ttf");
+    let font = font_mapping(wc_core::font::UNICODE_FONT, &[('中', 'Д'), ('\u{20000}', 'Ж')]);
+    assert!(std::fs::write(&path, font).is_ok());
+    let Ok(exe) = std::env::current_exe() else {
+        unreachable!("no test program");
+    };
+    let out = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "tests::a_character_beyond_u_ffff_prints_from_the_font_that_has_it",
+            "--nocapture",
+        ])
+        .env(wc_core::font::CJK_FONT_ENV, &path)
+        .env(ASTRAL_CHILD, "1")
+        .output();
+    let Ok(out) = out else {
+        unreachable!("the test program does not run: {out:?}");
+    };
+    let log = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{log}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(log.contains("1 passed"), "{log}");
 }
 
 /// Set in the test process [`two_cjk_fonts_each_print_what_the_other_lacks`] starts, which

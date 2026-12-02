@@ -255,16 +255,23 @@ fn glyph_in(face: &ttf_parser::Face<'_>, font: Embedded, c: char) -> Option<Unic
 /// The glyph the PDF prints `c` with when WinAnsi has no code for it (the PDF prints with
 /// Helvetica whenever it can): from the bundled Inter, or else from the first Chinese, Japanese
 /// and Korean font that has it ([`cjk_font_at`]). `None` for a character WinAnsi encodes, a control character, and
-/// one neither font has a glyph for: those print as before (`?`). Only characters of the Basic
-/// Multilingual Plane: the PDF addresses them by their two-byte code point.
+/// one neither font has a glyph for: those print as before (`?`). Characters of the first four
+/// planes count, up to U+3FFFF (Extension B and later ideographs, emoji, mathematical letters):
+/// the PDF prints each plane from a font of its own ([`MAX_PLANE`]).
 pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
-    if c.is_control() || c == '\u{2192}' || u32::from(c) > 0xFFFF || winansi_code(c).is_some() {
+    if c.is_control() || c == '\u{2192}' || u32::from(c) >> 16 > u32::from(MAX_PLANE) || winansi_code(c).is_some() {
         return None;
     }
     unicode_face()
         .and_then(|face| glyph_in(face, Embedded::Inter, c))
         .or_else(|| glyph_in_chain((0..cjk_font_count()).map(|i| loaded_cjk(i).map(|l| &l.face)), c))
 }
+
+/// The highest Unicode plane the PDF prints from an embedded font: the Basic Multilingual Plane
+/// (0), the Supplementary Multilingual Plane (1: emoji, mathematical letters) and the two
+/// ideographic planes (2 and 3: the CJK extensions). Planes 14 to 16 hold only tags, variation
+/// selectors and private characters.
+pub const MAX_PLANE: u8 = 3;
 
 /// `c`'s glyph from the first of `faces` (the CJK fonts in the order looked through, `None` for
 /// one that could not be used) that has it, as [`Embedded::Cjk`] with that font's place.
@@ -473,10 +480,11 @@ mod tests {
         };
         assert_ne!(i.id, w.id);
         assert!(i.width < w.width);
-        // A character the font lacks still prints, and is measured, as `?`.
-        // A character beyond the Basic Multilingual Plane never prints, whatever fonts there are.
-        assert!(!pdf_prints('\u{1f600}'));
-        assert!((text_width_mm("\u{1f600}", 0.72) - 0.556).abs() < 1e-9);
+        // A character no font can give does not print, and is measured, as `?`. One beyond
+        // `MAX_PLANE` (plane 15, private) never prints, whatever fonts there are; an emoji
+        // (plane 1) would, with a CJK font named that has it.
+        assert!(!pdf_prints('\u{F0000}'));
+        assert!((text_width_mm("\u{F0000}", 0.72) - 0.556).abs() < 1e-9);
     }
 
     /// `font` wrapped as the only font of a TrueType collection, its table offsets counted from

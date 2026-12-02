@@ -30,9 +30,9 @@ for its default network route, which a guest on another network (a VPN, a second
 may not reach; then give an address of this computer that the guest can reach, with the same
 port. When no address can be found the window shows "this computer" in its place.
 
-The project's vendored symbol and part files and its pictures (the logo, page underlays) are sent
-to each guest that joins. Files that cannot be read are listed in a note, and guests without the
-libraries cannot draw them.
+The project's vendored symbol and part files and its pictures (the logo, page underlays, pictures
+placed on pages) are sent to each guest that joins. Files that cannot be read are listed in a note,
+and guests without the libraries cannot draw them.
 
 **Stop sharing** in the session window ends the session for everyone.
 
