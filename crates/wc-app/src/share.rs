@@ -1799,15 +1799,15 @@ thread_local! {
 /// nothing is sent. A picture this copy picked (in `picks`) is renamed only in the references
 /// it was picked in, unless its file replaced the session's (`replaced`): then in all, and the
 /// session's file is put back under the old name here, taken as the session's.
-/// Returns the pictures renamed.
+/// Returns the pictures renamed, each with its new name.
 fn rename_pictures(
     open: &mut Open,
     taken: Vec<String>,
     session: &BTreeMap<String, Vec<u8>>,
     pictures: Pictures<'_>,
     notes: &mut Vec<String>,
-) -> BTreeSet<String> {
-    let mut renamed = BTreeSet::new();
+) -> BTreeMap<String, String> {
+    let mut renamed = BTreeMap::new();
     let Pictures {
         renames_due,
         pictures_out,
@@ -1860,7 +1860,7 @@ fn rename_pictures(
                 pictures_out.remove(&file);
                 renames_due.remove(&file);
                 picks.remove(&file);
-                renamed.insert(file.clone());
+                renamed.insert(file.clone(), new.clone());
                 // The person's file has its own name now; what is left under the old one is no
                 // longer theirs: the session's file goes there, so a later use of the session's
                 // picture shows it here, and it is never taken for a replacement again.
@@ -3989,7 +3989,6 @@ impl Share {
         note_withdrawn(&mut self.withdrawn_picks, &self.pictures_sent, withdrawn);
         let mut taken = names_to_rename(role.picture_names_taken(), &self.pictures_sent, &self.withdrawn_picks);
         taken.append(&mut self.clashes);
-        let refs_before: BTreeMap<PicRef, String> = pic_refs(&open.project).into_iter().collect();
         let renamed = rename_pictures(
             open,
             taken,
@@ -4006,16 +4005,19 @@ impl Share {
         // A refusal of an edit that sent a renamed picture is answered: one more of those (a
         // picture sent twice) renames nothing, not even a reference to the session's file of
         // that name that came in since.
-        note_withdrawn(&mut self.withdrawn_picks, &self.pictures_sent, renamed);
         // A pick that waited under the old name is held under the new one: an Undo asked for
-        // meanwhile still takes it back.
-        for (r, new) in pic_refs(&open.project) {
-            if let Some(old) = refs_before.get(&r).filter(|old| **old != new)
-                && let Some(i) = self.holding.iter().position(|h| *h == picture_name(old))
-            {
-                self.holding[i] = picture_name(&new);
+        // meanwhile still takes it back. By the rename itself, not by reference: a placed
+        // picture's reference names its file, so it is another reference after the rename.
+        for (old, new) in &renamed {
+            if let Some(i) = self.holding.iter().position(|h| *h == picture_name(old)) {
+                self.holding[i] = picture_name(new);
             }
         }
+        note_withdrawn(
+            &mut self.withdrawn_picks,
+            &self.pictures_sent,
+            renamed.into_keys().collect(),
+        );
         // Pictures used for the first time go out before the change that names them. Changes do
         // not wait for them: without its picture a page still works, it just shows a gap.
         let session_pictures = role.pictures();

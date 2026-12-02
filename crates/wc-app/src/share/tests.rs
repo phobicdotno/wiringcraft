@@ -6416,6 +6416,35 @@ fn an_undo_asked_for_while_a_clashing_pick_waits_takes_it_back_after_the_rename(
 }
 
 #[test]
+fn an_undo_asked_for_while_a_clashing_placed_picture_waits_takes_it_back_after_the_rename() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (mut h, mut host_open, mut g, mut guest_open) = git_session_with_brand(tmp.path())?;
+    let mine = b"\x89PNG\r\n\x1a\nmine".to_vec();
+    std::fs::create_dir_all(guest_open.dir.join("pictures"))?;
+    std::fs::write(guest_open.dir.join("pictures/brand.png"), &mine)?;
+    guest_open.checkpoint();
+    place_picture(&mut guest_open, "p0003", "pictures/brand.png")?;
+    // One frame: the placement waits under the clashing name, and is renamed at the next, which
+    // changes its reference (a placed picture's names its file).
+    g.frame(Some(&mut guest_open), Some("p0003".into()), false);
+    assert!(!g.holding.is_empty(), "the placement waits");
+    // Undo before that next frame.
+    g.undo()?;
+    for _ in 0..5 {
+        frames((&mut h, &mut host_open, "p0002"), (&mut g, &mut guest_open, "p0003"));
+    }
+    assert_eq!(
+        placed_file(&guest_open, "p0003"),
+        None,
+        "taken back here: {:?}",
+        g.notes
+    );
+    assert_eq!(placed_file(&host_open, "p0003"), None, "never sent");
+    assert!(g.holding.is_empty(), "{:?}", g.holding);
+    Ok(())
+}
+
+#[test]
 fn a_clashing_pick_of_a_picture_that_cannot_be_shared_does_not_wait() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let (mut h, mut host_open, mut g, mut guest_open) = git_session_with_brand(tmp.path())?;
