@@ -1000,7 +1000,10 @@ impl Open {
             Ok(size) => size,
             Err(e) => {
                 if made {
-                    let _ = std::fs::remove_file(self.dir.join(&file));
+                    let copy = self.dir.join(&file);
+                    if let Err(why) = std::fs::remove_file(&copy) {
+                        return Err(format!("{e}; the copy {} could not be removed: {why}", copy.display()));
+                    }
                 }
                 return Err(e);
             }
