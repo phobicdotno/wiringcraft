@@ -19,7 +19,9 @@ pub struct PageDrawing {
     pub size_mm: (f64, f64),
     pub prims: Vec<Prim>,
     /// Pictures on the page: the underlay first (drawn under everything), then the project
-    /// logo in each of its boxes (drawn on top). Only SVG shows them; DXF has no pictures.
+    /// logo in each of its boxes (drawn on top), then the pictures placed among the page's
+    /// drawings (drawn in their place, [`Picture::at`]). Only SVG shows them; DXF has no
+    /// pictures.
     pub pictures: Vec<Picture>,
     /// A panel layout's sheet (from [`Options::panels`]) rather than a schematic page: `id` is
     /// `panel-<panel id>` and `title` the panel's name.
@@ -38,7 +40,14 @@ pub struct Picture {
     pub max: (f64, f64),
     /// Drawn over the page's drawing (the logo) rather than under it (an underlay).
     pub on_top: bool,
+    /// A picture placed among the page's drawings (#2105): drawn just before the prim of this
+    /// index (after all of them when it is the number of prims), so a drawing after it covers
+    /// it, as in the PDF. `on_top` does not count for it.
+    pub at: Option<usize>,
 }
+
+/// A picture file's MIME type and bytes, checked once and shared by its placements.
+type Prepared = (&'static str, std::sync::Arc<Vec<u8>>);
 
 /// A picture file checked to be one the PDF export can show too, with its size in pixels.
 fn checked(bytes: &[u8]) -> Result<(&'static str, (u32, u32)), String> {
@@ -133,6 +142,7 @@ fn drawings(
                     min: (min.x, min.y),
                     max: (max.x, max.y),
                     on_top: true,
+                    at: None,
                 }
             })
             .collect()
@@ -164,21 +174,48 @@ fn drawings(
                         min,
                         max,
                         on_top: false,
+                        at: None,
                     }),
                     Err(w) => report.warnings.push(w),
                 }
             }
             pictures.extend(logo_pictures(page));
-            let placed = page
-                .graphics
-                .iter()
-                .filter(|g| matches!(g, wc_core::geom::Shape::Picture { .. }))
-                .count();
-            if placed > 0 {
-                report.warnings.push(format!(
-                    "page {}: {placed} placed picture(s) left out: only the PDF export shows them",
-                    page.number
-                ));
+            if with_pictures {
+                // The pictures the page drew among its drawings, where it drew them. One whose
+                // file is missing or unreadable was not drawn, and `draw_page` warned about it.
+                // A file placed more than once is checked and copied once, its copy shared.
+                let mut prepared: std::collections::HashMap<&str, Option<Prepared>> = std::collections::HashMap::new();
+                pictures.extend(drawn.pictures.iter().filter_map(|placed| {
+                    let (file, at) = placed.inline.as_ref()?;
+                    let (mime, bytes) = prepared
+                        .entry(file.as_str())
+                        .or_insert_with(|| {
+                            let bytes = options.underlays.get(file)?;
+                            let (mime, _) = checked(bytes).ok()?;
+                            Some((mime, std::sync::Arc::new(bytes.clone())))
+                        })
+                        .clone()?;
+                    Some(Picture {
+                        mime,
+                        bytes,
+                        min: placed.min,
+                        max: placed.max,
+                        on_top: false,
+                        at: Some(*at),
+                    })
+                }));
+            } else {
+                let placed = page
+                    .graphics
+                    .iter()
+                    .filter(|g| matches!(g, wc_core::geom::Shape::Picture { .. }))
+                    .count();
+                if placed > 0 {
+                    report.warnings.push(format!(
+                        "page {}: {placed} placed picture(s) left out: DXF has no pictures (the PDF and SVG exports show them)",
+                        page.number
+                    ));
+                }
             }
             PageDrawing {
                 id: page.id.clone(),
@@ -392,7 +429,7 @@ pub fn svg(page: &PageDrawing) -> String {
     // The underlay (the scanned sheet) goes under the drawing, before the group the header
     // opened, in a layer of its own.
     let mut under = String::new();
-    for p in page.pictures.iter().filter(|p| !p.on_top) {
+    for p in page.pictures.iter().filter(|p| !p.on_top && p.at.is_none()) {
         svg_image(&mut under, p);
     }
     if !under.is_empty() {
@@ -407,28 +444,40 @@ pub fn svg(page: &PageDrawing) -> String {
             ),
         );
     }
-    for p in &page.prims {
-        let (Prim::Path { layer, .. } | Prim::Arc { layer, .. } | Prim::Text { layer, .. }) = p;
-        if *layer != current {
-            out.push_str("</g>\n");
-            match layer {
-                Some(l) => {
-                    let n = opened.entry(*l).or_insert(0);
-                    *n += 1;
-                    let name = l.dxf_name().to_ascii_lowercase();
-                    let id = if *n == 1 { name } else { format!("{name}-{n}") };
-                    let _ = writeln!(
-                        out,
-                        "{GROUP} id=\"{id}\" inkscape:groupmode=\"layer\" inkscape:label=\"{}\">",
-                        xml(l.title())
-                    );
-                }
-                None => {
-                    let _ = writeln!(out, "{GROUP}>");
-                }
-            }
-            current = *layer;
+    let mut switch = |out: &mut String, layer: Option<Layer>, current: &mut Option<Layer>| {
+        if layer == *current {
+            return;
         }
+        out.push_str("</g>\n");
+        match layer {
+            Some(l) => {
+                let n = opened.entry(l).or_insert(0);
+                *n += 1;
+                let name = l.dxf_name().to_ascii_lowercase();
+                let id = if *n == 1 { name } else { format!("{name}-{n}") };
+                let _ = writeln!(
+                    out,
+                    "{GROUP} id=\"{id}\" inkscape:groupmode=\"layer\" inkscape:label=\"{}\">",
+                    xml(l.title())
+                );
+            }
+            None => {
+                let _ = writeln!(out, "{GROUP}>");
+            }
+        }
+        *current = layer;
+    };
+    // Pictures placed among the drawings go in their place, on the drawings' layer as in the
+    // PDF; those after the last prim follow it.
+    let placed = |i: usize| page.pictures.iter().filter(move |p| p.at == Some(i));
+    let last = page.prims.len();
+    for (i, p) in page.prims.iter().enumerate() {
+        for pic in placed(i) {
+            switch(&mut out, Some(Layer::Drawings), &mut current);
+            svg_image(&mut out, pic);
+        }
+        let (Prim::Path { layer, .. } | Prim::Arc { layer, .. } | Prim::Text { layer, .. }) = p;
+        switch(&mut out, *layer, &mut current);
         match p {
             Prim::Path {
                 points,
@@ -520,8 +569,12 @@ pub fn svg(page: &PageDrawing) -> String {
             }
         }
     }
+    for pic in page.pictures.iter().filter(|p| p.at.is_some_and(|at| at >= last)) {
+        switch(&mut out, Some(Layer::Drawings), &mut current);
+        svg_image(&mut out, pic);
+    }
     out.push_str("</g>\n");
-    for p in page.pictures.iter().filter(|p| p.on_top) {
+    for p in page.pictures.iter().filter(|p| p.on_top && p.at.is_none()) {
         svg_image(&mut out, p);
     }
     out.push_str("</svg>\n");
