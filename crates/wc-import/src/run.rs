@@ -882,7 +882,14 @@ fn picture_beside(beside: &Path, named: &str) -> Option<PathBuf> {
         tries.push(beside.join(name));
     }
     // A link inside the folder can lead out of it: where the file really is must be inside too.
-    let folder = beside.canonicalize().ok()?;
+    // A bare drawing name (`drawing.dxf`) has an empty folder: the current one.
+    let folder = if beside.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        beside
+    }
+    .canonicalize()
+    .ok()?;
     tries.into_iter().find(|p| {
         p.canonicalize()
             .is_ok_and(|real| real.is_file() && real.starts_with(&folder))
@@ -3512,6 +3519,12 @@ mod tests {
         assert_eq!(picture_beside(&beside, "sub\\a.png"), Some(beside.join("sub/a.png")));
         assert_eq!(picture_beside(&beside, ""), None);
         assert_eq!(picture_beside(&beside, "C:secret.png"), None);
+        // A drawing named without a folder is beside the files of the current folder (the
+        // crate's own folder under `cargo test`).
+        assert_eq!(
+            picture_beside(Path::new(""), "Cargo.toml"),
+            Some(PathBuf::from("Cargo.toml"))
+        );
     }
 
     /// A link next to the drawing that leads out of its folder is not followed.
