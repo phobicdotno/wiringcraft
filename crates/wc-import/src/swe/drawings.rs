@@ -105,7 +105,10 @@ impl SweDrawings {
 
     fn read(&mut self, bytes: &[u8], what: &str) -> Result<dxf::Drawing> {
         let sections = dwg::read_sections(bytes)?;
-        let read = dwg::objects::dxf_drawing(&sections)?;
+        let mut read = dwg::objects::dxf_drawing(&sections)?;
+        // The picture files an archive's IMAGEs name are not placed from here: an IMAGE is
+        // counted as not read, as before the DWG reader read them (#2114).
+        read.drawing.images.clear();
         let damaged = read.skipped.get(dwg::objects::DAMAGED).copied().unwrap_or(0);
         for (k, n) in &read.skipped {
             *self.skipped.entry(k.clone()).or_default() += n;

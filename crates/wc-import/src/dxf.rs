@@ -59,8 +59,9 @@ pub(crate) struct Drawing {
     /// INSERT puts on its insertion point.
     pub(crate) bases: BTreeMap<String, (f64, f64)>,
     /// The picture file of each image definition (IMAGEDEF in the OBJECTS section), by its
-    /// handle in upper case: an IMAGE names its definition by handle (code 340). Only a DXF
-    /// page import fills it; without it an IMAGE is counted as not read.
+    /// handle in upper case: an IMAGE names its definition by handle (code 340). Filled by a
+    /// DXF page import and by the DWG reader (#2114); without it an IMAGE is counted as not
+    /// read.
     pub(crate) images: BTreeMap<String, String>,
 }
 
