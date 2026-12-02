@@ -5445,6 +5445,7 @@ fn run(mut cli: Cli) -> Res<()> {
                     cables: wc_core::wire_length::cable_diameters(&p, &parts),
                     heat: wc_report::heat_notes(&inputs),
                     plc_cards,
+                    paper: None,
                 },
             );
             if report.pages == 0 {

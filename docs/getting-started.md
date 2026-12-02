@@ -183,7 +183,7 @@ wrote export/lamp-test.pdf (3 pages)
 The three pages are the cover, the control circuit and the parts list. `--report all` appends
 every report.
 
-In the app: PDF (Ctrl+P).
+In the app: File > Export > PDF (Ctrl+Shift+P); File > Print (Ctrl+P) sends the same pages to a printer.
 
 ## 10. Commit a version
 

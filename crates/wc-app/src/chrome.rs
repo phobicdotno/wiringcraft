@@ -156,6 +156,10 @@ const MENUS: &[(&str, &[Item])] = &[
             Sub("Import", IMPORT_MENU),
             Sub("Export", EXPORT_MENU),
             Line,
+            Do(Action::Print),
+            Do(Action::PageSetup),
+            Do(Action::PrintSetup),
+            Line,
             Do(Action::ProjectProps),
             Do(Action::Translations),
             Line,
@@ -1522,6 +1526,9 @@ mod tests {
                 A::ArchiveProject,
                 A::Unarchive,
                 A::UnarchiveOpen,
+                A::Print,
+                A::PageSetup,
+                A::PrintSetup,
                 A::ProjectProps,
                 A::Translations,
                 A::Exit
@@ -1724,6 +1731,8 @@ mod tests {
         for (path, want) in [
             (&["File", "Import", "EPLAN project"][..], Action::ImportEplan),
             (&["File", "Export", "PDF"][..], Action::ExportPdf),
+            (&["File", "Print"][..], Action::Print),
+            (&["File", "Page setup"][..], Action::PageSetup),
             (&["Tools", "Number wires"][..], Action::NumberWires),
             (&["Library", "Library manager"][..], Action::LibraryManager),
         ] {

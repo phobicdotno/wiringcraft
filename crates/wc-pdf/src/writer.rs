@@ -143,6 +143,34 @@ pub enum Prim {
     },
 }
 
+/// The sheet of paper a print goes on (File > Page setup, #2075): every page is drawn on a
+/// sheet of `size_mm` (width, height), scaled by `scale` (1.0 is full size) or, with `None`,
+/// as large as fits, and centred on it. An export without one keeps each page's own size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paper {
+    pub size_mm: (f64, f64),
+    pub scale: Option<f64>,
+}
+
+impl Paper {
+    /// The scale and the offset (in the units of the sizes) that put a page of `page` (width,
+    /// height) on a sheet of `sheet`: fitted or at the chosen scale, centred. A scale or size
+    /// that is not a positive number leaves the page at full size, in the corner.
+    pub fn place(&self, page: (f64, f64), sheet: (f64, f64)) -> (f64, f64, f64) {
+        let fit = (sheet.0 / page.0).min(sheet.1 / page.1);
+        let s = self.scale.unwrap_or(fit);
+        if !(s.is_finite() && s > 0.0) {
+            return (1.0, 0.0, 0.0);
+        }
+        let (tx, ty) = ((sheet.0 - page.0 * s) / 2.0, (sheet.1 - page.1 * s) / 2.0);
+        if tx.is_finite() && ty.is_finite() {
+            (s, tx, ty)
+        } else {
+            (1.0, 0.0, 0.0)
+        }
+    }
+}
+
 /// Pen colour (0..1 RGB) and line width in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stroke {
@@ -163,6 +191,8 @@ pub struct Doc {
     /// Extra document info entries (`Author`, `Subject`) by key, written after the title.
     info: Vec<(&'static str, String)>,
     pages: Vec<PageData>,
+    /// The sheet every page is printed on, if not its own size.
+    paper: Option<Paper>,
 }
 
 /// Encode text for the WinAnsi Helvetica font as a hex string. Latin-1 characters map directly
@@ -210,7 +240,13 @@ impl Doc {
             title: title.to_owned(),
             info: Vec::new(),
             pages: Vec::new(),
+            paper: None,
         }
+    }
+
+    /// Print every page on `paper` (see [`Paper`]) instead of its own size.
+    pub fn set_paper(&mut self, paper: Option<Paper>) {
+        self.paper = paper;
     }
 
     /// Add a document info entry such as `Author` or `Subject`, shown in the reader's document
@@ -389,16 +425,26 @@ impl Doc {
         ));
         for (i, p) in self.pages.iter().enumerate() {
             let (w, h) = (p.size_mm.0 * PT_PER_MM, p.size_mm.1 * PT_PER_MM);
+            // On a chosen sheet the page is scaled and moved onto it: its drawing in one
+            // transform, its links by hand.
+            let (sheet_w, sheet_h, s, tx, ty) = match self.paper {
+                Some(paper) => {
+                    let sheet = (paper.size_mm.0 * PT_PER_MM, paper.size_mm.1 * PT_PER_MM);
+                    let (s, tx, ty) = paper.place((w, h), sheet);
+                    (sheet.0, sheet.1, s, tx, ty)
+                }
+                None => (w, h, 1.0, 0.0, 0.0),
+            };
             let annots: Vec<String> = p
                 .drawn
                 .links
                 .iter()
                 .filter_map(|l| {
                     let target = index.get(&l.target_page_id)?;
-                    let x0 = l.min.0 * PT_PER_MM;
-                    let x1 = l.max.0 * PT_PER_MM;
-                    let y0 = h - l.max.1 * PT_PER_MM;
-                    let y1 = h - l.min.1 * PT_PER_MM;
+                    let x0 = tx + s * l.min.0 * PT_PER_MM;
+                    let x1 = tx + s * l.max.0 * PT_PER_MM;
+                    let y0 = ty + s * (h - l.max.1 * PT_PER_MM);
+                    let y1 = ty + s * (h - l.min.1 * PT_PER_MM);
                     // A link placed at a position that is not a number (a hand-edited
                     // project) is left out, like the text it covers, instead of a `NaN` rect.
                     // The check is on the points, as a huge finite mm value such as `1e308`
@@ -413,6 +459,10 @@ impl Doc {
                 })
                 .collect();
             let mut ops = String::new();
+            let placed_on_paper = self.paper.is_some();
+            if placed_on_paper {
+                let _ = writeln!(ops, "q {s:.6} 0 0 {s:.6} {tx:.3} {ty:.3} cm");
+            }
             let mut xobjects = String::new();
             if let (Some(img), Some(obj)) = (&p.drawn.underlay, image_obj.get(&i)) {
                 let (x0, x1) = (img.min.0 * PT_PER_MM, img.max.0 * PT_PER_MM);
@@ -446,6 +496,9 @@ impl Doc {
                     y1 - y0
                 );
             }
+            if placed_on_paper {
+                ops.push_str("\nQ\n");
+            }
             let xobjects = if xobjects.is_empty() {
                 String::new()
             } else {
@@ -454,7 +507,7 @@ impl Doc {
             objs.push((
                 page_obj(i),
                 format!(
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] /Resources << /Font << {fonts} >>{properties}{xobjects} >> /Contents {} 0 R /Annots [{}] >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {sheet_w:.2} {sheet_h:.2}] /Resources << /Font << {fonts} >>{properties}{xobjects} >> /Contents {} 0 R /Annots [{}] >>",
                     page_obj(i) + 1,
                     annots.join(" ")
                 )
