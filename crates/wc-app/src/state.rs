@@ -978,21 +978,33 @@ impl Open {
     /// new drawing in the page's graphics.
     pub fn place_picture_from(&mut self, page: usize, src: &Path) -> Result<(String, usize), String> {
         let (w, h) = self.project.pages.get(page).ok_or("No page is open.")?.size.mm();
-        let file = wc_core::Logo::copy_into(&self.dir, src)?;
-        // Read back as an export reads it: never through a link out of the project folder.
-        let data = match wc_pdf::read_picture(&self.dir, &file) {
-            Ok(Some(data)) => data,
-            Ok(None) => return Err(format!("cannot read {file}: the file is gone")),
-            Err(why) => return Err(format!("cannot read {file}: {why}")),
+        let (file, made) = wc_core::Logo::copy_into_made(&self.dir, src)?;
+        // Read back as an export reads it (never through a link out of the project folder) and
+        // decoded whole, as the canvas will: a damaged picture is not placed, and a copy this
+        // call made is removed again (one that was there before is left alone).
+        let checked = (|| {
+            let data = match wc_pdf::read_picture(&self.dir, &file) {
+                Ok(Some(data)) => data,
+                Ok(None) => return Err(format!("cannot read {file}: the file is gone")),
+                Err(why) => return Err(format!("cannot read {file}: {why}")),
+            };
+            let img =
+                image::load_from_memory(&data).map_err(|e| format!("{file} is not a picture that can be read: {e}"))?;
+            let (pw, ph) = (img.width(), img.height());
+            if pw == 0 || ph == 0 {
+                return Err(format!("{file} is an empty picture"));
+            }
+            Ok((pw, ph))
+        })();
+        let (pw, ph) = match checked {
+            Ok(size) => size,
+            Err(e) => {
+                if made {
+                    let _ = std::fs::remove_file(self.dir.join(&file));
+                }
+                return Err(e);
+            }
         };
-        let (pw, ph) = image::ImageReader::new(std::io::Cursor::new(&data))
-            .with_guessed_format()
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.into_dimensions().map_err(|e| e.to_string()))
-            .map_err(|e| format!("{file} is not a picture that can be read: {e}"))?;
-        if pw == 0 || ph == 0 {
-            return Err(format!("{file} is an empty picture"));
-        }
         let scale = (w / 3.0 / f64::from(pw)).min(h / 3.0 / f64::from(ph));
         let (hw, hh) = (f64::from(pw) * scale / 2.0, f64::from(ph) * scale / 2.0);
         // A picture shown before under this name may have been another one.
@@ -11194,6 +11206,18 @@ pub(crate) mod tests {
         assert_eq!(o.project.pages[0].graphics.len(), before + 1);
         assert!(o.undo());
         assert_eq!(o.project.pages[0].graphics.len(), before);
+        // A picture whose header reads but whose pixels do not: refused, and the copy it made
+        // is removed again (#2104).
+        let mut damaged = png(40, 20, [0, 255, 0]);
+        damaged.truncate(40);
+        let bad = tmp.path().join("damaged.png");
+        std::fs::write(&bad, &damaged).unwrap();
+        let history = o.history_count();
+        let err = o.place_picture_from(0, &bad).unwrap_err();
+        assert!(err.contains("not a picture that can be read"), "{err}");
+        assert!(!o.dir.join("pictures/damaged.png").exists(), "the copy is removed");
+        assert_eq!(o.project.pages[0].graphics.len(), before);
+        assert_eq!(o.history_count(), history);
         // Not a picture: refused, nothing changes.
         let txt = tmp.path().join("notes.txt");
         std::fs::write(&txt, "hello").unwrap();
