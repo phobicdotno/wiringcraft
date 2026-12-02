@@ -3062,19 +3062,30 @@ impl Open {
         // A symbol file kept that way is not written with the loaded version either. The
         // project takes that version in and the lock pins it, so the saved lock names what the
         // file holds and the project opens with it again.
+        // One that holds no symbol of that id cannot be taken in: it keeps waiting with its
+        // repair and stale mark, so the save still refuses and asks again (#2112).
         if let Some((id, _)) = self.symbol_repairs.get(&rel).cloned() {
+            let outside = store::read_vendored_symbol(&self.dir, &id).map_err(|e| {
+                format!(
+                    "{} was not kept: it holds no symbol WiringCraft can read ({e}).",
+                    path.display()
+                )
+            })?;
+            if outside.id != id {
+                return Err(format!(
+                    "{} was not kept: it holds symbol {}, not {id}.",
+                    path.display(),
+                    outside.id
+                ));
+            }
             self.stale_symbol_files.remove(&id);
             self.held_file_versions.remove(&id);
-            if let Ok(outside) = store::read_vendored_symbol(&self.dir, &id)
-                && outside.id == id
-            {
-                if let Some(entry) = self.project.lock.symbols.get_mut(&id) {
-                    entry.hash = outside.hash();
-                }
-                self.symbol_versions.insert(outside.hash(), outside.clone());
-                if let Some(old) = self.symbols.insert(id, outside) {
-                    self.symbol_versions.insert(old.hash(), old);
-                }
+            if let Some(entry) = self.project.lock.symbols.get_mut(&id) {
+                entry.hash = outside.hash();
+            }
+            self.symbol_versions.insert(outside.hash(), outside.clone());
+            if let Some(old) = self.symbols.insert(id, outside) {
+                self.symbol_versions.insert(old.hash(), old);
             }
         }
         // So is a part file a failed library update could not put back. One that holds no
@@ -10610,6 +10621,46 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&symbol_file).unwrap(), outside_bytes);
         assert_eq!(o.symbols["wc.coil"], outside);
         assert_eq!(o.project.lock.symbols["wc.coil"].hash, outside.hash());
+    }
+
+    #[test]
+    fn keeping_an_outside_symbol_file_that_holds_no_such_symbol_keeps_asking() {
+        let (tmp, mut o) = project();
+        o.place(1, "wc.coil", Point::new(20.0, 20.0)).unwrap();
+        let old = o.symbols["wc.coil"].clone();
+        let mut new = old.clone();
+        new.name = "Coil, changed".into();
+        let lib = library_first(&mut o, tmp.path(), &new);
+        o.save().unwrap();
+        let symbol_file = store::vendor_path(&o.dir, ItemKind::Symbol, "wc.coil").unwrap();
+        let before = std::fs::read(&symbol_file).unwrap();
+        o.block_after_snapshot = Some(symbol_file.clone());
+        o.update_library(&lib, None).unwrap_err();
+        let pin = o.project.lock.symbols["wc.coil"].hash.clone();
+        let loaded = o.symbols["wc.coil"].clone();
+        std::fs::remove_dir(&symbol_file).unwrap();
+        let mut other = old.clone();
+        other.id = "wc.other".into();
+        let other_bytes = store::to_json(&other).unwrap().into_bytes();
+        for bytes in [b"{ not json".to_vec(), other_bytes] {
+            std::fs::write(&symbol_file, &bytes).unwrap();
+            assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
+            // Kept, it cannot be taken in (#2112): the save still refuses, the repair and the
+            // stale mark stay, and nothing is pinned.
+            let err = o.keep_outside_version(&symbol_file).unwrap_err();
+            assert!(err.contains("was not kept"), "{err}");
+            assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
+            assert!(o.stale_symbol_files.contains("wc.coil"));
+            assert!(o.symbol_repairs.values().any(|(id, _)| id == "wc.coil"));
+            assert_eq!(o.project.lock.symbols["wc.coil"].hash, pin);
+            assert_eq!(o.symbols["wc.coil"], loaded);
+            assert_eq!(std::fs::read(&symbol_file).unwrap(), bytes);
+        }
+        // Writing over it puts the backup back.
+        o.write_over_outside_version(&symbol_file);
+        o.save().unwrap();
+        assert_eq!(std::fs::read(&symbol_file).unwrap(), before);
+        assert_eq!(o.changed_outside(), None);
     }
 
     #[test]
