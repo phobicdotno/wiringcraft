@@ -3852,6 +3852,10 @@ impl App {
                 "{name} was not run: an import is running in the app; wait until it is done."
             )));
         }
+        // So is it while Archive project or Unarchive runs (#2093).
+        if self.zipping.is_some() && !READ_TOOLS.contains(&name) {
+            return Started::Done(Err(format!("{name} was not run: {}", crate::ZIP_RUNNING)));
+        }
         // While the person is asked whether to save the open project's unsaved changes, a
         // change would land in what they are answering about: only the reading tools run.
         if matches!(self.dialog, Some(Dialog::Unsaved(_))) && !READ_TOOLS.contains(&name) {
@@ -4503,6 +4507,7 @@ mod tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            zipping: None,
             after_typed: Vec::new(),
             closing: crate::Closing::No,
             title: String::new(),

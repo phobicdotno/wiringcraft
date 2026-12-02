@@ -2237,8 +2237,15 @@ fn rotation_label(r: Rotation) -> &'static str {
 
 /// The status bar. `live` is the check while drawing's text, whether a check is pending and
 /// whether the last one failed, or `None` when that is off; it returns true when that text was
-/// clicked.
-pub fn status_bar(ui: &mut egui::Ui, open: Option<&Open>, ed: &Editor, live: Option<(String, bool, bool)>) -> bool {
+/// clicked. `busy` is work running on a worker thread (Archive project, Unarchive: #2093),
+/// shown first with a spinner, also with no project open.
+pub fn status_bar(
+    ui: &mut egui::Ui,
+    open: Option<&Open>,
+    ed: &Editor,
+    live: Option<(String, bool, bool)>,
+    busy: Option<&str>,
+) -> bool {
     let mut show_check = false;
     let t = Theme::of(ui.ctx());
     let sep = |ui: &mut egui::Ui| {
@@ -2250,6 +2257,11 @@ pub fn status_bar(ui: &mut egui::Ui, open: Option<&Open>, ed: &Editor, live: Opt
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
+        if let Some(busy) = busy {
+            ui.spinner();
+            ui.label(RichText::new(busy).color(t.accent));
+            sep(ui);
+        }
         if open.is_none() {
             ui.label(RichText::new("No project open").color(t.muted));
             return;
@@ -2782,7 +2794,7 @@ mod tests {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let room = ui.max_rect();
-                let r = ui.scope(|ui| status_bar(ui, Some(&o), &ed, None)).response.rect;
+                let r = ui.scope(|ui| status_bar(ui, Some(&o), &ed, None, None)).response.rect;
                 used = Some((r, room));
             });
         });
@@ -2810,7 +2822,7 @@ mod tests {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let room = ui.max_rect();
-                let r = ui.scope(|ui| status_bar(ui, Some(&o), &ed, None)).response.rect;
+                let r = ui.scope(|ui| status_bar(ui, Some(&o), &ed, None, None)).response.rect;
                 used = Some((r, room));
             });
         });
