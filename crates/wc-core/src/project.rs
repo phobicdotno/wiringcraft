@@ -230,22 +230,12 @@ impl Logo {
                 Ok(_) => n += 1,
                 // Only a name nobody uses is written, and never over a file made meanwhile.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-                        Ok(mut f) => match std::io::Write::write_all(&mut f, &bytes) {
-                            Ok(()) => {
-                                wrote = true;
-                                break name;
-                            }
-                            Err(e) => {
-                                // This call made the file: a part-written copy is not left behind.
-                                drop(f);
-                                let gone = std::fs::remove_file(&path)
-                                    .err()
-                                    .map(|x| format!("; the part-written copy could not be removed: {x}"))
-                                    .unwrap_or_default();
-                                return Err(format!("Cannot write {}: {e}{gone}", path.display()));
-                            }
-                        },
+                    match write_new_file(&path, &bytes, std::io::Write::write_all) {
+                        Ok(Ok(())) => {
+                            wrote = true;
+                            break name;
+                        }
+                        Ok(Err(why)) => return Err(why),
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
                         Err(e) => return Err(format!("Cannot write {}: {e}", path.display())),
                     }
@@ -255,6 +245,29 @@ impl Logo {
         };
         Ok((format!("{}/{file}", Logo::DIR), wrote))
     }
+}
+
+/// Make the file `path` (never over one that is there: opening it then fails with
+/// `AlreadyExists`) and fill it with `bytes` through `write`. When the writing fails, the file
+/// this made is removed again, so no part-written copy is left behind; that failure is the inner
+/// error, with its reason.
+fn write_new_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<Result<(), String>> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    Ok(match write(&mut f, bytes) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            drop(f);
+            let gone = std::fs::remove_file(path)
+                .err()
+                .map(|x| format!("; the part-written copy could not be removed: {x}"))
+                .unwrap_or_default();
+            Err(format!("Cannot write {}: {e}{gone}", path.display()))
+        }
+    })
 }
 
 /// Whether `file` is a plain relative path inside the project (no `..`, no absolute path,
@@ -3896,6 +3909,25 @@ mod tests {
         // Cleared with none (or an empty text).
         assert!(m.set_jumper_part(&x1, "3", Some(" "))?);
         assert_eq!(m.jumpers[0].part, None);
+        Ok(())
+    }
+
+    /// A copy whose writing fails part way is removed again; a file already there is never
+    /// opened, so it stays as it was.
+    #[test]
+    fn a_part_written_copy_is_removed() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("logo.png");
+        let failed = write_new_file(&path, b"0123456789", |f, b| {
+            std::io::Write::write_all(f, b.get(..4).unwrap_or_default())?;
+            Err(std::io::Error::other("disk full"))
+        })?;
+        assert!(failed.err().unwrap_or_default().contains("disk full"));
+        assert!(!path.exists(), "the part-written copy is left behind");
+        std::fs::write(&path, b"old")?;
+        let refused = write_new_file(&path, b"new", std::io::Write::write_all);
+        assert_eq!(refused.err().map(|e| e.kind()), Some(std::io::ErrorKind::AlreadyExists));
+        assert_eq!(std::fs::read(&path)?, b"old");
         Ok(())
     }
 
