@@ -4615,8 +4615,13 @@ impl App {
                             // changes (the project manager's Properties).
                             if let Some(mut o) = other.take() {
                                 then = Some(Box::new(move |app: &mut App| {
-                                    let done = o
-                                        .set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, panel)
+                                    // The form writes the whole title block it loaded: a change
+                                    // another program made to the project since is not written
+                                    // over unasked.
+                                    let done = unchanged_since_loaded(&o)
+                                        .and_then(|()| {
+                                            o.set_project_props_with(&n, &f, l.as_deref(), r.as_deref(), pdf, panel)
+                                        })
                                         .and_then(|()| o.save().map(|_| ()));
                                     let note = match done {
                                         Ok(()) => format!("Saved the properties of {}", o.dir.display()),
@@ -9645,6 +9650,21 @@ fn project_props_dialog(o: &state::Open) -> Dialog {
     }
 }
 
+/// `Ok` when project `o`, loaded for another project's Properties form, is still as its folder
+/// holds it; otherwise why it is not saved.
+fn unchanged_since_loaded(o: &state::Open) -> Result<(), String> {
+    let now =
+        state::Open::load(&o.dir).map_err(|e| format!("Not saved: {} cannot be read again: {e}", o.dir.display()))?;
+    if now.project == o.project {
+        Ok(())
+    } else {
+        Err(format!(
+            "Not saved: {} was changed outside since its Properties were opened. Open Properties again to edit it as it is now.",
+            o.dir.display()
+        ))
+    }
+}
+
 impl Dialog {
     /// A Project properties form set to edit `other` instead of the open project.
     fn with_other(mut self, project: Option<Box<state::Open>>) -> Self {
@@ -11784,6 +11804,48 @@ mod nudge_tests {
             .and_then(|pm| pm.note.clone())
             .unwrap_or_default();
         assert!(note.starts_with("Saved the properties of "), "{note}");
+    }
+
+    /// Another project changed outside after its Properties opened is not saved over: OK leaves
+    /// its files as the other program left them and says why.
+    #[test]
+    fn properties_in_the_project_manager_do_not_write_over_a_change_made_since() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        app.open.as_mut().unwrap().save().unwrap();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        app.project_manager = Some(Default::default());
+        app.project_props_of(&other_dir);
+        let Some(Dialog::ProjectProps { name, .. }) = &mut app.dialog else {
+            unreachable!("the form is open");
+        };
+        *name = "Renamed plant".into();
+        // Another program sets the customer while the form is open.
+        let mut outside = state::Open::load(&other_dir).unwrap();
+        outside
+            .project
+            .meta
+            .title_block
+            .insert("customer".into(), "Outside".into());
+        outside.save().unwrap();
+        let before = files_of(&other_dir);
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        click_button(&mut app, &ctx, "OK");
+        let _ = app_frame_output(&mut app, &ctx, Vec::new(), false);
+        assert_eq!(files_of(&other_dir), before, "nothing written");
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(
+            note.starts_with("Not saved") && note.contains("changed outside"),
+            "{note}"
+        );
     }
 
     /// Properties on the open project's own row is the open project's form.
