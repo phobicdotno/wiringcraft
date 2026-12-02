@@ -52,7 +52,9 @@ From the `ENTITIES` and `BLOCKS` sections:
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
   dark mode; PDF and SVG fill it white. Placed library symbols are drawn over all graphics, so
   a mask drawn after a symbol in the file does not hide that symbol: the import counts such
-  masks (one whose outline holds the symbol's insertion point) in a warning.
+  masks (one whose outline holds the symbol's insertion point) in a warning. A drawing with too
+  many symbols and masks to check them all is checked up to a limit, and a warning says the
+  check stopped. Masks inside blocks are not checked yet.
 
 A binary DXF is refused (`save as ASCII DXF`).
 
