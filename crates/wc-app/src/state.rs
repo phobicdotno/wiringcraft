@@ -832,6 +832,18 @@ thread_local! {
     pub(crate) static SAVES_BEFORE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+/// Removes a copy made for a picture that was not placed and returns the reason it was not
+/// placed, adding the copy's path and why when the copy could not be removed.
+fn discard_copy(copy: &Path, why_not_placed: String) -> String {
+    match std::fs::remove_file(copy) {
+        Ok(()) => why_not_placed,
+        Err(why) => format!(
+            "{why_not_placed}; the copy {} could not be removed: {why}",
+            copy.display()
+        ),
+    }
+}
+
 impl Open {
     pub fn load(dir: &Path) -> Result<Self, String> {
         let project = store::load(dir).map_err(|e| e.to_string())?;
@@ -999,13 +1011,11 @@ impl Open {
         let (pw, ph) = match checked {
             Ok(size) => size,
             Err(e) => {
-                if made {
-                    let copy = self.dir.join(&file);
-                    if let Err(why) = std::fs::remove_file(&copy) {
-                        return Err(format!("{e}; the copy {} could not be removed: {why}", copy.display()));
-                    }
-                }
-                return Err(e);
+                return Err(if made {
+                    discard_copy(&self.dir.join(&file), e)
+                } else {
+                    e
+                });
             }
         };
         let scale = (w / 3.0 / f64::from(pw)).min(h / 3.0 / f64::from(ph));
@@ -11168,6 +11178,23 @@ pub(crate) mod tests {
             "nothing written outside"
         );
         assert!(o.project.meta.logo.is_none());
+    }
+
+    #[test]
+    fn a_picture_copy_that_cannot_be_removed_is_named_in_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.png");
+        std::fs::write(&gone, b"x").unwrap();
+        assert_eq!(super::discard_copy(&gone, "damaged".into()), "damaged");
+        assert!(!gone.exists());
+        // A folder cannot be removed as a file on any system, so the removal fails.
+        let stuck = dir.path().join("stuck.png");
+        std::fs::create_dir(&stuck).unwrap();
+        let e = super::discard_copy(&stuck, "damaged".into());
+        assert!(e.starts_with("damaged; the copy "), "{e}");
+        assert!(e.contains(&stuck.display().to_string()), "{e}");
+        assert!(e.contains("could not be removed: "), "{e}");
+        assert!(stuck.exists());
     }
 
     #[test]
