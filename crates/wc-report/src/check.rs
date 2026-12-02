@@ -709,6 +709,19 @@ pub fn check_with_unreadable(
                 .enumerate()
                 .map(|(n, it)| (n + 1, it.bounds()))
         };
+        // Two rails, or two ducts, laid over each other: one of them is drawn twice or misplaced.
+        // Ducts that only meet at a joint touch and do not count.
+        for (kind, rails) in [("rail", true), ("duct", false)] {
+            for (a, (min, max)) in numbered(rails) {
+                for (b, (omin, omax)) in numbered(rails).skip(a) {
+                    if overlap(min, max, omin, omax) {
+                        out.push(warn(format!(
+                            "{kind} {a} and {kind} {b} lie over each other; move or remove one of them"
+                        )));
+                    }
+                }
+            }
+        }
         for (r, (min, max)) in numbered(true) {
             for (d, (omin, omax)) in numbered(false) {
                 if overlap(min, max, omin, omax) {
