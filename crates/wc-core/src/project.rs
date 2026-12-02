@@ -174,6 +174,14 @@ impl Logo {
     /// copy gets a new name (`logo-2.png`), so an undo can still show the old logo. The copy
     /// always lands inside the project, even when the folder is a link.
     pub fn copy_into(dir: &std::path::Path, src: &std::path::Path) -> Result<String, String> {
+        Logo::copy_into_made(dir, src).map(|(file, _)| file)
+    }
+
+    /// [`Logo::copy_into`], also saying whether this call wrote a new file (`false` when a file
+    /// with the same bytes was already there), so an importer that fails later can remove only
+    /// the files it made. A copy that fails part way is removed again; a file that was there
+    /// before is never touched.
+    pub fn copy_into_made(dir: &std::path::Path, src: &std::path::Path) -> Result<(String, bool), String> {
         use std::path::Path;
         let bytes = std::fs::read(src).map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
         let ext = Logo::picture_kind(&bytes).ok_or("The logo must be a PNG or JPEG picture.")?;
@@ -209,6 +217,7 @@ impl Logo {
             ));
         }
         let mut n = 1;
+        let mut wrote = false;
         let file = loop {
             let name = if n == 1 {
                 format!("{stem}.{ext}")
@@ -221,13 +230,12 @@ impl Logo {
                 Ok(_) => n += 1,
                 // Only a name nobody uses is written, and never over a file made meanwhile.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let made = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)
-                        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes));
-                    match made {
-                        Ok(()) => break name,
+                    match write_new_file(&path, &bytes, std::io::Write::write_all) {
+                        Ok(Ok(())) => {
+                            wrote = true;
+                            break name;
+                        }
+                        Ok(Err(why)) => return Err(why),
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
                         Err(e) => return Err(format!("Cannot write {}: {e}", path.display())),
                     }
@@ -235,8 +243,31 @@ impl Logo {
                 Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
             }
         };
-        Ok(format!("{}/{file}", Logo::DIR))
+        Ok((format!("{}/{file}", Logo::DIR), wrote))
     }
+}
+
+/// Make the file `path` (never over one that is there: opening it then fails with
+/// `AlreadyExists`) and fill it with `bytes` through `write`. When the writing fails, the file
+/// this made is removed again, so no part-written copy is left behind; that failure is the inner
+/// error, with its reason.
+fn write_new_file(
+    path: &std::path::Path,
+    bytes: &[u8],
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<Result<(), String>> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    Ok(match write(&mut f, bytes) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            drop(f);
+            let gone = std::fs::remove_file(path)
+                .err()
+                .map(|x| format!("; the part-written copy could not be removed: {x}"))
+                .unwrap_or_default();
+            Err(format!("Cannot write {}: {e}{gone}", path.display()))
+        }
+    })
 }
 
 /// Whether `file` is a plain relative path inside the project (no `..`, no absolute path,
@@ -3881,6 +3912,25 @@ mod tests {
         Ok(())
     }
 
+    /// A copy whose writing fails part way is removed again; a file already there is never
+    /// opened, so it stays as it was.
+    #[test]
+    fn a_part_written_copy_is_removed() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("logo.png");
+        let failed = write_new_file(&path, b"0123456789", |f, b| {
+            std::io::Write::write_all(f, b.get(..4).unwrap_or_default())?;
+            Err(std::io::Error::other("disk full"))
+        })?;
+        assert!(failed.err().unwrap_or_default().contains("disk full"));
+        assert!(!path.exists(), "the part-written copy is left behind");
+        std::fs::write(&path, b"old")?;
+        let refused = write_new_file(&path, b"new", std::io::Write::write_all);
+        assert_eq!(refused.err().map(|e| e.kind()), Some(std::io::ErrorKind::AlreadyExists));
+        assert_eq!(std::fs::read(&path)?, b"old");
+        Ok(())
+    }
+
     #[test]
     fn a_logo_is_copied_into_the_pictures_folder_without_overwriting_another()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -3891,9 +3941,15 @@ mod tests {
         let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2].to_vec();
         let src = tmp.path().join("My logo!.png");
         std::fs::write(&src, &png)?;
-        assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_.png");
+        assert_eq!(
+            Logo::copy_into_made(&dir, &src)?,
+            ("pictures/My_logo_.png".to_owned(), true)
+        );
         // The same picture again is used as it is; another one of that name gets a new name.
-        assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_.png");
+        assert_eq!(
+            Logo::copy_into_made(&dir, &src)?,
+            ("pictures/My_logo_.png".to_owned(), false)
+        );
         std::fs::write(&src, b"\x89PNG\r\n\x1a\nsecond")?;
         assert_eq!(Logo::copy_into(&dir, &src)?, "pictures/My_logo_-2.png");
         assert_eq!(std::fs::read(dir.join("pictures/My_logo_.png"))?, png);

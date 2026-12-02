@@ -587,7 +587,8 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
                     p.pages.push(Page::new(id.clone(), number.to_string(), raw.clone()));
                     p.sort_pages();
                     // A save that fails part way is cleaned up like a failed import.
-                    let r = save(dir, &p).and_then(|()| page_dxf(dir, &path, &id, 1.0, log));
+                    // Pictures the drawing places are not looked for in the staging folder.
+                    let r = save(dir, &p).and_then(|()| page_dxf_from(dir, &path, None, &id, 1.0, log));
                     // A drawing that could not be imported leaves no blank page behind.
                     // When that fails too, the entry's own error still counts and the
                     // other entries still come in.
@@ -664,10 +665,17 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
     Ok(())
 }
 
-/// A DXF drawing onto the page `page` (`import page-dxf`).
+/// A DXF drawing onto the page `page` (`import page-dxf`). The pictures its IMAGE entities
+/// place are looked for next to the drawing.
 pub fn page_dxf(dir: &Path, file: &Path, page: &str, scale: f64, log: &mut Log) -> Res<()> {
+    page_dxf_from(dir, file, file.parent(), page, scale, log)
+}
+
+/// [`page_dxf`], with the pictures its IMAGE entities place looked for in `beside` (none when
+/// `None`).
+fn page_dxf_from(dir: &Path, file: &Path, beside: Option<&Path>, page: &str, scale: f64, log: &mut Log) -> Res<()> {
     let text = read_file(file)?;
-    onto_page(dir, page, log, |known| {
+    onto_page(dir, page, beside, log, |known| {
         // A name from the file in the error cannot steer the terminal.
         crate::dxf::page(&String::from_utf8_lossy(&text), scale, known).map_err(|why| escape_field(&why.to_string()))
     })
@@ -675,17 +683,19 @@ pub fn page_dxf(dir: &Path, file: &Path, page: &str, scale: f64, log: &mut Log) 
 
 /// Read a drawing with `read` (given the ids of the library's symbols) and add it to page
 /// `page`: its graphics, and its symbols with the library symbols they need taken into the
-/// project. Shared by `import page-dxf` and `import page-dwg`.
+/// project. Shared by `import page-dxf` and `import page-dwg`. The pictures the drawing places
+/// are looked for in `beside` and copied into the project (see [`take_pictures`]).
 fn onto_page(
     dir: &Path,
     page: &str,
+    beside: Option<&Path>,
     log: &mut Log,
     read: impl FnOnce(&std::collections::BTreeSet<String>) -> Res<crate::dxf::ImportedPage>,
 ) -> Res<()> {
     let mut p = load(dir)?;
     let lib = wc_library::Library::open(dir, &p).map_err(e)?;
     let known: std::collections::BTreeSet<String> = lib.index(ItemKind::Symbol).into_keys().collect();
-    let imported = read(&known)?;
+    let mut imported = read(&known)?;
     for w in &imported.warnings {
         err!(log, "warning: {}", escape_field(w));
     }
@@ -721,9 +731,19 @@ fn onto_page(
         .iter()
         .map(|id| vendored_bytes(dir, ItemKind::Symbol, id))
         .collect::<Res<_>>()?;
+    let (made, picture_warnings) = take_pictures(dir, beside, &mut imported.graphics);
+    for w in &picture_warnings {
+        err!(log, "warning: {w}");
+    }
     let put_back = |why: String| -> String {
         let mut failed = put_files_back(&project_files);
         failed.extend(put_files_back(&before));
+        // Picture copies this import wrote are removed again.
+        for path in &made {
+            if let Err(x) = std::fs::remove_file(path) {
+                failed.push(format!("{}: {x}", path.display()));
+            }
+        }
         if failed.is_empty() {
             why
         } else {
@@ -744,6 +764,136 @@ fn onto_page(
     save(dir, &p).map_err(put_back)?;
     out!(log, "imported {n_g} shapes and {n_s} symbols onto page {page}");
     Ok(())
+}
+
+/// Copy the picture files an imported drawing places (a DXF IMAGE becomes a
+/// [`wc_core::geom::Shape::Picture`] whose `file` is the path its image definition names,
+/// #2061) into the project's `pictures` folder, and point each picture at its copy. A file is
+/// looked for in `beside` only, never elsewhere on the computer: at the path the drawing names
+/// when that is relative and stays inside the folder, else by its file name alone. A picture
+/// whose file is not found there, is not a PNG or JPEG, or cannot be copied is left out, and
+/// said in the warnings (control characters in names escaped for the terminal). Returns the files this wrote, so a
+/// failed import can remove them, and the warnings.
+fn take_pictures(
+    dir: &Path,
+    beside: Option<&Path>,
+    graphics: &mut Vec<wc_core::geom::Shape>,
+) -> (Vec<PathBuf>, Vec<String>) {
+    use wc_core::geom::Shape;
+    // Only the files a copy says it wrote are ours to remove again: one with the same bytes
+    // that was there before stays.
+    let mut made: Vec<PathBuf> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    let mut not_pictures: Vec<String> = Vec::new();
+    let mut warnings = Vec::new();
+    // Each file once, however many IMAGE entities show it.
+    let mut copies: std::collections::BTreeMap<String, Option<String>> = std::collections::BTreeMap::new();
+    graphics.retain_mut(|g| {
+        let Shape::Picture { file, .. } = g else {
+            return true;
+        };
+        let copy = copies.entry(file.clone()).or_insert_with(|| {
+            let shown = crate::printable(file);
+            let Some(src) = beside.and_then(|b| picture_beside(b, file)) else {
+                missing.push(shown);
+                return None;
+            };
+            match std::fs::read(&src) {
+                Ok(bytes) if wc_core::Logo::picture_kind(&bytes).is_none() => {
+                    not_pictures.push(shown);
+                    None
+                }
+                Ok(_) => match wc_core::Logo::copy_into_made(dir, &src) {
+                    Ok((copied, wrote)) => {
+                        if wrote {
+                            made.push(dir.join(&copied));
+                        }
+                        Some(copied)
+                    }
+                    Err(why) => {
+                        warnings.push(format!("IMAGE {shown} not drawn: {}", crate::printable(&why)));
+                        None
+                    }
+                },
+                Err(why) => {
+                    warnings.push(format!(
+                        "IMAGE {shown} not drawn: cannot read {}: {why}",
+                        crate::printable(&src.display().to_string())
+                    ));
+                    None
+                }
+            }
+        });
+        match copy {
+            Some(copied) => {
+                file.clone_from(copied);
+                true
+            }
+            None => false,
+        }
+    });
+    let list = |names: &[String]| {
+        let mut shown: Vec<&str> = names.iter().map(String::as_str).take(5).collect();
+        if names.len() > 5 {
+            shown.push("...");
+        }
+        shown.join(", ")
+    };
+    if !missing.is_empty() {
+        let n = missing.len();
+        let (s, is) = if n == 1 { ("", "is") } else { ("s", "are") };
+        warnings.push(format!(
+            "{n} IMAGE picture{s} not drawn: the file{s} {is} not next to the drawing ({})",
+            list(&missing)
+        ));
+    }
+    if !not_pictures.is_empty() {
+        let n = not_pictures.len();
+        let s = if n == 1 { "" } else { "s" };
+        warnings.push(format!(
+            "{n} IMAGE picture{s} not drawn: only PNG and JPEG pictures are placed ({})",
+            list(&not_pictures)
+        ));
+    }
+    (made, warnings)
+}
+
+/// The file an IMAGE's definition names, looked for in the folder `beside`: at that path when it
+/// is relative and stays inside the folder (backslashes read as `/`), else by its file name alone.
+fn picture_beside(beside: &Path, named: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let norm = named.trim().replace('\\', "/");
+    let rel = Path::new(&norm);
+    let mut tries = Vec::new();
+    // A drive letter (`C:`) or a leading `/` makes a path from somewhere else.
+    let inside = !norm.contains(':')
+        && rel
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if inside && !norm.is_empty() {
+        tries.push(beside.join(rel));
+    }
+    // A name with a drive letter (`C:logo.png`) would be read from that drive on Windows.
+    if let Some(name) = norm
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != ".." && !n.contains(':'))
+    {
+        tries.push(beside.join(name));
+    }
+    // A link inside the folder can lead out of it: where the file really is must be inside too.
+    // A bare drawing name (`drawing.dxf`) has an empty folder: the current one.
+    let folder = if beside.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        beside
+    }
+    .canonicalize()
+    .ok()?;
+    tries.into_iter().find(|p| {
+        p.canonicalize()
+            .is_ok_and(|real| real.is_file() && real.starts_with(&folder))
+    })
 }
 
 /// A value as one tab-separated field: backslash, tab and line breaks written as `\\`, `\t`,
@@ -1226,7 +1376,7 @@ pub fn import_page_dwg(
     });
     let refused = match read {
         Ok(drawing) => {
-            return onto_page(dir, page, log, |known| dwg_page(&drawing, scale, known))
+            return onto_page(dir, page, file.parent(), log, |known| dwg_page(&drawing, scale, known))
                 .map(|()| out!(log, "read with WiringCraft's own DWG reader"));
         }
         // Names from the file may hold control characters: escaped for the terminal.
@@ -1240,7 +1390,7 @@ pub fn import_page_dwg(
         "converted to DXF with {converter}: WiringCraft's own DWG reader refused the file ({refused})"
     );
     let text = read_file(&dxf)?;
-    onto_page(dir, page, log, |known| {
+    onto_page(dir, page, file.parent(), log, |known| {
         // Only a DXF that cannot be read gets both reasons; project errors stay as they are.
         crate::dxf::page(&String::from_utf8_lossy(&text), scale, known).map_err(|why| {
             format!(
@@ -3282,6 +3432,114 @@ mod tests {
         assert!(store::read_vendored_symbol(&dir, "imp.lamp").is_ok());
         let pins = load(&dir).map(|p| p.lock.symbols.len());
         assert_eq!(pins, Ok(2));
+    }
+
+    /// A DXF IMAGE whose picture file is next to the drawing is placed as a page picture, the
+    /// file copied into the project's pictures folder (#2061); one whose file is not there, or
+    /// is not a PNG or JPEG, is left out and the warning names the file.
+    #[test]
+    fn a_dxf_image_found_next_to_the_drawing_is_placed_as_a_picture() {
+        let t = tmp();
+        let dir = t.path().join("p");
+        let mut p = Project::new("t");
+        p.pages.push(wc_core::Page::new("1", "1", "Main"));
+        assert!(store::save(&dir, &p).is_ok());
+        let src = t.path().join("drawing");
+        assert!(std::fs::create_dir_all(src.join("img")).is_ok());
+        let png = b"\x89PNG\r\n\x1a\nnot decoded here";
+        assert!(std::fs::write(src.join("img/logo.png"), png).is_ok());
+        assert!(std::fs::write(src.join("scan.tif"), b"II*\0").is_ok());
+        let image = |handle: &str| {
+            format!("0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.5\n13\n20\n23\n10\n340\n{handle}\n")
+        };
+        let ents = format!(
+            "0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n{}{}{}{}",
+            image("A1"),
+            image("A1"),
+            image("A2"),
+            image("A3")
+        );
+        // The first by a relative Windows path, the next by a path elsewhere whose file is not
+        // here, the last not a PNG or JPEG.
+        let objects = "0\nIMAGEDEF\n5\nA1\n1\nimg\\logo.png\n0\nIMAGEDEF\n5\nA2\n1\nD:\\elsewhere\\gone.png\n\
+            0\nIMAGEDEF\n5\nA3\n1\nscan.tif\n";
+        let text =
+            format!("0\nSECTION\n2\nENTITIES\n{ents}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n");
+        let drawing = src.join("page.dxf");
+        assert!(std::fs::write(&drawing, text).is_ok());
+        let mut log = Log::default();
+        assert_eq!(page_dxf(&dir, &drawing, "1", 1.0, &mut log), Ok(()), "{log:?}");
+        let pictures: Vec<(wc_core::Point, String)> = load(&dir)
+            .ok()
+            .and_then(|p| p.pages.into_iter().find(|pg| pg.id == "1"))
+            .map(|pg| pg.graphics)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|g| match g {
+                wc_core::geom::Shape::Picture { min, file, .. } => Some((min, file)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        assert!(pictures.iter().all(|(_, f)| f == "pictures/logo.png"), "{pictures:?}");
+        assert_eq!(
+            std::fs::read(dir.join("pictures/logo.png")).ok().as_deref(),
+            Some(&png[..])
+        );
+        let warnings: Vec<&str> = log.warnings().collect();
+        assert!(
+            warnings.iter().any(|w| w
+                .contains("1 IMAGE picture not drawn: the file is not next to the drawing (D:\\elsewhere\\gone.png)")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("1 IMAGE picture not drawn: only PNG and JPEG pictures are placed (scan.tif)")),
+            "{warnings:?}"
+        );
+    }
+
+    /// A picture path that climbs out of the drawing's folder is not followed: only a file of
+    /// that name next to the drawing is taken.
+    #[test]
+    fn a_picture_is_looked_for_next_to_the_drawing_only() {
+        let t = tmp();
+        let beside = t.path().join("d");
+        assert!(std::fs::create_dir_all(beside.join("sub")).is_ok());
+        assert!(std::fs::write(t.path().join("secret.png"), b"x").is_ok());
+        assert_eq!(picture_beside(&beside, "../secret.png"), None);
+        assert_eq!(picture_beside(&beside, "/etc/secret.png"), None);
+        assert!(std::fs::write(beside.join("secret.png"), b"x").is_ok());
+        assert_eq!(
+            picture_beside(&beside, "..\\secret.png"),
+            Some(beside.join("secret.png"))
+        );
+        assert!(std::fs::write(beside.join("sub/a.png"), b"x").is_ok());
+        assert_eq!(picture_beside(&beside, "sub\\a.png"), Some(beside.join("sub/a.png")));
+        assert_eq!(picture_beside(&beside, ""), None);
+        assert_eq!(picture_beside(&beside, "C:secret.png"), None);
+        // A drawing named without a folder is beside the files of the current folder (the
+        // crate's own folder under `cargo test`).
+        assert_eq!(
+            picture_beside(Path::new(""), "Cargo.toml"),
+            Some(PathBuf::from("Cargo.toml"))
+        );
+    }
+
+    /// A link next to the drawing that leads out of its folder is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_behind_a_link_out_of_the_folder_is_not_taken() {
+        let t = tmp();
+        let beside = t.path().join("d");
+        let away = t.path().join("away");
+        assert!(std::fs::create_dir_all(&beside).is_ok() && std::fs::create_dir_all(&away).is_ok());
+        assert!(std::fs::write(away.join("private.png"), b"x").is_ok());
+        assert!(std::os::unix::fs::symlink(&away, beside.join("link")).is_ok());
+        assert_eq!(picture_beside(&beside, "link/private.png"), None);
+        assert!(std::os::unix::fs::symlink(away.join("private.png"), beside.join("p.png")).is_ok());
+        assert_eq!(picture_beside(&beside, "p.png"), None);
     }
 
     #[test]
