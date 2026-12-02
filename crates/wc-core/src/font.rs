@@ -480,10 +480,11 @@ mod tests {
         };
         assert_ne!(i.id, w.id);
         assert!(i.width < w.width);
-        // A character the font lacks still prints, and is measured, as `?`.
-        // A character beyond the Basic Multilingual Plane never prints, whatever fonts there are.
-        assert!(!pdf_prints('\u{1f600}'));
-        assert!((text_width_mm("\u{1f600}", 0.72) - 0.556).abs() < 1e-9);
+        // A character no font can give does not print, and is measured, as `?`. One beyond
+        // `MAX_PLANE` (plane 15, private) never prints, whatever fonts there are; an emoji
+        // (plane 1) would, with a CJK font named that has it.
+        assert!(!pdf_prints('\u{F0000}'));
+        assert!((text_width_mm("\u{F0000}", 0.72) - 0.556).abs() < 1e-9);
     }
 
     /// `font` wrapped as the only font of a TrueType collection, its table offsets counted from

@@ -2913,7 +2913,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{1f600}", 556.0),
+        ("\u{F0000}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4406,7 +4406,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д\u{1f600}"),
+        writer::text_runs("→Д\u{F0000}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4752,12 +4752,20 @@ fn a_character_beyond_u_ffff_prints_from_the_font_that_has_it() {
             .arg(&path)
             .arg("-")
             .output();
+        // Skipped only without pdftotext: one that is there must read the file.
         match read {
-            Ok(out) if out.status.success() => {
+            Ok(out) => {
+                assert!(
+                    out.status.success(),
+                    "pdftotext refused the PDF ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 let got = String::from_utf8_lossy(&out.stdout);
                 assert!(got.contains("中\u{20000}"), "{got}");
             }
-            _ => eprintln!("pdftotext not run"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!("pdftotext not run: {e}"),
+            Err(e) => unreachable!("pdftotext could not be run: {e}"),
         }
         return;
     }
