@@ -413,7 +413,7 @@ pub fn graphic_hit(g: &Shape, at: Point, tol: f64) -> bool {
             near_path(&pts) || (*filled && inside_outline(at, points))
         }
         // A mask is hit inside it, as a filled polyline is.
-        Shape::Mask { points } => {
+        Shape::Mask { points, .. } => {
             let mut pts = points.clone();
             if let Some(f) = points.first() {
                 pts.push(*f);
@@ -1343,6 +1343,7 @@ mod tests {
                 Point::new(20.0, 20.0),
                 Point::new(0.0, 20.0),
             ],
+            over: false,
         };
         assert!(graphic_hit(&mask, Point::new(10.0, 10.0), 1.0), "inside");
         assert!(!graphic_hit(&mask, Point::new(30.0, 10.0), 1.0), "outside");
