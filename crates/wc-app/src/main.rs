@@ -2457,6 +2457,7 @@ impl App {
                     | Dialog::OpenPath(..)
                     | Dialog::Report { .. }
                     | Dialog::Fetching(_)
+                    | Dialog::ProjectPreview { .. }
             )
         })
     }
@@ -8847,6 +8848,14 @@ impl App {
     /// saved (also the open project's own), and shown read-only. The open project, the recent
     /// list and the project's files are left as they are.
     fn preview_project(&mut self, d: &Path) {
+        // A dialog with input not applied yet (Project properties with a name typed, say) is
+        // kept: the preview would drop it unasked.
+        if self.dialog_holds_work() {
+            if let Some(pm) = self.project_manager.as_mut() {
+                pm.note = Some("Preview: finish or close the open dialog first.".into());
+            }
+            return;
+        }
         match state::Open::load(d) {
             Ok(other) => self.dialog = Some(project_preview_dialog(other)),
             Err(e) => {
@@ -12305,6 +12314,46 @@ mod nudge_tests {
             .and_then(|pm| pm.note.clone())
             .unwrap_or_default();
         assert!(note.contains("cannot be read"), "{note}");
+    }
+
+    /// The preview holds no work of its own: closing the open project is not stopped by it,
+    /// and the preview of the other project stays open. A dialog with input not applied yet
+    /// is not replaced by a preview (#2098).
+    #[test]
+    fn preview_neither_stops_close_project_nor_replaces_a_dialog_with_work() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        app.open.as_mut().unwrap().save().unwrap();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        app.project_manager = Some(Default::default());
+
+        // Project properties of the open project, with its form open: Preview keeps it.
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        app.project_props_of(&dir);
+        assert!(app.dialog_holds_work());
+        app.preview_project(&other_dir);
+        assert!(
+            matches!(app.dialog, Some(Dialog::ProjectProps { .. })),
+            "the form is kept"
+        );
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(note.contains("finish or close the open dialog"), "{note}");
+
+        // With the form closed, the preview opens; closing the open project keeps it.
+        app.dialog = None;
+        app.preview_project(&other_dir);
+        assert!(matches!(app.dialog, Some(Dialog::ProjectPreview { .. })));
+        app.ask_close_project();
+        assert!(app.open.is_none(), "the project closed: {}", app.ed.message);
+        assert!(
+            matches!(app.dialog, Some(Dialog::ProjectPreview { .. })),
+            "the preview of the other project stays open"
+        );
     }
 
     /// Properties on the open project's own row is the open project's form.
