@@ -2,8 +2,9 @@
 //!
 //! Supported entities: LINE, CIRCLE, ARC, ELLIPSE, SPLINE, HATCH, SOLID/TRACE, LWPOLYLINE,
 //! POLYLINE/VERTEX, TEXT, MTEXT, POINT, INSERT (block references, exploded or turned into
-//! library symbols), DIMENSION (drawn by its block) and WIPEOUT (a mask filled with the paper's
-//! colour). Ellipses and splines become polylines through sampled points; a solid hatch
+//! library symbols), DIMENSION (drawn by its block), WIPEOUT (a mask filled with the paper's
+//! colour) and, on a page, IMAGE (a picture named by its image definition's file, which the
+//! page import copies into the project). Ellipses and splines become polylines through sampled points; a solid hatch
 //! and a SOLID become filled outlines, a patterned hatch its outline. Other entities are counted
 //! in one warning per kind.
 //! DXF has y pointing up; WiringCraft pages have y pointing down, so y is flipped on the way in.
@@ -57,6 +58,10 @@ pub(crate) struct Drawing {
     /// The base point of each block that has one other than (0, 0): the point of the block an
     /// INSERT puts on its insertion point.
     pub(crate) bases: BTreeMap<String, (f64, f64)>,
+    /// The picture file of each image definition (IMAGEDEF in the OBJECTS section), by its
+    /// handle in upper case: an IMAGE names its definition by handle (code 340). Only a DXF
+    /// page import fills it; without it an IMAGE is counted as not read.
+    pub(crate) images: BTreeMap<String, String>,
 }
 
 impl Drawing {
@@ -190,6 +195,13 @@ fn parse(text: &str) -> Result<Drawing> {
                 }
             }
         }
+        // An image definition: its handle (5) and the picture's file path (1), as the DXF
+        // reference gives them.
+        "IMAGEDEF" => {
+            if let (Some(handle), Some(file)) = (e.get(5), e.get(1)) {
+                d.images.insert(handle.trim().to_uppercase(), file.to_owned());
+            }
+        }
         "BLOCK" | "ENDBLK" | "" => {}
         _ => match block.as_mut() {
             Some((_, ents)) => ents.push(e),
@@ -223,6 +235,12 @@ fn parse(text: &str) -> Result<Drawing> {
                 }
                 "ENDSEC" => section.clear(),
                 "EOF" => break,
+                "IMAGEDEF" if section == "OBJECTS" => {
+                    current = Some(Entity {
+                        kind: "IMAGEDEF".to_owned(),
+                        codes: Vec::new(),
+                    });
+                }
                 kind if section == "ENTITIES" || section == "BLOCKS" => {
                     current = Some(Entity {
                         kind: kind.to_owned(),
@@ -760,6 +778,62 @@ fn shapes(
                     }
                 }
             }
+            // A picture over the image's rectangle, its file as the image definition names it
+            // (#2061): the page import finds that file and copies it into the project. An IMAGE
+            // whose definition is not in the file is counted as not read.
+            "IMAGE" => match e.get(340).and_then(|h| d.images.get(&h.trim().to_uppercase())) {
+                None => {
+                    *skipped.entry("IMAGE".to_owned()).or_default() += 1;
+                    None
+                }
+                Some(file) => {
+                    let corners: Option<Vec<Point>> =
+                        image_corners(e).map(|c| c.into_iter().map(|(x, y)| q(x, y)).collect());
+                    match corners {
+                        Some(c) if c.iter().all(|p| p.x.is_finite() && p.y.is_finite()) => {
+                            let fold = |f: fn(f64, f64) -> f64, pick: fn(&Point) -> f64| {
+                                c.iter().map(pick).reduce(f).unwrap_or_default()
+                            };
+                            let min = Point::new(fold(f64::min, |p| p.x), fold(f64::min, |p| p.y));
+                            let max = Point::new(fold(f64::max, |p| p.x), fold(f64::max, |p| p.y));
+                            // A page picture stays upright: a turned or slanted one is placed over
+                            // the rectangle around it, and said. Its corners alone do not tell a
+                            // quarter or half turn (or a mirrored one) from an upright picture, so
+                            // its sides, once placed (a turned or mirrored block included), must also run the
+                            // page's way: the width to the right, the height up (page y runs down).
+                            let boxed = c.iter().all(|p| {
+                                ((p.x - min.x).abs() < 1e-6 || (p.x - max.x).abs() < 1e-6)
+                                    && ((p.y - min.y).abs() < 1e-6 || (p.y - max.y).abs() < 1e-6)
+                            });
+                            let along = |side: Option<&Point>, way: (f64, f64)| {
+                                let (Some(o), Some(side)) = (c.first(), side) else {
+                                    return true;
+                                };
+                                let a = (side.x - o.x, side.y - o.y);
+                                let la = a.0.hypot(a.1);
+                                // A side of no length (or a place too far out to tell) has no way.
+                                if !(la > 0.0 && la.is_finite()) {
+                                    return true;
+                                }
+                                a.0 * way.0 + a.1 * way.1 > 0.0 && (a.0 * way.1 - a.1 * way.0).abs() <= 1e-6 * la
+                            };
+                            let upright = boxed && along(c.get(1), (1.0, 0.0)) && along(c.get(3), (0.0, -1.0));
+                            if !upright {
+                                *skipped.entry(IMAGE_TURNED.to_owned()).or_default() += 1;
+                            }
+                            Some(Shape::Picture {
+                                min,
+                                max,
+                                file: file.clone(),
+                            })
+                        }
+                        _ => {
+                            *skipped.entry(IMAGE_NOT_NUMBERS.to_owned()).or_default() += 1;
+                            None
+                        }
+                    }
+                }
+            },
             "SOLID" | "TRACE" => {
                 // Corners in the order 1, 2, 4, 3: the third and fourth make a "Z".
                 let mut pts = vec![q(e.f(10), e.f(20)), q(e.f(11), e.f(21)), q(e.f(13), e.f(23))];
@@ -998,6 +1072,32 @@ fn wipeout_outline(e: &Entity) -> Option<Vec<(f64, f64)>> {
         .collect()
 }
 
+/// The four corners of an IMAGE in the entity's own coordinates: from the insertion point
+/// 10/20 (the lower left corner of the picture) along the U vector 11/21 (one pixel's width)
+/// times the width in pixels 13 and the V vector 12/22 (one pixel's height) times the height
+/// in pixels 23, as the DXF reference gives IMAGE. `None` when a value is given but is not a
+/// number; an absent one takes its default (0, or 1 pixel).
+fn image_corners(e: &Entity) -> Option<Vec<(f64, f64)>> {
+    let given = |code: i32, d: f64| match e.get(code) {
+        None => Some(d),
+        Some(v) => v.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+    };
+    let (ix, iy) = (given(10, 0.0)?, given(20, 0.0)?);
+    let (ux, uy, vx, vy) = (given(11, 0.0)?, given(21, 0.0)?, given(12, 0.0)?, given(22, 0.0)?);
+    let (w, h) = (given(13, 1.0)?, given(23, 1.0)?);
+    let (u, v) = ((ux * w, uy * w), (vx * h, vy * h));
+    let corners = vec![
+        (ix, iy),
+        (ix + u.0, iy + u.1),
+        (ix + u.0 + v.0, iy + u.1 + v.1),
+        (ix + v.0, iy + v.1),
+    ];
+    corners
+        .iter()
+        .all(|(x, y)| x.is_finite() && y.is_finite())
+        .then_some(corners)
+}
+
 /// How many steps [`covers_a_placed_symbol`] may take over a whole drawing: one per symbol
 /// looked at and one per outline edge tested. A drawing of many symbols and many masks would
 /// otherwise test every symbol against every mask; once this runs out, later masks are not
@@ -1234,6 +1334,12 @@ const HATCH_NOT_NUMBERS: &str = "HATCH with a boundary that is not numbers";
 /// The skipped-count key for a WIPEOUT whose placement or boundary is not numbers, or whose
 /// boundary has fewer than three points.
 const WIPEOUT_NOT_NUMBERS: &str = "WIPEOUT whose placement or boundary is not numbers";
+
+/// The skipped-count key for an IMAGE whose placement or size is not numbers.
+const IMAGE_NOT_NUMBERS: &str = "IMAGE whose placement or size is not numbers";
+
+/// The count key for an IMAGE at an angle or slanted, placed upright over its bounds.
+const IMAGE_TURNED: &str = "IMAGE at an angle";
 const LINE_NOT_NUMBERS: &str = "LINE whose ends are not numbers once placed";
 /// The `skipped` key of any other entity that is not numbers once placed (e.g. a radius).
 const NOT_NUMBERS_PLACED: &str = "entity whose size is not a number once placed";
@@ -2329,6 +2435,12 @@ pub(crate) fn skipped_warnings(skipped: BTreeMap<String, usize>) -> Vec<String> 
             } else if kind == HATCH_UNFILLED {
                 let s = if n == 1 { "" } else { "es" };
                 format!("{n} solid HATCH{s} with too many or too complex holes drawn as outline only, not filled")
+            } else if kind == IMAGE_NOT_NUMBERS {
+                let s = if n == 1 { "" } else { "s" };
+                format!("{n} IMAGE{s} whose placement or size is not numbers, left out")
+            } else if kind == IMAGE_TURNED {
+                let (s, its) = if n == 1 { ("", "its") } else { ("s", "their") };
+                format!("{n} IMAGE{s} at an angle placed upright over {its} bounds: page pictures do not turn")
             } else {
                 format!("{n} {kind} entit{} not read", if n == 1 { "y" } else { "ies" })
             }
@@ -2465,7 +2577,9 @@ pub fn symbol(text: &str, id: &str, name: &str) -> Result<wc_core::Symbol> {
 
 /// Like [`symbol`], with one warning per kind of entity that was not read.
 pub fn symbol_with_warnings(text: &str, id: &str, name: &str) -> Result<(wc_core::Symbol, Vec<String>)> {
-    let d = parse(text)?;
+    let mut d = parse(text)?;
+    // Symbols and footprints hold no pictures: an IMAGE in one is counted as not read.
+    d.images.clear();
     let mut raw = Vec::new();
     let mut points = Vec::new();
     let mut skipped = BTreeMap::new();
@@ -2515,7 +2629,9 @@ pub fn symbol_with_warnings(text: &str, id: &str, name: &str) -> Result<(wc_core
 /// can read is kept, moved so the drawing's top-left corner is at (0, 0), and the drawing's
 /// extents become the footprint's width and height. Warnings name the kinds of entity not read.
 pub fn footprint(text: &str) -> Result<(wc_core::Footprint, Vec<String>)> {
-    let d = parse(text)?;
+    let mut d = parse(text)?;
+    // Symbols and footprints hold no pictures: an IMAGE in one is counted as not read.
+    d.images.clear();
     let mut raw = Vec::new();
     let mut points = Vec::new();
     let mut skipped = BTreeMap::new();
@@ -4889,6 +5005,131 @@ mod tests {
             assert!(close(min, Point::new(10.0, -35.0)), "{points:?}");
             assert!(close(max, Point::new(40.0, -20.0)), "{points:?}");
         }
+        Ok(())
+    }
+
+    /// A DXF with an OBJECTS section holding image definitions after the entities.
+    fn dxf_with_images(entities: &str, objects: &str) -> String {
+        format!("0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n")
+    }
+
+    /// An upright IMAGE inside a block placed at a quarter turn is turned on the page, and said;
+    /// the same block placed unturned says nothing.
+    #[test]
+    fn an_image_in_a_turned_block_is_said() -> Result<()> {
+        let blocks = "0\nBLOCK\n2\nB\n10\n0\n20\n0\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n20\n23\n10\n340\n2A\n0\nENDBLK\n";
+        let objects = "0\nDICTIONARY\n5\nC\n0\nIMAGEDEF\n5\n2A\n1\nlogo.png\n10\n20\n20\n10\n";
+        let file = |rot: &str| {
+            format!(
+                "0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+                 0\nINSERT\n2\nB\n10\n0\n20\n0\n50\n{rot}\n0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n"
+            )
+        };
+        let turned = |rot: &str| -> Result<bool> {
+            let out = page(&file(rot), 1.0, &BTreeSet::new())?;
+            assert!(
+                out.graphics.iter().any(|g| matches!(g, Shape::Picture { .. })),
+                "{out:?}"
+            );
+            Ok(out.warnings.iter().any(|w| w.contains("at an angle")))
+        };
+        assert!(turned("90")?);
+        assert!(!turned("0")?);
+        Ok(())
+    }
+
+    /// An IMAGE whose definition is in the file becomes a picture over its rectangle, named by
+    /// the definition's file path (#2061); one without a definition is counted as not read, and
+    /// one at an angle is placed upright over its bounds and said.
+    #[test]
+    fn an_image_becomes_a_picture_named_by_its_definition() -> Result<()> {
+        let ents = "0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.25\n13\n60\n23\n40\n340\n2a\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n5\n23\n5\n340\nFF\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n0.7071\n21\n0.7071\n12\n-0.7071\n22\n0.7071\n13\n10\n23\n10\n340\n2A\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n0\n21\n1\n12\n-1\n22\n0\n13\n20\n23\n10\n340\n2A\n\
+            0\nIMAGE\n10\n0\n20\n0\n11\n-1\n21\n0\n12\n0\n22\n-1\n13\n20\n23\n10\n340\n2A\n";
+        let objects = "0\nDICTIONARY\n5\nC\n0\nIMAGEDEF\n5\n2A\n1\nC:\\Drawings\\logo.png\n10\n60\n20\n40\n";
+        let d = parse(&dxf_with_images(ents, objects))?;
+        assert_eq!(d.images.get("2A").map(String::as_str), Some("C:\\Drawings\\logo.png"));
+        let (mut raw, mut points, mut skipped) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut budget = MAX_DRAWN;
+        shapes(
+            &d,
+            &d.entities,
+            Xf::ID,
+            1.0,
+            0,
+            &|_| false,
+            &|_| false,
+            &mut raw,
+            &mut points,
+            &mut skipped,
+            &mut budget,
+        );
+        let g: Vec<Shape> = raw.into_iter().map(|(_, s)| s).collect();
+        assert_eq!(g.len(), 4, "{g:?}");
+        let close = |a: Point, b: Point| a.distance(b) < 1e-3;
+        let Some(Shape::Picture { min, max, file }) = g.first() else {
+            unreachable!("not a picture: {g:?}")
+        };
+        assert!(
+            close(*min, Point::new(10.0, -30.0)) && close(*max, Point::new(40.0, -20.0)),
+            "{g:?}"
+        );
+        assert_eq!(file, "C:\\Drawings\\logo.png");
+        let Some(Shape::Picture { min, max, .. }) = g.get(1) else {
+            unreachable!("not a picture: {g:?}")
+        };
+        assert!(
+            close(*min, Point::new(-7.071, -14.142)) && close(*max, Point::new(7.071, 0.0)),
+            "{g:?}"
+        );
+        assert_eq!(skipped.get("IMAGE"), Some(&1), "{skipped:?}");
+        // The 45-degree one, the quarter turn and the half turn; the upright one is not said.
+        assert_eq!(skipped.get(IMAGE_TURNED), Some(&3), "{skipped:?}");
+        let warnings = skipped_warnings(skipped);
+        assert!(warnings.contains(&"1 IMAGE entity not read".to_owned()), "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("3 IMAGEs at an angle placed upright")),
+            "{warnings:?}"
+        );
+        // A symbol holds no pictures: there the IMAGE is not read.
+        let (sym, _) = symbol_with_warnings(
+            &dxf_with_images(&format!("0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n{ents}"), objects),
+            "s",
+            "S",
+        )
+        .unwrap_or_else(|why| unreachable!("{why}"));
+        assert!(!sym.graphics.iter().any(|g| matches!(g, Shape::Picture { .. })));
+        Ok(())
+    }
+
+    /// An IMAGE whose placement or size is not numbers is left out and counted.
+    #[test]
+    fn an_image_that_is_not_numbers_is_left_out() -> Result<()> {
+        let ents = "0\nIMAGE\n10\nbad\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n13\n5\n23\n5\n340\n2A\n";
+        let objects = "0\nIMAGEDEF\n5\n2A\n1\nlogo.png\n";
+        let d = parse(&dxf_with_images(ents, objects))?;
+        let (mut raw, mut points, mut skipped) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut budget = MAX_DRAWN;
+        shapes(
+            &d,
+            &d.entities,
+            Xf::ID,
+            1.0,
+            0,
+            &|_| false,
+            &|_| false,
+            &mut raw,
+            &mut points,
+            &mut skipped,
+            &mut budget,
+        );
+        assert!(raw.is_empty(), "{raw:?}");
+        assert_eq!(skipped.get(IMAGE_NOT_NUMBERS), Some(&1), "{skipped:?}");
         Ok(())
     }
 
