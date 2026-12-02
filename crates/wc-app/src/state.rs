@@ -2275,6 +2275,7 @@ impl Open {
                         id: w.id,
                         was: w.was,
                         pin,
+                        left: Found::Bytes(None),
                     },
                 );
             }
@@ -2858,6 +2859,7 @@ impl Open {
                 id: f.id.clone(),
                 was: f.was.clone(),
                 pin,
+                left: Found::Bytes(None),
             },
         );
         if f.kind == ItemKind::Part
@@ -2873,17 +2875,34 @@ impl Open {
 
     /// Note a file that could not be put back, to be written before the next save. A file still
     /// waiting from an earlier failure under the same pin keeps that backup: this one is of the
-    /// file as the earlier failure left it. The file still has to be written: unsaved work, so
-    /// Save is offered and asked for.
-    fn register_unrestored(&mut self, path: PathBuf, file: UnrestoredFile) {
-        if self
-            .unrestored_files
-            .get(&path)
-            .is_none_or(|known| known.pin != file.pin)
-        {
-            self.unrestored_files.insert(path, file);
+    /// file as the earlier failure left it. Either way what the file holds now is noted, as
+    /// WiringCraft left it (`left`). The file still has to be written: unsaved work, so Save is
+    /// offered and asked for.
+    fn register_unrestored(&mut self, path: PathBuf, mut file: UnrestoredFile) {
+        let left = Found::of(snapshot_file(&path));
+        match self.unrestored_files.get_mut(&path) {
+            Some(known) if known.pin == file.pin => known.left = left,
+            _ => {
+                file.left = left;
+                self.unrestored_files.insert(path, file);
+            }
         }
         self.edited();
+    }
+
+    /// Whether unrestored file `f` at `path` was changed outside WiringCraft since it was left
+    /// ([`Found::change`]), with a note for the message. A symbol file may also hold any version
+    /// the app had, as a held symbol file may ([`Open::check_held_symbol_file`]).
+    fn unrestored_change(&self, path: &Path, f: &UnrestoredFile) -> Option<String> {
+        let note = f.left.change(snapshot_file(path), &f.was, path)?;
+        if f.kind == ItemKind::Symbol {
+            let mut known: std::collections::BTreeSet<String> = self.symbol_versions.keys().cloned().collect();
+            known.extend(self.symbols.get(&f.id).map(Symbol::hash));
+            known.extend(self.held_file_versions.get(&f.id).into_iter().flatten().cloned());
+            // Not a version the app had: from outside.
+            Found::Versions(known).change(snapshot_file(path), &f.was, path)?;
+        }
+        Some(note)
     }
 
     /// Write again every file a failed library update could not put back. One whose item the
@@ -2891,6 +2910,36 @@ impl Open {
     /// let go. A save does not go ahead while one cannot be written: the saved lock would name
     /// a version its file does not hold.
     fn put_back_unrestored_files(&mut self) -> Result<(), String> {
+        // A file changed outside since is not written over unasked (#2097): it joins the files
+        // that wait to be written as the project needs them, and the save is refused with
+        // [`Open::CHANGED_OUTSIDE`], so the app asks which version to keep. Every file is checked
+        // before any is written, so a refused save leaves them all as they were.
+        for (path, f) in self.unrestored_files.clone() {
+            let pin = self.project.lock.get(f.kind, &f.id).map(|e| e.hash.clone());
+            if pin != f.pin {
+                continue;
+            }
+            let Some(note) = self.unrestored_change(&path, &f) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(&self.dir)
+                .map_or_else(|_| path.clone(), Path::to_path_buf);
+            self.unrestored_files.remove(&path);
+            self.unwritten_files.insert(rel.clone(), f.was.clone());
+            self.unwritten_found.insert(rel.clone(), f.left.clone());
+            // Kept, a symbol file's version is taken in, as for a held symbol file.
+            if f.kind == ItemKind::Symbol
+                && let Some(pin) = &f.pin
+            {
+                self.symbol_repairs.insert(rel, (f.id.clone(), pin.clone()));
+            }
+            return Err(format!(
+                "not saved: {} {}{note}. Keep that version, or write the project's version over it.",
+                path.display(),
+                Self::CHANGED_OUTSIDE
+            ));
+        }
         for (path, f) in self.unrestored_files.clone() {
             let pin = self.project.lock.get(f.kind, &f.id).map(|e| e.hash.clone());
             if pin == f.pin {
@@ -6156,6 +6205,9 @@ struct UnrestoredFile {
     id: String,
     was: Option<Vec<u8>>,
     pin: Option<String>,
+    /// What the file held when WiringCraft left it ([`Open::register_unrestored`] reads it): a
+    /// later change is from outside, and Save does not write the backup over it unasked.
+    left: Found,
 }
 
 fn kind_name(kind: ItemKind) -> &'static str {
@@ -10433,6 +10485,69 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(&symbol_file).unwrap(), before);
         assert!(o.unrestored_files.is_empty());
         assert_eq!(o.symbols["wc.coil"], old);
+    }
+
+    #[test]
+    fn a_file_an_update_could_not_put_back_and_changed_outside_since_is_asked_about() {
+        let (tmp, mut o) = project();
+        o.place(1, "wc.coil", Point::new(20.0, 20.0)).unwrap();
+        let old = o.symbols["wc.coil"].clone();
+        let mut new = old.clone();
+        new.name = "Coil, changed".into();
+        let lib = library_first(&mut o, tmp.path(), &new);
+        o.save().unwrap();
+        let symbol_file = store::vendor_path(&o.dir, ItemKind::Symbol, "wc.coil").unwrap();
+        let before = std::fs::read(&symbol_file).unwrap();
+        o.block_after_snapshot = Some(symbol_file.clone());
+        let err = o.update_library(&lib, None).unwrap_err();
+        assert!(err.contains("written before the next save"), "{err}");
+        // Another program writes its own version where the update left the blocker (#2097).
+        std::fs::remove_dir(&symbol_file).unwrap();
+        let mut outside = old.clone();
+        outside.name = "Coil, edited outside".into();
+        let outside_bytes = store::to_json(&outside).unwrap().into_bytes();
+        std::fs::write(&symbol_file, &outside_bytes).unwrap();
+        let lock_file = std::fs::read(o.dir.join(store::LOCK_FILE)).unwrap();
+        // Save refuses without touching it, and the app can ask about it.
+        let err = o.save().unwrap_err();
+        assert!(err.contains(Open::CHANGED_OUTSIDE), "{err}");
+        assert_eq!(std::fs::read(&symbol_file).unwrap(), outside_bytes);
+        assert_eq!(std::fs::read(o.dir.join(store::LOCK_FILE)).unwrap(), lock_file);
+        assert_eq!(o.changed_outside(), Some(symbol_file.clone()));
+        assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE), "asked again");
+        // Writing over it puts the backup back, then the lock.
+        o.write_over_outside_version(&symbol_file);
+        o.save().unwrap();
+        assert_eq!(std::fs::read(&symbol_file).unwrap(), before);
+        assert!(o.unrestored_files.is_empty());
+        assert_eq!(o.changed_outside(), None);
+        assert_eq!(o.symbols["wc.coil"], old);
+    }
+
+    #[test]
+    fn keeping_an_outside_version_of_a_file_an_update_could_not_put_back_pins_it() {
+        let (tmp, mut o) = project();
+        o.place(1, "wc.coil", Point::new(20.0, 20.0)).unwrap();
+        let old = o.symbols["wc.coil"].clone();
+        let mut new = old.clone();
+        new.name = "Coil, changed".into();
+        let lib = library_first(&mut o, tmp.path(), &new);
+        o.save().unwrap();
+        let symbol_file = store::vendor_path(&o.dir, ItemKind::Symbol, "wc.coil").unwrap();
+        o.block_after_snapshot = Some(symbol_file.clone());
+        o.update_library(&lib, None).unwrap_err();
+        std::fs::remove_dir(&symbol_file).unwrap();
+        let mut outside = old.clone();
+        outside.name = "Coil, edited outside".into();
+        let outside_bytes = store::to_json(&outside).unwrap().into_bytes();
+        std::fs::write(&symbol_file, &outside_bytes).unwrap();
+        assert!(o.save().unwrap_err().contains(Open::CHANGED_OUTSIDE));
+        // Kept: the file stays, and the project takes that version in and pins it.
+        o.keep_outside_version(&symbol_file);
+        o.save().unwrap();
+        assert_eq!(std::fs::read(&symbol_file).unwrap(), outside_bytes);
+        assert_eq!(o.symbols["wc.coil"], outside);
+        assert_eq!(o.project.lock.symbols["wc.coil"].hash, outside.hash());
     }
 
     #[test]
