@@ -242,7 +242,7 @@ pub(crate) fn draw_shape(pen: &mut Pen, s: &Shape) {
                 pen.polyline(&pts, *closed);
             }
         }
-        Shape::Mask { points } => {
+        Shape::Mask { points, .. } => {
             let pts: Vec<(f64, f64)> = points.iter().map(|p| tuple(*p)).collect();
             pen.mask(&pts);
         }
@@ -846,6 +846,10 @@ pub fn draw_page(
         // Each picture file is decoded once per page, however often the page shows it.
         let mut decoded: BTreeMap<&str, Option<std::sync::Arc<crate::writer::PageImage>>> = BTreeMap::new();
         for g in &page.graphics {
+            // A mask over the symbols is drawn after them, below.
+            if matches!(g, Shape::Mask { over: true, .. }) {
+                continue;
+            }
             let Shape::Picture { min, max, file } = g else {
                 draw_shape(&mut pen, g);
                 continue;
@@ -1034,6 +1038,21 @@ pub fn draw_page(
         for (at, l) in lines {
             pen.text(tuple(at), 2.5, a, &l);
         }
+    }
+
+    // Masks a drawing puts over its symbols (#2101): after the symbols and their tags, so
+    // they hide them, in the drawings' layer.
+    let mut over = page
+        .graphics
+        .iter()
+        .filter(|g| matches!(g, Shape::Mask { over: true, .. }))
+        .peekable();
+    if over.peek().is_some() {
+        pen.begin_layer(Layer::Drawings);
+        for g in over {
+            draw_shape(&mut pen, g);
+        }
+        pen.end_layer();
     }
 
     for (symbol, n) in missing {

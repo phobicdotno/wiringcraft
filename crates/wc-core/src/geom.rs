@@ -146,6 +146,11 @@ pub enum Shape {
     /// what is drawn before it in the same drawing order is hidden under it (a DWG/DXF WIPEOUT).
     Mask {
         points: Vec<Point>,
+        /// Drawn over the page's placed symbols and their tags, after them, instead of in the
+        /// graphics' order (which is under the symbols): a WIPEOUT a file draws after a symbol
+        /// to hide part of it (#2101). Only a page's own graphics take it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        over: bool,
     },
     /// A raster picture (a PNG or JPEG file in the project folder) stretched over the rectangle
     /// from `min` (top-left) to `max` (bottom-right), drawn in the graphics' order. It stays
@@ -165,6 +170,10 @@ fn default_text_height() -> f64 {
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn is_left(a: &Align) -> bool {
@@ -252,8 +261,9 @@ impl Shape {
                 offset: if mirror { -offset } else { *offset },
                 height: *height,
             },
-            Shape::Mask { points } => Shape::Mask {
+            Shape::Mask { points, over } => Shape::Mask {
                 points: points.iter().map(|p| t(*p)).collect(),
+                over: *over,
             },
             Shape::Picture { min, max, file } => {
                 let (a, b) = (t(*min), t(*max));
@@ -270,7 +280,7 @@ impl Shape {
     pub fn bounds(&self) -> (Point, Point) {
         let pts: Vec<Point> = match self {
             Shape::Line { a, b } => vec![*a, *b],
-            Shape::Polyline { points, .. } | Shape::Mask { points } => points.clone(),
+            Shape::Polyline { points, .. } | Shape::Mask { points, .. } => points.clone(),
             Shape::Rect { min, max } | Shape::Picture { min, max, .. } => vec![*min, *max],
             Shape::Circle { center, radius, .. } | Shape::Arc { center, radius, .. } => vec![
                 Point::new(center.x - radius, center.y - radius),
@@ -419,8 +429,9 @@ impl Shape {
                 offset: offset * k,
                 height: height * k,
             },
-            Shape::Mask { points } => Shape::Mask {
+            Shape::Mask { points, over } => Shape::Mask {
                 points: points.iter().map(p).collect(),
+                over: *over,
             },
             Shape::Picture { min, max, file } => Shape::Picture {
                 min: p(min),
@@ -563,6 +574,30 @@ mod tests {
         // Height and offset have defaults.
         let bare = serde_json::from_str::<Shape>(r#"{"kind":"dimension","a":{"x":0,"y":0},"b":{"x":5,"y":0}}"#).ok();
         assert_eq!(bare, Some(dim((0.0, 0.0), (5.0, 0.0), 0.0)));
+    }
+
+    /// A mask's "over the symbols" mark is saved only when set, read as off when missing, and
+    /// kept when the mask is moved or scaled (#2101).
+    #[test]
+    fn a_mask_keeps_its_over_mark() {
+        let mask = |over: bool| Shape::Mask {
+            points: vec![Point::new(0.0, 0.0), Point::new(4.0, 0.0), Point::new(4.0, 3.0)],
+            over,
+        };
+        let plain = serde_json::to_string(&mask(false)).unwrap_or_default();
+        assert!(!plain.contains("over"), "{plain}");
+        assert_eq!(serde_json::from_str::<Shape>(&plain).ok(), Some(mask(false)));
+        let over = serde_json::to_string(&mask(true)).unwrap_or_default();
+        assert!(over.contains("\"over\":true"), "{over}");
+        assert_eq!(serde_json::from_str::<Shape>(&over).ok(), Some(mask(true)));
+        assert!(matches!(
+            mask(true).translate(Point::new(1.0, 1.0)),
+            Shape::Mask { over: true, .. }
+        ));
+        assert!(matches!(
+            mask(true).placed(Point::default(), Rotation::R90, true),
+            Shape::Mask { over: true, .. }
+        ));
     }
 
     #[test]

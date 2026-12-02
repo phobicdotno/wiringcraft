@@ -4031,7 +4031,7 @@ fn masks(shapes: &[Shape]) -> Vec<&Vec<Point>> {
     shapes
         .iter()
         .filter_map(|s| match s {
-            Shape::Mask { points } => Some(points),
+            Shape::Mask { points, .. } => Some(points),
             _ => None,
         })
         .collect()

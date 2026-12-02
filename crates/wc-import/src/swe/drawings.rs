@@ -275,8 +275,9 @@ fn rounded(sh: &Shape) -> Option<Shape> {
             closed: *closed,
             filled: *filled,
         },
-        Shape::Mask { points } => Shape::Mask {
+        Shape::Mask { points, over } => Shape::Mask {
             points: points.iter().map(p).collect(),
+            over: *over,
         },
         Shape::Rect { min, max } => Shape::Rect {
             min: p(min),

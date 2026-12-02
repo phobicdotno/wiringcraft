@@ -900,7 +900,7 @@ pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke)
             p.line_segment([xf.s(*a), xf.s(*b)], stroke);
         }
         // A mask is filled with the paper's colour, hiding what was painted under it.
-        Shape::Mask { points } => {
+        Shape::Mask { points, .. } => {
             let pts: Vec<Pos2> = points.iter().map(|q| xf.s(*q)).collect();
             let paper = theme::Theme::of(p.ctx()).paper;
             fill_outline(p, points, pts, paper, xf.zoom);
@@ -1367,6 +1367,10 @@ pub fn show(
         .enumerate()
         .filter(|_| ed.layers.shown(Layer::Drawings))
     {
+        // A mask over the symbols is painted after them, below.
+        if matches!(g, Shape::Mask { over: true, .. }) {
+            continue;
+        }
         let selected = ed.is_selected(&Selection::Graphic(i));
         let c = if selected { t.selection } else { t.ink };
         if let Shape::Picture { min, max, file } = g {
@@ -1507,6 +1511,23 @@ pub fn show(
         }
         if selected && let Some((a, b)) = open.symbol_bounds(&page, &s.id) {
             let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(4.0);
+            painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Outside);
+        }
+    }
+
+    // Masks a drawing puts over its symbols (#2101), painted after the symbols and their tags
+    // as the exports draw them.
+    for (i, g) in page
+        .graphics
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| matches!(g, Shape::Mask { over: true, .. }))
+        .filter(|_| ed.layers.shown(Layer::Drawings))
+    {
+        paint_shape(&painter, &xf, g, Stroke::NONE);
+        if ed.is_selected(&Selection::Graphic(i)) {
+            let (a, b) = crate::edit::graphic_bounds(g);
+            let r = Rect::from_two_pos(xf.s(a), xf.s(b)).expand(3.0);
             painter.rect_stroke(r, 2.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Outside);
         }
     }
@@ -2966,7 +2987,7 @@ pub(crate) fn graphic_snap_points(g: &Shape, os: ObjectSnap, out: &mut Vec<Point
         Shape::Line { a, b } => sides(&[*a, *b], false, out),
         Shape::Polyline { points, closed, .. } => sides(points, *closed, out),
         // A mask's outline is closed, like a filled polyline's.
-        Shape::Mask { points } => sides(points, true, out),
+        Shape::Mask { points, .. } => sides(points, true, out),
         Shape::Rect { min, max } | Shape::Picture { min, max, .. } => {
             let corners = [*min, Point::new(max.x, min.y), *max, Point::new(min.x, max.y)];
             sides(&corners, true, out);
@@ -5023,6 +5044,7 @@ mod tests {
                 Point::new(10.0, 10.0),
                 Point::new(0.0, 10.0),
             ],
+            over: false,
         };
         let notched = Shape::Mask {
             points: vec![
@@ -5032,6 +5054,7 @@ mod tests {
                 Point::new(10.0, 10.0),
                 Point::new(0.0, 10.0),
             ],
+            over: false,
         };
         crate::theme::install_fonts(&ctx);
         for dark in [false, true] {
@@ -5069,7 +5092,7 @@ mod tests {
             closed: true,
             filled: true,
         };
-        let mask = Shape::Mask { points };
+        let mask = Shape::Mask { points, over: false };
         let ctx = egui::Context::default();
         let xf = Xf {
             origin: Pos2::new(200.0, 200.0),
@@ -5210,6 +5233,61 @@ mod tests {
         );
     }
 
+    /// A mask marked to go over the symbols is painted after the placed symbols and their tags,
+    /// as the exports draw it; an ordinary mask is painted before them (#2101).
+    #[test]
+    fn a_mask_over_the_symbols_is_painted_after_them() {
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let coil = o.place(page, "wc.coil", Point::new(90.0, 60.0)).unwrap();
+        if let Some(s) = o.project.pages[page].symbols.iter_mut().find(|s| s.id == coil) {
+            s.tag = wc_core::DeviceTag::parse("-K7").ok();
+        }
+        let mut ed = Editor {
+            page,
+            ..Editor::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let paper = crate::theme::Theme::of(&ctx).paper;
+        // Where in one frame the mask's fill and the coil's tag are painted.
+        let order = |o: &mut Open, ed: &mut Editor, over: bool| {
+            o.project.pages[page].graphics = vec![Shape::Mask {
+                points: vec![
+                    Point::new(70.0, 40.0),
+                    Point::new(110.0, 40.0),
+                    Point::new(110.0, 90.0),
+                    Point::new(70.0, 90.0),
+                ],
+                over,
+            }];
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, false, 1.0, true));
+            });
+            let mask = out.shapes.iter().rposition(|c| match &c.shape {
+                EShape::Path(p) => p.fill == paper,
+                EShape::Mesh(m) => !m.vertices.is_empty() && m.vertices.iter().all(|v| v.color == paper),
+                _ => false,
+            });
+            let tag = out
+                .shapes
+                .iter()
+                .position(|c| matches!(&c.shape, EShape::Text(t) if t.galley.text().contains("K7")));
+            let (Some(mask), Some(tag)) = (mask, tag) else {
+                unreachable!("the mask and the tag are painted: {:?}", out.shapes.len())
+            };
+            (mask, tag)
+        };
+        let (mask, tag) = order(&mut o, &mut ed, true);
+        assert!(mask > tag, "over the symbols: after the tag ({mask} vs {tag})");
+        let (mask, tag) = order(&mut o, &mut ed, false);
+        assert!(mask < tag, "an ordinary mask: before the tag ({mask} vs {tag})");
+    }
+
     /// A contact at (50, 20) and a coil placed off to the side, ready to be dragged under it.
     fn moving_coil() -> (tempfile::TempDir, Open, Editor, String) {
         let (tmp, mut o) = project();
@@ -5244,6 +5322,7 @@ mod tests {
                 Point::new(160.0, 90.0),
                 Point::new(40.0, 90.0),
             ],
+            over: false,
         });
         g.push(Shape::Text {
             at: Point::new(60.0, 50.0),

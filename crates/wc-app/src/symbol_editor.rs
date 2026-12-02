@@ -1303,7 +1303,7 @@ fn shape_properties(ui: &mut egui::Ui, shape: &mut Shape) {
             ui.label(RichText::new("Picture").strong());
             ui.label(format!("{file} (symbols do not show pictures)"));
         }
-        Shape::Mask { points } => {
+        Shape::Mask { points, .. } => {
             ui.label(RichText::new("Mask").strong());
             ui.label(format!("{} points, filled with the paper colour", points.len()));
         }

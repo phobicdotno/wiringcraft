@@ -5629,6 +5629,7 @@ fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
             Point::new(160.0, 110.0),
             Point::new(140.0, 110.0),
         ],
+        over: false,
     });
     project.pages = vec![p1];
     let (pages, _) = page_drawings(&project, &BTreeMap::new(), &Options::default());
@@ -5660,6 +5661,47 @@ fn a_mask_is_filled_with_the_paper_white_over_what_it_covers() {
     assert!(text.contains("1.000 1.000 1.000 rg"), "white fill set");
 }
 
+/// A mask marked to go over the symbols is drawn after the placed symbols and their tags, so
+/// it hides them; an ordinary mask stays in the graphics' order, under the symbols (#2101). PDF,
+/// SVG and DXF export draw from the same primitives.
+#[test]
+fn a_mask_over_the_symbols_is_drawn_after_them() {
+    let mut project = Project::new("Masks");
+    let mut p1 = Page::new("p1", "1", "Masked");
+    p1.symbols.push(place("k1", "coil", 100.0, "-K1"));
+    let square = |x: f64, over: bool| Shape::Mask {
+        points: vec![
+            Point::new(x, 55.0),
+            Point::new(x + 20.0, 55.0),
+            Point::new(x + 20.0, 80.0),
+            Point::new(x, 80.0),
+        ],
+        over,
+    };
+    p1.graphics.push(square(90.0, true));
+    p1.graphics.push(square(89.0, false));
+    project.pages = vec![p1];
+    let symbols = BTreeMap::from([("coil".to_owned(), sym("coil", SymbolRole::Main, ["A1", "A2"]))]);
+    let (pages, _) = page_drawings(&project, &symbols, &Options::default());
+    let prims = &pages[0].prims;
+    let at = |first: (f64, f64), filled: bool| {
+        prims.iter().position(
+            |p| matches!(p, crate::writer::Prim::Path { points, filled: f, .. } if *f == filled && points.first() == Some(&first)),
+        )
+    };
+    let (Some(under), Some(symbol), Some(over)) =
+        (at((89.0, 55.0), true), at((100.0, 60.0), false), at((90.0, 55.0), true))
+    else {
+        unreachable!("both masks and the symbol are drawn: {prims:?}")
+    };
+    assert!(under < symbol, "an ordinary mask is under the symbol");
+    assert!(symbol < over, "the mask over the symbols comes after it");
+    let tag = prims
+        .iter()
+        .position(|p| matches!(p, crate::writer::Prim::Text { text, .. } if text.contains("K1")));
+    assert!(tag.is_some_and(|t| t < over), "and after its tag: {prims:?}");
+}
+
 /// An L-shaped mask over a line is written to DXF as white SOLID triangles covering the L, so
 /// the line under it is hidden there as on screen and in PDF and SVG (#2083).
 #[test]
@@ -5680,6 +5722,7 @@ fn a_mask_that_is_not_convex_is_white_solids_in_dxf() {
     ];
     p1.graphics.push(Shape::Mask {
         points: l.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+        over: false,
     });
     project.pages = vec![p1];
     let (pages, _) = page_drawings(&project, &BTreeMap::new(), &Options::default());

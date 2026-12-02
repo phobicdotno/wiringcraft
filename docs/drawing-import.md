@@ -50,11 +50,12 @@ From the `ENTITIES` and `BLOCKS` sections:
 - DIMENSION, drawn by the block the file keeps for it;
 - WIPEOUT, as a mask: its clip boundary filled with the paper's colour, so what is drawn before
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
-  dark mode; PDF and SVG fill it white. Placed library symbols are drawn over all graphics, so
-  a mask drawn after a symbol in the file does not hide that symbol: the import counts such
-  masks (one whose outline holds the symbol's insertion point) in a warning. A drawing with too
-  many symbols and masks to check them all is checked up to a limit, and a warning says the
-  check stopped. Masks inside blocks are not checked yet.
+  dark mode; PDF and SVG fill it white. Placed library symbols are drawn over the page's
+  graphics, so a mask drawn after a symbol in the file (one whose outline holds the symbol's
+  insertion point) is marked to be drawn over the symbols (`over = true`): it hides the symbol
+  on screen and in PDF, SVG and DXF export as in the drawing. A drawing with too many symbols
+  and masks to check them all is checked up to a limit, and a warning says the check stopped;
+  the masks not checked stay under the symbols. Masks inside blocks are not checked yet.
 
 - IMAGE (a picture placed in the drawing) becomes a page picture over its rectangle, when its
   image definition's file is a PNG or JPEG next to the drawing: at the relative path the
