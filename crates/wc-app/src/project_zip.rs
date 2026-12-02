@@ -450,28 +450,39 @@ mod tests {
         assert_eq!(rd.count(), 2, "only the source and the zip are left");
     }
 
-    /// How many times a run that is not cancelled asks `stop`.
-    fn questions(run: impl FnOnce(Stop)) -> usize {
-        let asked = std::cell::Cell::new(0);
-        run(&|| {
-            asked.set(asked.get() + 1);
-            false
-        });
-        asked.get()
+    /// The entries Archive project walks in `dir`, one `stop` question each: everything in it
+    /// but what lies in its history and export folders.
+    fn walked(dir: &Path) -> usize {
+        let mut n = 0;
+        let mut todo = vec![(dir.to_path_buf(), true)];
+        while let Some((here, top)) = todo.pop() {
+            let Ok(rd) = fs::read_dir(&here) else { unreachable!() };
+            for entry in rd.flatten() {
+                n += 1;
+                let name = entry.file_name();
+                let skipped = top && SKIPPED_DIRS.iter().any(|s| name == *s);
+                if entry.file_type().is_ok_and(|k| k.is_dir()) && !skipped {
+                    todo.push((entry.path(), false));
+                }
+            }
+        }
+        n
     }
 
     /// Cancel pressed while the last entry is copied (#2108): the archive still says so and
-    /// leaves the old zip at the target, and the unpacking still removes its folder.
+    /// leaves the old zip at the target, and the unpacking still removes its folder. The stop
+    /// answers true only after every entry was asked about, so only the check after the
+    /// last entry can see it.
     #[test]
     fn a_cancel_during_the_last_entry_is_not_lost() {
         let Ok(t) = tempfile::tempdir() else { unreachable!() };
         let dir = t.path().join("src").join("Plant");
         project(&dir);
         let out = t.path().join("out");
+        assert!(fs::create_dir_all(&out).is_ok());
         let zip = out.join("Plant.zip");
-        let n = questions(|stop| assert!(archive(&dir, &zip, stop).is_ok()));
         assert!(fs::write(&zip, "old").is_ok());
-        let stop = stop_after(n - 1);
+        let stop = stop_after(walked(&dir));
         assert_eq!(archive(&dir, &zip, &stop).err().as_deref(), Some(CANCELLED));
         assert_eq!(fs::read_to_string(&zip).ok().as_deref(), Some("old"));
         let Ok(rd) = fs::read_dir(&out) else { unreachable!() };
@@ -479,13 +490,7 @@ mod tests {
 
         let packed = t.path().join("Packed.zip");
         assert!(archive(&dir, &packed, &|| false).is_ok());
-        let n = questions(|stop| {
-            let Ok(into) = unarchive(&packed, stop) else {
-                unreachable!("it unpacks")
-            };
-            assert!(fs::remove_dir_all(into).is_ok());
-        });
-        let stop = stop_after(n - 1);
+        let stop = stop_after(names(&packed).len());
         assert_eq!(unarchive(&packed, &stop).err().as_deref(), Some(CANCELLED));
         assert!(!t.path().join("Packed").exists(), "the folder it was writing is gone");
     }

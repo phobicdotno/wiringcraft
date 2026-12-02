@@ -14424,7 +14424,10 @@ mod nudge_tests {
         let Some(flag) = app.zipping.as_ref().map(|z| z.cancel.clone()) else {
             unreachable!("it runs")
         };
-        app.zipping = Some(Zipping::start_with(work, Some(dir), flag));
+        let job = Zipping::start_with(work, Some(dir), flag.clone());
+        // The running job holds the flag its worker asks, so Cancel on it reaches the worker.
+        assert!(std::sync::Arc::ptr_eq(&job.cancel, &flag));
+        app.zipping = Some(job);
         let Some(z) = app.zipping.as_ref() else { unreachable!() };
         let done = z.done.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         let ZipDone::Archived(r) = &done else {
