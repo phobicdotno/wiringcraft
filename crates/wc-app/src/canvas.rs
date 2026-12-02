@@ -526,8 +526,74 @@ fn convex(pts: &[Pos2]) -> bool {
 /// How many corner tests [`triangulate`] may spend on one outline. Ear tests look only at the
 /// corners in the grid cells under the ear, so ordinary fills of tens of thousands of points
 /// stay far below this; only a pathological outline (every corner piled into a few cells) runs
-/// out, and is then drawn as its outline instead of freezing the editor on its first paint.
+/// out, and is then covered by [`coarse_fill`] instead of freezing the editor on its first paint.
 const TRIANGULATE_BUDGET: usize = 20_000_000;
+
+/// How many edge tests [`coarse_fill`] may spend on one outline (edges times rows): the rows
+/// are fewer for an outline with more points, between [`COARSE_ROWS`] bounds.
+const COARSE_BUDGET: usize = 20_000_000;
+
+/// The fewest and most rows [`coarse_fill`] cuts an outline's box into.
+const COARSE_ROWS: (usize, usize) = (16, 512);
+
+/// The columns [`coarse_fill`] cuts an outline's box into.
+const COARSE_COLUMNS: usize = 512;
+
+/// Rectangles (`[x0, y0, x1, y1]`) covering the inside of the outline `pts` (even-odd), at the
+/// resolution of a grid over its box: the fill of an outline too costly to cut into triangles.
+/// A grid cell an edge passes through counts as inside, so the rectangles cover the outline
+/// rather than fall short of it; the cost is bounded by [`COARSE_BUDGET`].
+fn coarse_fill(pts: &[Pos2]) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    let Some(&first) = pts.first() else { return out };
+    let (mut lo, mut hi) = (first, first);
+    for q in pts {
+        lo = lo.min(*q);
+        hi = hi.max(*q);
+    }
+    if !(hi.x > lo.x && hi.y > lo.y) {
+        return out;
+    }
+    let rows = (COARSE_BUDGET / pts.len()).clamp(COARSE_ROWS.0, COARSE_ROWS.1);
+    let cols = COARSE_COLUMNS;
+    let (row_h, col_w) = ((hi.y - lo.y) / rows as f32, (hi.x - lo.x) / cols as f32);
+    // Crossings per column on one row, then whether each column is inside.
+    let mut crossings = vec![0u32; cols];
+    for r in 0..rows {
+        crossings.iter_mut().for_each(|c| *c = 0);
+        let y = lo.y + (r as f32 + 0.5) * row_h;
+        for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+            // Half-open in y, so a corner on the row counts once.
+            if (a.y <= y) == (b.y <= y) {
+                continue;
+            }
+            let x = a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x);
+            let col = (((x - lo.x) / col_w).max(0.0) as usize).min(cols - 1);
+            if let Some(c) = crossings.get_mut(col) {
+                *c += 1;
+            }
+        }
+        let (y0, y1) = (lo.y + r as f32 * row_h, lo.y + (r + 1) as f32 * row_h);
+        let mut inside = false;
+        let mut run: Option<usize> = None;
+        for (c, &n) in crossings.iter().enumerate() {
+            let covered = inside || n > 0;
+            inside ^= n % 2 == 1;
+            match (covered, run) {
+                (true, None) => run = Some(c),
+                (false, Some(start)) => {
+                    out.push([lo.x + start as f32 * col_w, y0, lo.x + c as f32 * col_w, y1]);
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = run {
+            out.push([lo.x + start as f32 * col_w, y0, hi.x, y1]);
+        }
+    }
+    out
+}
 
 /// Triangles (vertex indexes) covering a simple polygon, by ear clipping. A polygon with a hole
 /// cut in along a bridge (its two sides on top of each other) comes out right too. `None` when
@@ -555,7 +621,7 @@ fn triangulate(pts: &[Pos2]) -> Option<Vec<[u32; 3]>> {
     let mut next: Vec<usize> = (0..n).map(|i| (i + 1) % n).collect();
     let mut alive = vec![true; n];
     // Every index below comes from the ring, so it is in range; an index that is not (a bug)
-    // gives `None`, and the shape is drawn as its outline rather than panicking.
+    // gives `None`, and the shape is covered coarsely rather than panicking.
     let pt = |i: usize| pts.get(i).copied();
     let link = |v: &[usize], i: usize| v.get(i).copied();
     let set = |v: &mut [usize], i: usize, to: usize| v.get_mut(i).map(|x| *x = to);
@@ -695,8 +761,15 @@ impl std::hash::Hash for FillKey<'_> {
 #[derive(Default)]
 struct Triangulator;
 
-/// The triangles of one fill, or `None` when it is too large to cut up (drawn as its outline).
-type FillTriangles = Option<std::sync::Arc<[[u32; 3]]>>;
+/// How one fill is drawn.
+#[derive(Clone)]
+enum FillTriangles {
+    /// Triangles (vertex indexes into the outline).
+    Cut(std::sync::Arc<[[u32; 3]]>),
+    /// Too costly to cut up: rectangles from [`coarse_fill`], in millimetres from the
+    /// outline's first point.
+    Coarse(std::sync::Arc<[[f32; 4]]>),
+}
 
 impl egui::util::cache::ComputerMut<FillKey<'_>, FillTriangles> for Triangulator {
     fn compute(&mut self, key: FillKey<'_>) -> FillTriangles {
@@ -711,12 +784,15 @@ impl egui::util::cache::ComputerMut<FillKey<'_>, FillTriangles> for Triangulator
             .iter()
             .map(|q| Pos2::new((q.x - o.x) as f32, (q.y - o.y) as f32))
             .collect();
-        triangulate(&pts).map(Into::into)
+        match triangulate(&pts) {
+            Some(tris) => FillTriangles::Cut(tris.into()),
+            None => FillTriangles::Coarse(coarse_fill(&pts).into()),
+        }
     }
 }
 
 /// Triangles of the filled polylines painted last frame, so a large fill is not cut up again on
-/// every frame (nor a too large one tried again). Shapes not painted in a frame drop out.
+/// every frame (nor a too large one tried again and covered again). Shapes not painted in a frame drop out.
 type TriCache = egui::util::cache::FrameCache<FillTriangles, Triangulator>;
 
 #[cfg(test)]
@@ -725,10 +801,11 @@ thread_local! {
     static TRIANGULATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Fill the outline `points` (`pts` on screen) with `colour`, without an outline. A shape with
-/// too many points to cut into triangles without stalling the editor shows its outline in
-/// `fallback` instead.
-fn fill_outline(p: &egui::Painter, points: &[Point], pts: Vec<Pos2>, colour: Color32, fallback: Stroke) {
+/// Fill the outline `points` (`pts` on screen, at `zoom` pixels per millimetre) with `colour`,
+/// without an outline. A shape too costly to cut into triangles without stalling the editor is
+/// covered by the rectangles of [`coarse_fill`] instead, a little past its edge where the grid
+/// is coarse, so a mask still hides what lies under it.
+fn fill_outline(p: &egui::Painter, points: &[Point], pts: Vec<Pos2>, colour: Color32, zoom: f32) {
     if convex(&pts) {
         p.add(EShape::convex_polygon(pts, colour, Stroke::NONE));
         return;
@@ -737,18 +814,25 @@ fn fill_outline(p: &egui::Painter, points: &[Point], pts: Vec<Pos2>, colour: Col
     let tris = p
         .ctx()
         .memory_mut(|m| m.caches.cache::<TriCache>().get(FillKey(points)));
-    if let Some(tris) = tris {
-        let mut mesh = egui::Mesh::default();
-        for p in &pts {
-            mesh.colored_vertex(*p, colour);
+    let mut mesh = egui::Mesh::default();
+    match tris {
+        FillTriangles::Cut(tris) => {
+            for p in &pts {
+                mesh.colored_vertex(*p, colour);
+            }
+            for &[a, b, c] in tris.iter() {
+                mesh.add_triangle(a, b, c);
+            }
         }
-        for &[a, b, c] in tris.iter() {
-            mesh.add_triangle(a, b, c);
+        FillTriangles::Coarse(rects) => {
+            let Some(&o) = pts.first() else { return };
+            for &[x0, y0, x1, y1] in rects.iter() {
+                let rect = Rect::from_two_pos(o + Vec2::new(x0, y0) * zoom, o + Vec2::new(x1, y1) * zoom);
+                mesh.add_colored_rect(rect, colour);
+            }
         }
-        p.add(EShape::mesh(mesh));
-    } else {
-        p.add(EShape::closed_line(pts, fallback));
     }
+    p.add(EShape::mesh(mesh));
 }
 
 /// A picture graphic: its file stretched over its rectangle, or, when the file cannot be shown,
@@ -796,14 +880,14 @@ pub(crate) fn paint_shape(p: &egui::Painter, xf: &Xf, s: &Shape, stroke: Stroke)
         Shape::Mask { points } => {
             let pts: Vec<Pos2> = points.iter().map(|q| xf.s(*q)).collect();
             let paper = theme::Theme::of(p.ctx()).paper;
-            fill_outline(p, points, pts, paper, Stroke::new(stroke.width, paper));
+            fill_outline(p, points, pts, paper, xf.zoom);
         }
         Shape::Polyline { points, closed, filled } => {
             let pts: Vec<Pos2> = points.iter().map(|q| xf.s(*q)).collect();
             // A filled shape is drawn without its outline: the cut that carries a hole would
             // show as a line.
             if *filled {
-                fill_outline(p, points, pts, stroke.color, stroke);
+                fill_outline(p, points, pts, stroke.color, xf.zoom);
             } else if *closed {
                 p.add(EShape::closed_line(pts, stroke));
             } else {
@@ -4953,46 +5037,77 @@ mod tests {
     }
 
     #[test]
-    fn a_fill_too_costly_to_cut_up_is_drawn_as_its_outline_without_stalling() {
+    fn a_fill_too_costly_to_cut_up_is_covered_coarsely_without_stalling() {
         // Every inward corner piled up next to the centre, under the box of every ear: each
         // ear test has to look at all of them, so this runs out of budget.
-        let shape = Shape::Polyline {
-            points: star_to(100_000, 0.001),
+        let points = star_to(100_000, 0.001);
+        let fill = Shape::Polyline {
+            points: points.clone(),
             closed: true,
             filled: true,
         };
+        let mask = Shape::Mask { points };
         let ctx = egui::Context::default();
         let xf = Xf {
             origin: Pos2::new(200.0, 200.0),
             zoom: 1.0,
         };
-        let paint = || {
+        let colour = Color32::from_rgb(10, 20, 30);
+        // Whether `at` is covered by a mesh of the expected colour, and no outline is drawn.
+        let paint = |shape: &Shape, at: Pos2| {
             let out = ctx.run(egui::RawInput::default(), |ctx| {
                 let p = ctx.layer_painter(egui::LayerId::background());
-                paint_shape(&p, &xf, &shape, Stroke::new(1.0_f32, Color32::BLACK));
+                paint_shape(&p, &xf, shape, Stroke::new(1.0_f32, colour));
             });
-            out.shapes
-                .iter()
-                .any(|c| matches!(&c.shape, EShape::Path(path) if path.closed && path.points.len() == 100_000))
+            let want = match shape {
+                Shape::Mask { .. } => crate::theme::Theme::of(&ctx).paper,
+                _ => colour,
+            };
+            assert!(
+                !out.shapes.iter().any(|c| matches!(&c.shape, EShape::Path(_))),
+                "no outline in place of the fill"
+            );
+            out.shapes.iter().any(|c| match &c.shape {
+                EShape::Mesh(m) => m.indices.chunks_exact(3).any(|t| {
+                    let v = |i: u32| m.vertices.get(i as usize).map(|v| (v.pos, v.color));
+                    let (Some((a, ca)), Some((b, _)), Some((c, _))) = (v(t[0]), v(t[1]), v(t[2])) else {
+                        return false;
+                    };
+                    ca == want && Rect::from_two_pos(a.min(b).min(c), a.max(b).max(c)).contains(at)
+                }),
+                _ => false,
+            })
         };
         let runs = || TRIANGULATIONS.with(|n| n.get());
         let start = runs();
         let started = std::time::Instant::now();
-        assert!(paint(), "the outline is painted");
-        // Unbounded, this takes minutes; the budget keeps it to a fraction of that even in a
+        // Points well inside the star (its spikes fill the disc of radius 100 mm).
+        let inside = [
+            Pos2::new(250.0, 200.0),
+            Pos2::new(200.0, 140.0),
+            Pos2::new(130.0, 230.0),
+        ];
+        for at in inside {
+            assert!(paint(&fill, at), "{at:?} is covered");
+        }
+        // Unbounded, this takes minutes; the budgets keep it to a fraction of that even in a
         // debug build.
         assert!(
             started.elapsed() < std::time::Duration::from_secs(20),
             "{:?}",
             started.elapsed()
         );
-        assert!(paint(), "the outline is painted on the next frame too");
-        assert!(paint());
         assert_eq!(
             runs() - start,
             1,
             "a fill too costly to cut up is not tried again every frame"
         );
+        // A mask with that outline hides what is under it: paper colour over its inside, and
+        // nothing beyond its box.
+        for at in inside {
+            assert!(paint(&mask, at), "{at:?} is hidden by the mask");
+        }
+        assert!(!paint(&mask, Pos2::new(305.0, 200.0)), "outside the mask's box");
     }
 
     #[test]
@@ -5009,7 +5124,7 @@ mod tests {
         .iter()
         .map(|(x, y)| Point::new(*x, *y))
         .collect();
-        let Some(tris) = egui::util::cache::ComputerMut::compute(&mut Triangulator, FillKey(&pts)) else {
+        let FillTriangles::Cut(tris) = egui::util::cache::ComputerMut::compute(&mut Triangulator, FillKey(&pts)) else {
             unreachable!("a small outline is cut up")
         };
         let at = |i: u32| {
