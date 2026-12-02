@@ -56,6 +56,16 @@ From the `ENTITIES` and `BLOCKS` sections:
   many symbols and masks to check them all is checked up to a limit, and a warning says the
   check stopped. Masks inside blocks are not checked yet.
 
+- IMAGE (a picture placed in the drawing) becomes a page picture over its rectangle, when its
+  image definition's file is a PNG or JPEG next to the drawing: at the relative path the
+  drawing names, or by file name alone (a path elsewhere on the computer is never followed).
+  The file is copied into the project's `pictures` folder. A picture at an angle is placed
+  upright over its bounds, and said. A file that is not there, or not a PNG or JPEG, leaves the
+  picture out with a warning naming it
+  (`1 IMAGE picture not drawn: the file is not next to the drawing (C:\scans\logo.bmp)`).
+  Pictures in a DXF inside a zip archive, and IMAGE in WiringCraft's own DWG reader, are not
+  placed yet.
+
 A binary DXF is refused (`save as ASCII DXF`).
 
 ### What it leaves out
@@ -63,7 +73,7 @@ A binary DXF is refused (`save as ASCII DXF`).
 - Layers, colours, line types and line widths: everything is drawn in the page's own style. A
   layer that is turned off or frozen in the CAD program is drawn too.
 - Paper space and model space are not told apart.
-- Any other entity kind (3DFACE, IMAGE, REGION, ...). The import warns once per kind:
+- Any other entity kind (3DFACE, REGION, ...), and an IMAGE whose image definition is not in the file. The import warns once per kind:
   `warning: 1 3DFACE entity not read`.
 - Invisible attributes, and attribute templates (ATTDEF) of a block.
 - A block reference whose block is not in the file, such as an external reference
@@ -86,7 +96,7 @@ library size.
 ```
 $ wiringcraft-cli import page-dxf plan.dxf --page p2
 warning: 1 3DFACE entity not read
-warning: 1 IMAGE entity not read
+warning: 1 IMAGE picture not drawn: the file is not next to the drawing (scan.png)
 imported 5 shapes and 1 symbols onto page p2
 ```
 
