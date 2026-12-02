@@ -138,7 +138,8 @@ pub fn strong(size: f32) -> FontId {
     FontId::new(size, strong_family())
 }
 
-/// Install Inter (bundled, SIL Open Font License) as the interface font.
+/// Install Inter (bundled, SIL Open Font License) as the interface font, with the system's CJK
+/// fonts ([`wc_core::font::cjk_font_at`]) as fallbacks.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -154,6 +155,33 @@ pub fn install_fonts(ctx: &egui::Context) {
     );
     if let Some(list) = fonts.families.get_mut(&FontFamily::Proportional) {
         list.insert(0, "inter".into());
+    }
+    // Chinese, Japanese and Korean from the font the PDF prints them with, when the computer has
+    // one, so the editor shows them as the export does instead of empty boxes.
+    // Fonts are taken in order until Chinese, Japanese and Korean each have one, so a font made
+    // for one of them does not leave the others as boxes, and no more are read than needed.
+    let mut missing = vec!['\u{4e2d}', '\u{3042}', '\u{ac00}'];
+    for i in 0..wc_core::font::cjk_font_count() {
+        if missing.is_empty() {
+            break;
+        }
+        let Some(cjk) = wc_core::font::cjk_font_at(i) else {
+            continue;
+        };
+        let before = missing.len();
+        missing.retain(|&c| !wc_core::font::cjk_font_has(i, c));
+        if missing.len() == before {
+            continue;
+        }
+        let key = format!("cjk-{i}");
+        fonts
+            .font_data
+            .insert(key.clone(), Arc::new(FontData::from_static(&cjk.data)));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push(key.clone());
+            }
+        }
     }
     let mut strong = vec!["inter-semibold".to_string()];
     strong.extend(
