@@ -12136,7 +12136,14 @@ mod nudge_tests {
             base: String::new(),
             error: None,
         });
-        click_button(&mut app, &ctx, "Pick a template…");
+        // Windows CI twice found the list closed after one click (the cause is not known; the
+        // same frames open it on Linux and macOS), so click again while it is closed.
+        for _ in 0..3 {
+            click_button(&mut app, &ctx, "Pick a template…");
+            if ctx.memory(|m| m.any_popup_open()) {
+                break;
+            }
+        }
         // Let the list's popup settle for a few frames before the click. Windows CI once found
         // no "Standard" in it after the two frames `click_button` waits, so say what was
         // painted if it is missing.
