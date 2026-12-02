@@ -835,6 +835,24 @@ thread_local! {
     pub(crate) static SAVES_BEFORE_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
+/// Read back a macro file just written, for its undo step.
+fn read_back_macro(path: &Path) -> std::io::Result<String> {
+    #[cfg(test)]
+    if READ_BACK_FINDS_A_FOLDER.with(|f| f.replace(false)) {
+        // Something put a folder where the file was: it cannot be read, written or removed
+        // as a file.
+        std::fs::remove_file(path)?;
+        std::fs::create_dir(path)?;
+    }
+    std::fs::read_to_string(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the next macro read back finds a folder in the file's place.
+    static READ_BACK_FINDS_A_FOLDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Removes a copy made for a picture that was not placed and returns the reason it was not
 /// placed, adding the copy's path and why when the copy could not be removed.
 fn discard_copy(copy: &Path, why_not_placed: String) -> String {
@@ -5288,7 +5306,7 @@ impl Open {
         };
         let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
         self.written_on_purpose(&to);
-        let after = match std::fs::read_to_string(&to) {
+        let after = match read_back_macro(&to) {
             Ok(text) => text,
             Err(e) => {
                 let why = format!("{}: {e}", to.display());
@@ -5362,7 +5380,7 @@ impl Open {
         let to = Self::free_macro_path(&self.dir, id)?;
         let to = wc_core::macros::write_macro_file(&to, &m).map_err(|e| e.to_string())?;
         self.written_on_purpose(&to);
-        let after = match std::fs::read_to_string(&to) {
+        let after = match read_back_macro(&to) {
             Ok(text) => text,
             Err(e) => return Err(self.take_back_macro_write(&to, None, format!("{}: {e}", to.display()))),
         };
@@ -8271,6 +8289,27 @@ pub(crate) mod tests {
         o.unwritten_files.remove(&rel);
         o.unwritten_found.remove(&rel);
         std::fs::remove_dir(&stuck).unwrap();
+        // The same through Copy to project in a saved project: the copy cannot be read back
+        // nor taken away, so its removal is owed to the next save and the project is unsaved.
+        let lib = tmp.path().join("lib2").join(wc_core::macros::MACROS_DIR);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::copy(&path, lib.join("lamp.json")).unwrap();
+        o.save().unwrap();
+        assert!(!o.dirty);
+        READ_BACK_FINDS_A_FOLDER.with(|f| f.set(true));
+        let e = o.copy_macro_to_project(&lib.join("lamp.json")).unwrap_err();
+        assert!(e.contains("the next save puts it back"), "{e}");
+        let copied = o.dir.join(wc_core::macros::MACROS_DIR).join("lamp.json");
+        let rel_copy = copied.strip_prefix(&o.dir).unwrap().to_path_buf();
+        assert_eq!(
+            o.unwritten_files.get(&rel_copy),
+            Some(&None),
+            "the copy is owed a removal"
+        );
+        assert!(o.dirty);
+        o.unwritten_files.remove(&rel_copy);
+        o.unwritten_found.remove(&rel_copy);
+        std::fs::remove_dir(&copied).unwrap();
         // When it can be taken back, only the reason is told and nothing is kept.
         std::fs::write(&stuck, "later").unwrap();
         assert_eq!(o.take_back_macro_write(&stuck, Some("earlier"), "x".into()), "x");
