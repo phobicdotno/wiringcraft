@@ -6003,11 +6003,7 @@ fn svg_draws_placed_pictures_in_their_place_and_dxf_says_it_leaves_them_out() {
     let Some(layer) = svg[..at].rfind("<g ") else {
         unreachable!("in a group");
     };
-    assert!(
-        svg[layer..at].contains("id=\"drawings\""),
-        "{}",
-        &svg[layer..at]
-    );
+    assert!(svg[layer..at].contains("id=\"drawings\""), "{}", &svg[layer..at]);
     // DXF has no pictures: it says so for each page, and leaves the drawing as it is.
     let (_, report) = vector::page_lines(&project, &BTreeMap::new(), &opts);
     assert!(
