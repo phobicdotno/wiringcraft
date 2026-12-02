@@ -1143,12 +1143,13 @@ fn covers_a_placed_symbol(e: &Entity, placed: &[(f64, f64)], work: &mut usize) -
 }
 
 /// Whether an entity other than a WIPEOUT hides what is drawn under it: a fill (SOLID, TRACE,
-/// HATCH), a picture (IMAGE), or an INSERT of a block holding one or a WIPEOUT. Each block is
+/// HATCH), a picture (IMAGE), or an INSERT or DIMENSION of a block holding one or a WIPEOUT. Each block is
 /// looked into once (`seen`); a block nested too deep, or within itself, is taken to hide (#2101).
 fn hides_under(d: &Drawing, e: &Entity, depth: usize, seen: &mut BTreeMap<String, bool>) -> bool {
     match e.kind.as_str() {
         "SOLID" | "TRACE" | "HATCH" | "IMAGE" => true,
-        "INSERT" => {
+        // A dimension is drawn by its block too (its arrow heads are often SOLIDs).
+        "INSERT" | "DIMENSION" => {
             let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
                 return false;
             };
@@ -3688,6 +3689,12 @@ mod tests {
         let a_fill_b = page(&dxf(&format!("{insert}{over}{solid}{b_aside}"), ""), 1.0, &known)?;
         assert_eq!(masks(&a_fill_b), [false], "{a_fill_b:?}");
         assert_eq!(said(&a_fill_b).len(), 1, "{:?}", a_fill_b.warnings);
+        // The same with the fill inside a dimension's block.
+        let dim = "0\nDIMENSION\n2\n*D1\n10\n0\n20\n0\n";
+        let d1 = format!("0\nBLOCK\n2\n*D1\n10\n0\n20\n0\n{solid}0\nENDBLK\n");
+        let a_dim_b = page(&dxf(&format!("{insert}{over}{dim}{b_aside}"), &d1), 1.0, &known)?;
+        assert_eq!(masks(&a_dim_b), [false], "{a_dim_b:?}");
+        assert_eq!(said(&a_dim_b).len(), 1, "{:?}", a_dim_b.warnings);
         // A fill and a line after the mask with no symbol after them keep the mask over.
         let a_fill = page(&dxf(&format!("{b_aside}{insert}{over}{solid}{line}"), ""), 1.0, &known)?;
         assert_eq!(masks(&a_fill), [true], "{a_fill:?}");
