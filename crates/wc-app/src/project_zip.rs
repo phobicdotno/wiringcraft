@@ -28,6 +28,12 @@ const SKIPPED_FILES: &[&str] = &[".wiringcraft.lock"];
 /// this, Unarchive stops and removes what it wrote.
 const MAX_UNPACKED: u64 = 8 << 30;
 
+/// Why an archive or unpacking stopped when Cancel was pressed (#2108).
+pub const CANCELLED: &str = "it was cancelled.";
+
+/// Asked between the entries of an archive or unpacking: true stops it, as Cancel does.
+pub type Stop<'a> = &'a dyn Fn() -> bool;
+
 /// What Archive project wrote.
 #[derive(Debug)]
 pub struct Archived {
@@ -39,8 +45,9 @@ pub struct Archived {
 
 /// Write the project in `dir` to the zip file `to`, replacing it. The zip is written next to
 /// `to` and renamed into place once complete, so a failure leaves any file already there as it
-/// was. `to` may lie in the project: it is never put into itself.
-pub fn archive(dir: &Path, to: &Path) -> Result<Archived, String> {
+/// was. `to` may lie in the project: it is never put into itself. Once `stop` answers true it
+/// ends with [`CANCELLED`], leaving no temporary file and any zip already at `to` as it was.
+pub fn archive(dir: &Path, to: &Path, stop: Stop) -> Result<Archived, String> {
     let dir = fs::canonicalize(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
     if !dir.join(PROJECT_FILE).is_file() {
         return Err(format!("{} holds no project ({PROJECT_FILE})", dir.display()));
@@ -61,7 +68,7 @@ pub fn archive(dir: &Path, to: &Path) -> Result<Archived, String> {
     };
     let target = parent.join(file_name);
     let (tmp, file) = temp_file(&parent, file_name)?;
-    let written = write_zip(&dir, &name, file, &[&target, &tmp]);
+    let written = write_zip(&dir, &name, file, &[&target, &tmp], stop);
     let done = written.and_then(|a| {
         fs::rename(&tmp, &target)
             .map(|()| a)
@@ -91,8 +98,8 @@ fn temp_file(parent: &Path, name: &std::ffi::OsStr) -> Result<(PathBuf, fs::File
 }
 
 /// Put the project in `dir` into `file` as a zip, under the folder `name`, leaving out the
-/// files at `skip` (the archive itself when it lies in the project).
-fn write_zip(dir: &Path, name: &str, file: fs::File, skip: &[&Path]) -> Result<Archived, String> {
+/// files at `skip` (the archive itself when it lies in the project), until `stop` says so.
+fn write_zip(dir: &Path, name: &str, file: fs::File, skip: &[&Path], stop: Stop) -> Result<Archived, String> {
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
@@ -109,6 +116,9 @@ fn write_zip(dir: &Path, name: &str, file: fs::File, skip: &[&Path]) -> Result<A
             .map_err(|e| format!("{} cannot be read: {e}", here.display()))?;
         entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
+            if stop() {
+                return Err(CANCELLED.into());
+            }
             let file_name = entry.file_name();
             let path = rel.join(&file_name);
             let top = rel.as_os_str().is_empty();
@@ -168,13 +178,14 @@ fn zip_name(project: &str, rel: &Path) -> String {
 /// Unpack the project zip `file` into a new folder next to it, named after it (`Plant.zip`
 /// gives `Plant`, then `Plant-2`... when that is taken), and return that folder. The zip holds
 /// one project: its `project.toml` at the top or in its one top folder, as Archive project
-/// writes it. On any failure the folder made is removed again.
-pub fn unarchive(file: &Path) -> Result<PathBuf, String> {
-    unarchive_within(file, MAX_UNPACKED)
+/// writes it. On any failure, or once `stop` answers true ([`CANCELLED`]), the folder made is
+/// removed again.
+pub fn unarchive(file: &Path, stop: Stop) -> Result<PathBuf, String> {
+    unarchive_within(file, MAX_UNPACKED, stop)
 }
 
 /// [`unarchive`], refusing an archive that unpacks to more than `limit` bytes.
-fn unarchive_within(file: &Path, limit: u64) -> Result<PathBuf, String> {
+fn unarchive_within(file: &Path, limit: u64, stop: Stop) -> Result<PathBuf, String> {
     let reader = fs::File::open(file).map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(reader))
         .map_err(|e| format!("{} is not a zip file that can be read: {e}", file.display()))?;
@@ -185,7 +196,7 @@ fn unarchive_within(file: &Path, limit: u64) -> Result<PathBuf, String> {
         )
     })?;
     let into = crate::imports::make_project_dir(file)?;
-    match unpack(&mut zip, &prefix, &into, limit) {
+    match unpack(&mut zip, &prefix, &into, limit, stop) {
         Ok(()) => Ok(into),
         Err(e) => Err(match fs::remove_dir_all(&into) {
             Ok(()) => e,
@@ -231,9 +242,13 @@ fn unpack<R: Read + std::io::Seek>(
     prefix: &str,
     into: &Path,
     limit: u64,
+    stop: Stop,
 ) -> Result<(), String> {
     let mut left = limit;
     for i in 0..zip.len() {
+        if stop() {
+            return Err(CANCELLED.into());
+        }
         let mut entry = zip
             .by_index(i)
             .map_err(|e| format!("The archive cannot be read: {e}"))?;
@@ -320,7 +335,7 @@ mod tests {
         let dir = t.path().join("Plant");
         project(&dir);
         let zip = t.path().join("Plant.zip");
-        let Ok(a) = archive(&dir, &zip) else {
+        let Ok(a) = archive(&dir, &zip, &|| false) else {
             unreachable!("not archived")
         };
         assert_eq!(a.files, 3);
@@ -347,7 +362,7 @@ mod tests {
         project(&dir);
         let zip = dir.join("Plant.zip");
         assert!(fs::write(&zip, "old").is_ok());
-        assert!(archive(&dir, &zip).is_ok());
+        assert!(archive(&dir, &zip, &|| false).is_ok());
         assert!(!names(&zip).iter().any(|n| n.ends_with(".zip") || n.ends_with(".tmp")));
     }
 
@@ -355,7 +370,7 @@ mod tests {
     fn a_folder_without_a_project_is_not_archived() {
         let Ok(t) = tempfile::tempdir() else { unreachable!() };
         let zip = t.path().join("x.zip");
-        assert!(archive(t.path(), &zip).is_err());
+        assert!(archive(t.path(), &zip, &|| false).is_err());
         assert!(!zip.exists());
     }
 
@@ -365,8 +380,8 @@ mod tests {
         let dir = t.path().join("src").join("Plant");
         project(&dir);
         let zip = t.path().join("Plant.zip");
-        assert!(archive(&dir, &zip).is_ok());
-        let Ok(first) = unarchive(&zip) else {
+        assert!(archive(&dir, &zip, &|| false).is_ok());
+        let Ok(first) = unarchive(&zip, &|| false) else {
             unreachable!("not unarchived")
         };
         assert_eq!(first, t.path().join("Plant"));
@@ -380,10 +395,52 @@ mod tests {
         );
         assert!(!first.join("export").exists());
         // Again: the name is taken, so the next one.
-        let Ok(second) = unarchive(&zip) else {
+        let Ok(second) = unarchive(&zip, &|| false) else {
             unreachable!("not unarchived")
         };
         assert_eq!(second, t.path().join("Plant-2"));
+    }
+
+    /// A stop that answers true from its `n`th question on, as a Cancel pressed part way.
+    fn stop_after(n: usize) -> impl Fn() -> bool {
+        let asked = std::cell::Cell::new(0);
+        move || {
+            asked.set(asked.get() + 1);
+            asked.get() > n
+        }
+    }
+
+    /// Archive project cancelled part way (#2108) says so, leaves the zip already at the
+    /// target as it was and no temporary file next to it.
+    #[test]
+    fn a_cancelled_archive_leaves_the_old_zip_and_no_temporary_file() {
+        let Ok(t) = tempfile::tempdir() else { unreachable!() };
+        let dir = t.path().join("src").join("Plant");
+        project(&dir);
+        let out = t.path().join("out");
+        assert!(fs::create_dir_all(&out).is_ok());
+        let zip = out.join("Plant.zip");
+        assert!(fs::write(&zip, "old").is_ok());
+        let stop = stop_after(2);
+        assert_eq!(archive(&dir, &zip, &stop).err().as_deref(), Some(CANCELLED));
+        assert_eq!(fs::read_to_string(&zip).ok().as_deref(), Some("old"));
+        let Ok(rd) = fs::read_dir(&out) else { unreachable!() };
+        assert_eq!(rd.count(), 1, "only the old zip is left");
+    }
+
+    /// Unarchive cancelled part way (#2108) says so and removes the folder it was writing.
+    #[test]
+    fn a_cancelled_unarchive_removes_the_folder_it_was_writing() {
+        let Ok(t) = tempfile::tempdir() else { unreachable!() };
+        let dir = t.path().join("src").join("Plant");
+        project(&dir);
+        let zip = t.path().join("Plant.zip");
+        assert!(archive(&dir, &zip, &|| false).is_ok());
+        let stop = stop_after(3);
+        assert_eq!(unarchive(&zip, &stop).err().as_deref(), Some(CANCELLED));
+        assert!(!t.path().join("Plant").exists(), "the folder it was writing is gone");
+        let Ok(rd) = fs::read_dir(t.path()) else { unreachable!() };
+        assert_eq!(rd.count(), 2, "only the source and the zip are left");
     }
 
     fn write_zip_with(file: &Path, entries: &[(&str, &str)]) {
@@ -401,7 +458,7 @@ mod tests {
         let Ok(t) = tempfile::tempdir() else { unreachable!() };
         let zip = t.path().join("Flat.zip");
         write_zip_with(&zip, &[(PROJECT_FILE, "x"), ("pages/1.toml", "p")]);
-        let Ok(dir) = unarchive(&zip) else {
+        let Ok(dir) = unarchive(&zip, &|| false) else {
             unreachable!("not unarchived")
         };
         assert!(dir.join(PROJECT_FILE).is_file());
@@ -413,18 +470,18 @@ mod tests {
         let Ok(t) = tempfile::tempdir() else { unreachable!() };
         let none = t.path().join("None.zip");
         write_zip_with(&none, &[("readme.txt", "x")]);
-        assert!(unarchive(&none).is_err_and(|e| e.contains("no project.toml")));
+        assert!(unarchive(&none, &|| false).is_err_and(|e| e.contains("no project.toml")));
         assert!(!t.path().join("None").exists());
 
         let evil = t.path().join("Evil.zip");
         write_zip_with(&evil, &[(PROJECT_FILE, "x"), ("../escaped.txt", "x")]);
-        assert!(unarchive(&evil).is_err_and(|e| e.contains("outside the project folder")));
+        assert!(unarchive(&evil, &|| false).is_err_and(|e| e.contains("outside the project folder")));
         assert!(!t.path().join("Evil").exists());
         assert!(!t.path().join("escaped.txt").exists());
 
         let text = t.path().join("Text.zip");
         assert!(fs::write(&text, "not a zip").is_ok());
-        assert!(unarchive(&text).is_err());
+        assert!(unarchive(&text, &|| false).is_err());
         assert!(!t.path().join("Text").exists());
     }
 
@@ -449,12 +506,12 @@ mod tests {
         let Ok(t) = tempfile::tempdir() else { unreachable!() };
         let flat = t.path().join("Flat.zip");
         write_zip_with_link(&flat, &[("pages/1.toml", "p")], PROJECT_FILE);
-        assert!(unarchive(&flat).is_err_and(|e| e.contains("no project.toml")));
+        assert!(unarchive(&flat, &|| false).is_err_and(|e| e.contains("no project.toml")));
         assert!(!t.path().join("Flat").exists());
 
         let wrapped = t.path().join("Wrapped.zip");
         write_zip_with_link(&wrapped, &[("Plant/pages/1.toml", "p")], "Plant/project.toml");
-        assert!(unarchive(&wrapped).is_err_and(|e| e.contains("no project.toml")));
+        assert!(unarchive(&wrapped, &|| false).is_err_and(|e| e.contains("no project.toml")));
         assert!(!t.path().join("Wrapped").exists());
     }
 
@@ -469,13 +526,13 @@ mod tests {
             &zip,
             &[(PROJECT_FILE, "x"), ("pages/1.toml", "abc"), ("pages/2.toml", "defg")],
         );
-        let Ok(dir) = unarchive_within(&zip, 8) else {
+        let Ok(dir) = unarchive_within(&zip, 8, &|| false) else {
             unreachable!("exactly the limit unpacks")
         };
         assert!(dir.join("pages/2.toml").is_file());
         assert!(fs::remove_dir_all(&dir).is_ok());
 
-        let err = unarchive_within(&zip, 7);
+        let err = unarchive_within(&zip, 7, &|| false);
         assert!(err.is_err_and(|e| e.contains("more than 7 bytes")));
         assert!(!t.path().join("Big").exists(), "the folder made is removed");
         assert_eq!(size_text(8 << 30), "8 GB");

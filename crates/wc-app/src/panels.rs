@@ -2235,18 +2235,27 @@ fn rotation_label(r: Rotation) -> &'static str {
     }
 }
 
+/// What was clicked in the status bar.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct StatusClicks {
+    /// The check while drawing's text: list its problems.
+    pub check: bool,
+    /// Cancel beside the running work (#2108).
+    pub cancel: bool,
+}
+
 /// The status bar. `live` is the check while drawing's text, whether a check is pending and
-/// whether the last one failed, or `None` when that is off; it returns true when that text was
-/// clicked. `busy` is work running on a worker thread (Archive project, Unarchive: #2093),
-/// shown first with a spinner, also with no project open.
+/// whether the last one failed, or `None` when that is off. `busy` is work running on a worker
+/// thread (Archive project, Unarchive: #2093) and whether it can still be cancelled, shown
+/// first with a spinner and a Cancel button (#2108), also with no project open.
 pub fn status_bar(
     ui: &mut egui::Ui,
     open: Option<&Open>,
     ed: &Editor,
     live: Option<(String, bool, bool)>,
-    busy: Option<&str>,
-) -> bool {
-    let mut show_check = false;
+    busy: Option<(&str, bool)>,
+) -> StatusClicks {
+    let mut clicks = StatusClicks::default();
     let t = Theme::of(ui.ctx());
     let sep = |ui: &mut egui::Ui| {
         let (r, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
@@ -2257,7 +2266,7 @@ pub fn status_bar(
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        if let Some(busy) = busy {
+        if let Some((busy, can_cancel)) = busy {
             ui.spinner();
             // A long archive path is cut short, so the rest of the bar keeps its room.
             let room = (ui.available_width() * 0.25).max(80.0);
@@ -2266,6 +2275,10 @@ pub fn status_bar(
                 ui.add(egui::Label::new(RichText::new(busy).color(t.accent)).truncate())
                     .on_hover_text(busy);
             });
+            let cancel = ui
+                .add_enabled(can_cancel, egui::Button::new("Cancel").small())
+                .on_hover_text("Stop it and remove what it wrote: an archive leaves the zip already there as it was");
+            clicks.cancel = cancel.clicked();
             sep(ui);
         }
         if open.is_none() {
@@ -2324,7 +2337,7 @@ pub fn status_bar(
                     let r = ui
                         .add(egui::Label::new(RichText::new(text).color(c)).sense(egui::Sense::click()))
                         .on_hover_text("Problems the check found after the last edit: click to list them");
-                    show_check = r.clicked();
+                    clicks.check = r.clicked();
                     if !o.branch.is_empty() {
                         sep(ui);
                     }
@@ -2356,7 +2369,7 @@ pub fn status_bar(
             });
         });
     });
-    show_check
+    clicks
 }
 
 /// A file the panel layout attaches to a device's part, picked once the panel is drawn (the
@@ -2857,7 +2870,7 @@ mod tests {
         crate::theme::install_fonts(&ctx);
         for open in [None, Some(&o)] {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0))),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
                 ..Default::default()
             };
             let mut used = None;
@@ -2865,7 +2878,7 @@ mod tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let room = ui.max_rect();
                     let r = ui
-                        .scope(|ui| status_bar(ui, open, &ed, None, Some(&busy)))
+                        .scope(|ui| status_bar(ui, open, &ed, None, Some((&busy, true))))
                         .response
                         .rect;
                     used = Some((r, room));
@@ -2887,6 +2900,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("|");
             assert!(shown.contains("Archiving the project"), "{shown}");
+            assert!(shown.contains("Cancel"), "Cancel is offered: {shown}");
             let other = if open.is_none() { "No project open" } else { "Saved" };
             assert!(shown.contains(other), "{shown}");
         }

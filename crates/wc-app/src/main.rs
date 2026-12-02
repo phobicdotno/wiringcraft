@@ -514,6 +514,8 @@ const IMPORT_RUNNING: &str = "An import is running; wait until it is done.";
 struct Zipping {
     work: ZipWork,
     done: std::sync::mpsc::Receiver<ZipDone>,
+    /// Set by Cancel in the status bar (#2108): the worker stops at its next entry.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a [`Zipping`] does, and what is done with its result.
@@ -548,16 +550,40 @@ impl Zipping {
     fn start(work: ZipWork, project: Option<PathBuf>) -> Zipping {
         let (tx, done) = std::sync::mpsc::channel();
         let job = work.clone();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancelled = cancel.clone();
         std::thread::spawn(move || {
+            let stop = || cancelled.load(std::sync::atomic::Ordering::Relaxed);
             let r = match (&job, project) {
-                (ZipWork::Archive { file, .. }, Some(dir)) => ZipDone::Archived(project_zip::archive(&dir, file)),
+                (ZipWork::Archive { file, .. }, Some(dir)) => {
+                    ZipDone::Archived(project_zip::archive(&dir, file, &stop))
+                }
                 (ZipWork::Archive { .. }, None) => ZipDone::Archived(Err("no project is open".into())),
-                (ZipWork::Unarchive { file, .. }, _) => ZipDone::Unarchived(project_zip::unarchive(file)),
+                (ZipWork::Unarchive { file, .. }, _) => ZipDone::Unarchived(project_zip::unarchive(file, &stop)),
             };
             // The window may be gone: nobody is left to tell.
             let _ = tx.send(r);
         });
-        Zipping { work, done }
+        Zipping { work, done, cancel }
+    }
+
+    /// Whether Cancel was pressed.
+    fn cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Cancel pressed: the worker stops at its next entry and removes what it wrote.
+    fn cancel(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What the status bar says while it runs, and whether Cancel is still offered.
+    fn status(&self) -> (String, bool) {
+        if self.cancelled() {
+            (format!("Cancelling: {}", self.work.running()), false)
+        } else {
+            (self.work.running(), true)
+        }
     }
 }
 
@@ -1913,6 +1939,14 @@ impl App {
     fn start_zip(&mut self, work: ZipWork, project: Option<PathBuf>) {
         applog::info(&format!("{:?} started", work));
         self.zipping = Some(Zipping::start(work, project));
+    }
+
+    /// Cancel in the status bar while Archive project or Unarchive runs (#2108).
+    fn cancel_zip(&mut self) {
+        if let Some(z) = self.zipping.as_ref() {
+            applog::info(&format!("{:?} cancelled", z.work));
+            z.cancel();
+        }
     }
 
     /// Archive project or Unarchive that runs: take its result in once the worker has ended,
@@ -8408,9 +8442,14 @@ impl eframe::App for App {
                         self.live.failed.is_some(),
                     )
                 });
-                let zipping = self.zipping.as_ref().map(|z| z.work.running());
-                if panels::status_bar(ui, self.open.as_ref(), &self.ed, live, zipping.as_deref()) {
+                let zipping = self.zipping.as_ref().map(Zipping::status);
+                let busy = zipping.as_ref().map(|(text, can)| (text.as_str(), *can));
+                let clicked = panels::status_bar(ui, self.open.as_ref(), &self.ed, live, busy);
+                if clicked.check {
                     self.show_live_check_list();
+                }
+                if clicked.cancel {
+                    self.cancel_zip();
                 }
             });
         self.show_hidden_editor();
@@ -14306,6 +14345,76 @@ mod nudge_tests {
         assert!(m.starts_with("Nothing was unarchived"), "{m}");
     }
 
+    /// Cancel in the status bar (#2108) tells the worker to stop and is not offered again;
+    /// the archive that then ends says it was cancelled, and Archive project works again.
+    #[test]
+    fn cancel_stops_a_running_archive() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let (tx, done) = std::sync::mpsc::channel();
+        let work = ZipWork::Archive {
+            file: tmp.path().join("Plant.zip"),
+            note: String::new(),
+            unsaved: false,
+        };
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
+        let Some((text, can)) = app.zipping.as_ref().map(Zipping::status) else {
+            unreachable!("it runs")
+        };
+        assert!(can && text.starts_with("Archiving"), "{text}");
+        app.cancel_zip();
+        let Some(z) = app.zipping.as_ref() else {
+            unreachable!("it runs until the worker ends")
+        };
+        assert!(z.cancelled());
+        let (text, can) = z.status();
+        assert!(!can && text.starts_with("Cancelling"), "{text}");
+        tx.send(ZipDone::Archived(Err(project_zip::CANCELLED.into()))).unwrap();
+        app.poll_zip(&ctx);
+        assert!(app.zipping.is_none());
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "The project was not archived: it was cancelled.");
+        app.ed.message.clear();
+        app.run(Action::ArchiveProject);
+        assert!(!app.ed.message.contains(ZIP_RUNNING), "{}", app.ed.message);
+    }
+
+    /// A real Unarchive cancelled before its worker reads the zip removes the folder it made
+    /// and says so (#2108).
+    #[test]
+    fn a_cancelled_unarchive_leaves_no_folder() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let zip = tmp.path().join("archives").join("Plant.zip");
+        project_zip::archive(&dir, &zip, &|| false).unwrap();
+        let work = ZipWork::Unarchive {
+            file: zip.clone(),
+            and_open: false,
+        };
+        let (tx, done) = std::sync::mpsc::channel();
+        let cancel: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let stop = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+        tx.send(ZipDone::Unarchived(project_zip::unarchive(&zip, &stop)))
+            .unwrap();
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: cancel.clone(),
+        });
+        app.poll_zip(&ctx);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "Nothing was unarchived: it was cancelled.");
+        assert!(!tmp.path().join("archives").join("Plant").exists());
+    }
+
     /// An archive that ends while a form is open leaves the form and its edits, telling on the
     /// status line, and says edits made while it ran are not in it. A fetched base project
     /// waits for it (#2093).
@@ -14319,7 +14428,11 @@ mod nudge_tests {
             note: String::new(),
             unsaved: false,
         };
-        app.zipping = Some(Zipping { work, done });
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
         assert!(
             app.open_project_busy(),
             "a fetched base project is not opened meanwhile"
@@ -14348,7 +14461,7 @@ mod nudge_tests {
         let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
         let dir = app.open.as_ref().unwrap().dir.clone();
         let zip = tmp.path().join("archives").join("Plant.zip");
-        project_zip::archive(&dir, &zip).unwrap();
+        project_zip::archive(&dir, &zip, &|| false).unwrap();
         app.open.as_mut().unwrap().dirty = false;
         app.unarchive(&zip, true);
         app.dialog = Some(Dialog::Commit("half typed".into(), false));
@@ -14384,7 +14497,11 @@ mod nudge_tests {
             unsaved: false,
         };
         assert!(work.running().contains("Plant.zip"), "{}", work.running());
-        app.zipping = Some(Zipping { work, done });
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
 
         for a in [
             Action::Save,
