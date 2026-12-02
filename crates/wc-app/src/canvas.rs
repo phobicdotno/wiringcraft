@@ -768,10 +768,14 @@ fn paint_picture(
         p.image(tex.id(), area, uv, Color32::WHITE);
     } else {
         p.rect_stroke(area, 0.0, Stroke::new(1.0_f32, faint), egui::StrokeKind::Inside);
+        let label = match open.picture_problems.get(file) {
+            Some(why) => format!("Picture {file} cannot be shown: {why}"),
+            None => format!("Picture {file} cannot be shown"),
+        };
         p.text(
             area.center(),
             Align2::CENTER_CENTER,
-            format!("Picture {file} cannot be shown"),
+            label,
             FontId::proportional(13.0),
             faint,
         );
