@@ -109,6 +109,13 @@ enum Dialog {
         /// Properties): OK saves it there, and nothing else.
         other: Option<Box<state::Open>>,
     },
+    /// The project manager's Preview: another project's pages, loaded from its folder and shown
+    /// read-only, one at a time, without opening it. Nothing in it is saved, and its editor
+    /// marks every page as held, so the canvas only selects, pans and zooms.
+    ProjectPreview {
+        other: Box<state::Open>,
+        ed: Box<Editor>,
+    },
     /// The cover page form: changes show on the page as they are typed; `since` is the undo
     /// mark from when it opened, so OK keeps them as one undo step and Cancel takes them back.
     Cover {
@@ -392,6 +399,7 @@ fn bound_to_project(d: &Dialog) -> bool {
             | Dialog::Message(_)
             | Dialog::Fetching(_)
             | Dialog::Report { .. }
+            | Dialog::ProjectPreview { .. }
     )
 }
 
@@ -514,6 +522,8 @@ const IMPORT_RUNNING: &str = "An import is running; wait until it is done.";
 struct Zipping {
     work: ZipWork,
     done: std::sync::mpsc::Receiver<ZipDone>,
+    /// Set by Cancel in the status bar (#2108): the worker stops at its next entry.
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What a [`Zipping`] does, and what is done with its result.
@@ -546,18 +556,50 @@ enum ZipDone {
 impl Zipping {
     /// Run `work` on a worker thread.
     fn start(work: ZipWork, project: Option<PathBuf>) -> Zipping {
+        Zipping::start_with(work, project, Default::default())
+    }
+
+    /// [`Zipping::start`] with the flag Cancel sets.
+    fn start_with(
+        work: ZipWork,
+        project: Option<PathBuf>,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Zipping {
         let (tx, done) = std::sync::mpsc::channel();
         let job = work.clone();
+        let cancelled = cancel.clone();
         std::thread::spawn(move || {
+            let stop = || cancelled.load(std::sync::atomic::Ordering::Relaxed);
             let r = match (&job, project) {
-                (ZipWork::Archive { file, .. }, Some(dir)) => ZipDone::Archived(project_zip::archive(&dir, file)),
+                (ZipWork::Archive { file, .. }, Some(dir)) => {
+                    ZipDone::Archived(project_zip::archive(&dir, file, &stop))
+                }
                 (ZipWork::Archive { .. }, None) => ZipDone::Archived(Err("no project is open".into())),
-                (ZipWork::Unarchive { file, .. }, _) => ZipDone::Unarchived(project_zip::unarchive(file)),
+                (ZipWork::Unarchive { file, .. }, _) => ZipDone::Unarchived(project_zip::unarchive(file, &stop)),
             };
             // The window may be gone: nobody is left to tell.
             let _ = tx.send(r);
         });
-        Zipping { work, done }
+        Zipping { work, done, cancel }
+    }
+
+    /// Whether Cancel was pressed.
+    fn cancelled(&self) -> bool {
+        self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Cancel pressed: the worker stops at its next entry and removes what it wrote.
+    fn cancel(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What the status bar says while it runs, and whether Cancel is still offered.
+    fn status(&self) -> (String, bool) {
+        if self.cancelled() {
+            (format!("Cancelling: {}", self.work.running()), false)
+        } else {
+            (self.work.running(), true)
+        }
     }
 }
 
@@ -1915,6 +1957,14 @@ impl App {
         self.zipping = Some(Zipping::start(work, project));
     }
 
+    /// Cancel in the status bar while Archive project or Unarchive runs (#2108).
+    fn cancel_zip(&mut self) {
+        if let Some(z) = self.zipping.as_ref() {
+            applog::info(&format!("{:?} cancelled", z.work));
+            z.cancel();
+        }
+    }
+
     /// Archive project or Unarchive that runs: take its result in once the worker has ended,
     /// else ask for the next frame to look again.
     fn poll_zip(&mut self, ctx: &egui::Context) {
@@ -2407,6 +2457,7 @@ impl App {
                     | Dialog::OpenPath(..)
                     | Dialog::Report { .. }
                     | Dialog::Fetching(_)
+                    | Dialog::ProjectPreview { .. }
             )
         })
     }
@@ -3790,6 +3841,7 @@ impl App {
             Dialog::SaveAsPath(..) => "Save project as",
             Dialog::NewProject { .. } => "New project",
             Dialog::ProjectProps { .. } => "Project properties",
+            Dialog::ProjectPreview { .. } => "Project preview",
             Dialog::PotentialSpecs { .. } => "Wire values by potential",
             Dialog::Cover { .. } => "Cover page",
             Dialog::Template { .. } => "Page template",
@@ -3835,7 +3887,11 @@ impl App {
         };
         let wide = matches!(
             dialog,
-            Dialog::Reports(_) | Dialog::ReportLayout { .. } | Dialog::Check(_) | Dialog::Translations(_)
+            Dialog::Reports(_)
+                | Dialog::ReportLayout { .. }
+                | Dialog::Check(_)
+                | Dialog::Translations(_)
+                | Dialog::ProjectPreview { .. }
         );
         let screen = ctx.screen_rect();
         // The symbol editor (its window shows after this one) owns an Escape that drops its
@@ -5571,6 +5627,11 @@ impl App {
                             keep = false;
                         }
                     });
+                }
+                Dialog::ProjectPreview { other, ed } => {
+                    if project_preview_ui(ui, other, ed, screen.height()) || escape {
+                        keep = false;
+                    }
                 }
                 Dialog::PageHistory(page, versions) => {
                     let t = theme::Theme::of(ui.ctx());
@@ -8413,9 +8474,14 @@ impl eframe::App for App {
                         self.live.failed.is_some(),
                     )
                 });
-                let zipping = self.zipping.as_ref().map(|z| z.work.running());
-                if panels::status_bar(ui, self.open.as_ref(), &self.ed, live, zipping.as_deref()) {
+                let zipping = self.zipping.as_ref().map(Zipping::status);
+                let busy = zipping.as_ref().map(|(text, can)| (text.as_str(), *can));
+                let clicked = panels::status_bar(ui, self.open.as_ref(), &self.ed, live, busy);
+                if clicked.check {
                     self.show_live_check_list();
+                }
+                if clicked.cancel {
+                    self.cancel_zip();
                 }
             });
         self.show_hidden_editor();
@@ -8745,6 +8811,7 @@ impl App {
             }
             project_manager::Outcome::Duplicate(d, name) => self.duplicate_project(&d, &name),
             project_manager::Outcome::Properties(d) => self.project_props_of(&d),
+            project_manager::Outcome::Preview(d) => self.preview_project(&d),
             project_manager::Outcome::Delete(d) => {
                 self.delete_project(&d, |p| trash::delete(p).map_err(|e| e.to_string()));
             }
@@ -8769,6 +8836,28 @@ impl App {
             Ok(other) => {
                 self.dialog = Some(project_props_dialog(&other).with_other(Some(Box::new(other))));
             }
+            Err(e) => {
+                if let Some(pm) = self.project_manager.as_mut() {
+                    pm.note = Some(format!("{} cannot be read: {e}", d.display()));
+                }
+            }
+        }
+    }
+
+    /// The project manager's Preview of the project in `d`: loaded from its folder as last
+    /// saved (also the open project's own), and shown read-only. The open project, the recent
+    /// list and the project's files are left as they are.
+    fn preview_project(&mut self, d: &Path) {
+        // A dialog with input not applied yet (Project properties with a name typed, say) is
+        // kept: the preview would drop it unasked.
+        if self.dialog_holds_work() {
+            if let Some(pm) = self.project_manager.as_mut() {
+                pm.note = Some("Preview: finish or close the open dialog first.".into());
+            }
+            return;
+        }
+        match state::Open::load(d) {
+            Ok(other) => self.dialog = Some(project_preview_dialog(other)),
             Err(e) => {
                 if let Some(pm) = self.project_manager.as_mut() {
                     pm.note = Some(format!("{} cannot be read: {e}", d.display()));
@@ -9861,6 +9950,90 @@ fn project_props_dialog(o: &state::Open) -> Dialog {
         loaded_rail_reserve: reserve_text(meta.rail_reserve),
         other: None,
     }
+}
+
+/// The Project preview of `other`: its first page, fitted, with every page held (read-only)
+/// and the Pan tool on, so a drag pans and nothing on the page can be changed.
+fn project_preview_dialog(other: state::Open) -> Dialog {
+    let mut ed = Editor::default();
+    ed.held_by = other
+        .project
+        .pages
+        .iter()
+        .map(|p| (p.id.clone(), "Preview".to_owned()))
+        .collect();
+    ed.view_tool = Some(canvas::ViewTool::Pan);
+    Dialog::ProjectPreview {
+        other: Box::new(other),
+        ed: Box::new(ed),
+    }
+}
+
+/// The Project preview's contents: the page shown with Previous / Next and a page list, then
+/// the page drawn as the canvas draws it, read-only. Returns whether Close was clicked.
+fn project_preview_ui(ui: &mut egui::Ui, other: &mut state::Open, ed: &mut Editor, screen_height: f32) -> bool {
+    let mut close = false;
+    let count = other.project.pages.len();
+    ui.label(RichText::new(format!("{} ({})", other.project.meta.name, other.dir.display())).strong());
+    if count == 0 {
+        ui.label("This project has no pages.");
+    } else {
+        let label = |i: usize| {
+            other
+                .project
+                .pages
+                .get(i)
+                .map(|p| {
+                    format!("Page {} of {count}: {} {}", i + 1, p.number, p.title)
+                        .trim_end()
+                        .to_owned()
+                })
+                .unwrap_or_default()
+        };
+        let mut page = ed.page.min(count - 1);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(page > 0, egui::Button::new("◀ Previous"))
+                .on_hover_text("Show the page before this one")
+                .clicked()
+            {
+                page -= 1;
+            }
+            egui::ComboBox::from_id_salt("project-preview-page")
+                .selected_text(label(page))
+                .show_ui(ui, |ui| {
+                    for i in 0..count {
+                        ui.selectable_value(&mut page, i, label(i));
+                    }
+                });
+            if ui
+                .add_enabled(page + 1 < count, egui::Button::new("Next ▶"))
+                .on_hover_text("Show the page after this one")
+                .clicked()
+            {
+                page += 1;
+            }
+        });
+        if page != ed.page {
+            ed.show_page(page);
+        }
+        let size = Vec2::new(ui.available_width(), (screen_height * 0.6).max(240.0));
+        ui.allocate_ui(size, |ui| {
+            ui.set_min_size(size);
+            // Every page is held and no keyboard edit reaches it: only selecting, panning and
+            // zooming work, and the project loaded for the preview is never saved.
+            canvas::show(ui, other, ed, false, 1.0, false);
+        });
+    }
+    ui.label(
+        RichText::new("Read-only: drag to pan, scroll to zoom. Open the project to change it.")
+            .small()
+            .color(theme::Theme::of(ui.ctx()).muted),
+    );
+    if ui.button("Close").clicked() {
+        close = true;
+    }
+    close
 }
 
 /// `Ok` when project `o`, loaded for another project's Properties form, is still as its folder
@@ -12060,6 +12233,126 @@ mod nudge_tests {
         assert!(
             note.starts_with("Not saved") && note.contains("changed outside"),
             "{note}"
+        );
+    }
+
+    /// The project manager's Preview shows another project's pages read-only: paging through
+    /// them, dragging on the page and pressing Delete leave every file of that project, the open
+    /// project and the recent list as they were (#2098).
+    #[test]
+    fn preview_in_the_project_manager_changes_no_file_and_not_the_open_project() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        app.open.as_mut().unwrap().save().unwrap();
+        let open_before = app.open.as_ref().unwrap().project.clone();
+        let open_files = files_of(&app.open.as_ref().unwrap().dir);
+        let recent = app.prefs.recent.clone();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.place(1, "wc.coil", Point::new(40.0, 40.0)).unwrap();
+        other.add_page();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        let before = files_of(&other_dir);
+        let project_before = state::Open::load(&other_dir).unwrap().project;
+        app.project_manager = Some(Default::default());
+
+        app.preview_project(&other_dir);
+        let Some(Dialog::ProjectPreview { other: shown, ed }) = &app.dialog else {
+            unreachable!("the preview is open");
+        };
+        assert!(shown.project.pages.len() >= 2, "a page to page to");
+        assert_eq!(ed.page, 0);
+        assert!(ed.held_page(&shown.project).is_some(), "the page is read-only");
+        for _ in 0..3 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        // A drag over the page and Delete change nothing.
+        let (from, to) = (egui::pos2(500.0, 420.0), egui::pos2(560.0, 470.0));
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(from)],
+            vec![button(from, true)],
+            vec![egui::Event::PointerMoved(to)],
+            vec![button(to, false)],
+            vec![egui::Event::Key {
+                key: Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            app_frame(&mut app, &ctx, events, false);
+        }
+        click_button(&mut app, &ctx, "Next ▶");
+        let Some(Dialog::ProjectPreview { other: shown, ed }) = &app.dialog else {
+            unreachable!("the preview stays open");
+        };
+        assert_eq!(ed.page, 1, "Next shows the second page");
+        assert_eq!(shown.project, project_before, "nothing changed in the preview");
+        click_button(&mut app, &ctx, "Close");
+        assert!(app.dialog.is_none(), "Close closes the preview");
+
+        assert_eq!(files_of(&other_dir), before, "no file of the previewed project changed");
+        assert_eq!(app.open.as_ref().unwrap().project, open_before);
+        assert_eq!(files_of(&app.open.as_ref().unwrap().dir), open_files);
+        assert!(!app.open.as_ref().unwrap().dirty);
+        assert_eq!(app.prefs.recent, recent, "the recent list is as it was");
+
+        // A folder that holds no project says why and opens nothing.
+        app.preview_project(&other_dir.join("missing"));
+        assert!(app.dialog.is_none());
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(note.contains("cannot be read"), "{note}");
+    }
+
+    /// The preview holds no work of its own: closing the open project is not stopped by it,
+    /// and the preview of the other project stays open. A dialog with input not applied yet
+    /// is not replaced by a preview (#2098).
+    #[test]
+    fn preview_neither_stops_close_project_nor_replaces_a_dialog_with_work() {
+        let (_tmp, mut app, _ctx) = app(Point::new(55.0, 60.0), false);
+        app.open.as_mut().unwrap().save().unwrap();
+        let (_other_tmp, mut other) = state::tests::project();
+        other.save().unwrap();
+        let other_dir = prefs::absolute(&other.dir).unwrap();
+        app.project_manager = Some(Default::default());
+
+        // Project properties of the open project, with its form open: Preview keeps it.
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        app.project_props_of(&dir);
+        assert!(app.dialog_holds_work());
+        app.preview_project(&other_dir);
+        assert!(
+            matches!(app.dialog, Some(Dialog::ProjectProps { .. })),
+            "the form is kept"
+        );
+        let note = app
+            .project_manager
+            .as_ref()
+            .and_then(|pm| pm.note.clone())
+            .unwrap_or_default();
+        assert!(note.contains("finish or close the open dialog"), "{note}");
+
+        // With the form closed, the preview opens; closing the open project keeps it.
+        app.dialog = None;
+        app.preview_project(&other_dir);
+        assert!(matches!(app.dialog, Some(Dialog::ProjectPreview { .. })));
+        app.ask_close_project();
+        assert!(app.open.is_none(), "the project closed: {}", app.ed.message);
+        assert!(
+            matches!(app.dialog, Some(Dialog::ProjectPreview { .. })),
+            "the preview of the other project stays open"
         );
     }
 
@@ -14311,6 +14604,123 @@ mod nudge_tests {
         assert!(m.starts_with("Nothing was unarchived"), "{m}");
     }
 
+    /// Cancel in the status bar (#2108) tells the worker to stop and is not offered again;
+    /// the archive that then ends says it was cancelled, and Archive project works again.
+    #[test]
+    fn cancel_stops_a_running_archive() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let (tx, done) = std::sync::mpsc::channel();
+        let work = ZipWork::Archive {
+            file: tmp.path().join("Plant.zip"),
+            note: String::new(),
+            unsaved: false,
+        };
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
+        let Some((text, can)) = app.zipping.as_ref().map(Zipping::status) else {
+            unreachable!("it runs")
+        };
+        assert!(can && text.starts_with("Archiving"), "{text}");
+        app.cancel_zip();
+        let Some(z) = app.zipping.as_ref() else {
+            unreachable!("it runs until the worker ends")
+        };
+        assert!(z.cancelled());
+        let (text, can) = z.status();
+        assert!(!can && text.starts_with("Cancelling"), "{text}");
+        tx.send(ZipDone::Archived(Err(project_zip::CANCELLED.into()))).unwrap();
+        app.poll_zip(&ctx);
+        assert!(app.zipping.is_none());
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "The project was not archived: it was cancelled.");
+        app.ed.message.clear();
+        app.run(Action::ArchiveProject);
+        assert!(!app.ed.message.contains(ZIP_RUNNING), "{}", app.ed.message);
+    }
+
+    /// Cancel in the status bar reaches the worker (#2108): the flag [`App::cancel_zip`] sets is
+    /// the one the archive worker asks, so a real archive ends cancelled, leaving the zip
+    /// already at the target as it was and no temporary file.
+    #[test]
+    fn cancel_zip_reaches_the_archive_worker() {
+        let (tmp, mut app, _ctx) = app(Point::new(80.0, 60.0), false);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let out = tmp.path().join("archives");
+        std::fs::create_dir_all(&out).unwrap();
+        let zip = out.join("Plant.zip");
+        std::fs::write(&zip, "old").unwrap();
+        let work = ZipWork::Archive {
+            file: zip.clone(),
+            note: String::new(),
+            unsaved: false,
+        };
+        // Cancel is pressed on the running archive, then its worker asks the flag.
+        let (_tx, done) = std::sync::mpsc::channel();
+        app.zipping = Some(Zipping {
+            work: work.clone(),
+            done,
+            cancel: Default::default(),
+        });
+        app.cancel_zip();
+        let Some(flag) = app.zipping.as_ref().map(|z| z.cancel.clone()) else {
+            unreachable!("it runs")
+        };
+        let job = Zipping::start_with(work, Some(dir), flag.clone());
+        // The running job holds the flag its worker asks, so Cancel on it reaches the worker.
+        assert!(std::sync::Arc::ptr_eq(&job.cancel, &flag));
+        app.zipping = Some(job);
+        let Some(z) = app.zipping.as_ref() else { unreachable!() };
+        let done = z.done.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        let ZipDone::Archived(r) = &done else {
+            unreachable!("an archive")
+        };
+        assert_eq!(r.as_ref().err().map(String::as_str), Some(project_zip::CANCELLED));
+        let Some(z) = app.zipping.take() else { unreachable!() };
+        app.end_zip(z.work, done);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "The project was not archived: it was cancelled.");
+        assert_eq!(std::fs::read_to_string(&zip).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "no temporary file is left");
+    }
+
+    /// A real Unarchive cancelled before its worker reads the zip removes the folder it made
+    /// and says so (#2108).
+    #[test]
+    fn a_cancelled_unarchive_leaves_no_folder() {
+        let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        let zip = tmp.path().join("archives").join("Plant.zip");
+        project_zip::archive(&dir, &zip, &|| false).unwrap();
+        let work = ZipWork::Unarchive {
+            file: zip.clone(),
+            and_open: false,
+        };
+        let (tx, done) = std::sync::mpsc::channel();
+        let cancel: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let stop = || cancel.load(std::sync::atomic::Ordering::Relaxed);
+        tx.send(ZipDone::Unarchived(project_zip::unarchive(&zip, &stop)))
+            .unwrap();
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: cancel.clone(),
+        });
+        app.poll_zip(&ctx);
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("a message")
+        };
+        assert_eq!(m, "Nothing was unarchived: it was cancelled.");
+        assert!(!tmp.path().join("archives").join("Plant").exists());
+    }
+
     /// An archive that ends while a form is open leaves the form and its edits, telling on the
     /// status line, and says edits made while it ran are not in it. A fetched base project
     /// waits for it (#2093).
@@ -14324,7 +14734,11 @@ mod nudge_tests {
             note: String::new(),
             unsaved: false,
         };
-        app.zipping = Some(Zipping { work, done });
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
         assert!(
             app.open_project_busy(),
             "a fetched base project is not opened meanwhile"
@@ -14353,7 +14767,7 @@ mod nudge_tests {
         let (tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
         let dir = app.open.as_ref().unwrap().dir.clone();
         let zip = tmp.path().join("archives").join("Plant.zip");
-        project_zip::archive(&dir, &zip).unwrap();
+        project_zip::archive(&dir, &zip, &|| false).unwrap();
         app.open.as_mut().unwrap().dirty = false;
         app.unarchive(&zip, true);
         app.dialog = Some(Dialog::Commit("half typed".into(), false));
@@ -14389,7 +14803,11 @@ mod nudge_tests {
             unsaved: false,
         };
         assert!(work.running().contains("Plant.zip"), "{}", work.running());
-        app.zipping = Some(Zipping { work, done });
+        app.zipping = Some(Zipping {
+            work,
+            done,
+            cancel: Default::default(),
+        });
 
         for a in [
             Action::Save,
