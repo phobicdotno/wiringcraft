@@ -118,17 +118,31 @@ pub fn cjk_font_count() -> usize {
     cjk_paths().len()
 }
 
-fn loaded_cjk(index: usize) -> Option<&'static Loaded> {
-    static LOADED: OnceLock<Vec<OnceLock<Option<&'static Loaded>>>> = OnceLock::new();
+fn loaded_cjk_result(index: usize) -> Option<&'static Result<&'static Loaded, String>> {
+    static LOADED: OnceLock<Vec<OnceLock<Result<&'static Loaded, String>>>> = OnceLock::new();
     let slots = LOADED.get_or_init(|| cjk_paths().iter().map(|_| OnceLock::new()).collect());
-    *slots.get(index)?.get_or_init(|| {
-        let path = cjk_paths().get(index)?;
+    let path = cjk_paths().get(index)?;
+    Some(slots.get(index)?.get_or_init(|| {
         // Loaded once for the life of the program, like the bundled font.
         let font: &'static CjkFont = Box::leak(Box::new(read_cjk_font(path)?));
-        let face = ttf_parser::Face::parse(&font.data, 0).ok()?;
+        let face = ttf_parser::Face::parse(&font.data, 0)
+            .map_err(|e| format!("{}: not a font the PDF can embed ({e})", path.display()))?;
         let loaded: &'static Loaded = Box::leak(Box::new(Loaded { font, face }));
-        Some(loaded)
-    })
+        Ok(loaded)
+    }))
+}
+
+fn loaded_cjk(index: usize) -> Option<&'static Loaded> {
+    loaded_cjk_result(index)?.as_ref().ok().copied()
+}
+
+/// Why each Chinese, Japanese and Korean font looked through ([`CJK_FONT_ENV`] or the usual
+/// places) that could not be used was left out: its path and the reason, so a font named in
+/// [`CJK_FONT_ENV`] that does not read can be put right. Reads every font in the list.
+pub fn cjk_font_problems() -> Vec<String> {
+    (0..cjk_font_count())
+        .filter_map(|i| loaded_cjk_result(i)?.as_ref().err().cloned())
+        .collect()
 }
 
 /// The Chinese, Japanese and Korean font at `index` in the list looked through, read once from
@@ -149,18 +163,23 @@ pub fn cjk_font() -> Option<&'static CjkFont> {
     (0..cjk_font_count()).find_map(cjk_font_at)
 }
 
-/// `path` as a [`CjkFont`], when it is a TrueType font (or collection) with TrueType outlines
-/// and a glyph for 中, あ or 가. `None` otherwise.
-pub fn read_cjk_font(path: &std::path::Path) -> Option<CjkFont> {
-    let file = std::fs::read(path).ok()?;
-    let data = first_face(&file)?;
-    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+/// `path` as a [`CjkFont`], when it is a TrueType font (or collection) with TrueType outlines,
+/// which the PDF can embed as a subset. Otherwise the reason, with the path. A font need not
+/// have any particular character: one that only adds the characters the fonts before it lack
+/// (rare Chinese ones, say) is used for those.
+pub fn read_cjk_font(path: &std::path::Path) -> Result<CjkFont, String> {
+    let at = path.display();
+    let file = std::fs::read(path).map_err(|e| format!("{at}: cannot be read ({e})"))?;
+    let data = first_face(&file).ok_or_else(|| format!("{at}: not a TrueType font or collection"))?;
+    let face = ttf_parser::Face::parse(&data, 0).map_err(|e| format!("{at}: not a font ({e})"))?;
     let tables = face.raw_face();
-    tables.table(ttf_parser::Tag::from_bytes(b"glyf"))?;
-    tables.table(ttf_parser::Tag::from_bytes(b"loca"))?;
-    ['\u{4e2d}', '\u{3042}', '\u{ac00}']
-        .into_iter()
-        .find(|&c| face.glyph_index(c).is_some_and(|g| g.0 != 0))?;
+    if tables.table(ttf_parser::Tag::from_bytes(b"glyf")).is_none()
+        || tables.table(ttf_parser::Tag::from_bytes(b"loca")).is_none()
+    {
+        return Err(format!(
+            "{at}: has no TrueType outlines (an OpenType/CFF font), which the PDF cannot embed"
+        ));
+    }
     let name = face
         .names()
         .into_iter()
@@ -173,7 +192,7 @@ pub fn read_cjk_font(path: &std::path::Path) -> Option<CjkFont> {
         })
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "CJK".to_owned());
-    Some(CjkFont {
+    Ok(CjkFont {
         data,
         name,
         path: path.to_owned(),
@@ -244,9 +263,19 @@ pub fn unicode_glyph(c: char) -> Option<UnicodeGlyph> {
     }
     unicode_face()
         .and_then(|face| glyph_in(face, Embedded::Inter, c))
-        .or_else(|| {
-            (0..cjk_font_count()).find_map(|i| glyph_in(&loaded_cjk(i)?.face, Embedded::Cjk(u8::try_from(i).ok()?), c))
-        })
+        .or_else(|| glyph_in_chain((0..cjk_font_count()).map(|i| loaded_cjk(i).map(|l| &l.face)), c))
+}
+
+/// `c`'s glyph from the first of `faces` (the CJK fonts in the order looked through, `None` for
+/// one that could not be used) that has it, as [`Embedded::Cjk`] with that font's place.
+fn glyph_in_chain<'a>(
+    faces: impl IntoIterator<Item = Option<&'a ttf_parser::Face<'a>>>,
+    c: char,
+) -> Option<UnicodeGlyph> {
+    faces
+        .into_iter()
+        .enumerate()
+        .find_map(|(i, face)| glyph_in(face?, Embedded::Cjk(u8::try_from(i).ok()?), c))
 }
 
 /// Helvetica advance widths (per 1000 em) for the printable ASCII characters, from Adobe's
@@ -445,9 +474,9 @@ mod tests {
         assert_ne!(i.id, w.id);
         assert!(i.width < w.width);
         // A character the font lacks still prints, and is measured, as `?`.
-        // Ethiopic is in neither Inter nor a CJK font.
-        assert!(!pdf_prints('\u{1200}'));
-        assert!((text_width_mm("\u{1200}", 0.72) - 0.556).abs() < 1e-9);
+        // A character beyond the Basic Multilingual Plane never prints, whatever fonts there are.
+        assert!(!pdf_prints('\u{1f600}'));
+        assert!((text_width_mm("\u{1f600}", 0.72) - 0.556).abs() < 1e-9);
     }
 
     /// `font` wrapped as the only font of a TrueType collection, its table offsets counted from
@@ -495,16 +524,60 @@ mod tests {
     }
 
     #[test]
-    fn a_font_without_chinese_is_no_cjk_font() {
+    fn a_cjk_font_needs_truetype_outlines_and_says_why_it_cannot_be_used() {
         let Ok(tmp) = tempfile::tempdir() else {
             unreachable!("no temporary folder");
         };
         let dir = tmp.path();
+        // Any TrueType font reads (as a collection too), even one without Chinese: it can still
+        // add the characters the fonts before it lack.
         let inter = dir.join("Inter.ttc");
         let _ = std::fs::write(&inter, as_collection(UNICODE_FONT));
-        // Inter reads (as a collection too) but has no 中.
-        assert!(read_cjk_font(&inter).is_none());
-        assert!(read_cjk_font(&dir.join("missing.ttf")).is_none());
+        assert!(read_cjk_font(&inter).is_ok());
+        // Anything else is left out with its path and the reason.
+        let missing = dir.join("missing.ttf");
+        let Err(why) = read_cjk_font(&missing) else {
+            unreachable!("a missing file reads");
+        };
+        assert!(
+            why.starts_with(&missing.display().to_string()) && why.contains("cannot be read"),
+            "{why}"
+        );
+        let junk = dir.join("junk.ttf");
+        let _ = std::fs::write(&junk, b"not a font");
+        let Err(why) = read_cjk_font(&junk) else {
+            unreachable!("junk reads as a font");
+        };
+        assert!(why.starts_with(&junk.display().to_string()), "{why}");
+    }
+
+    #[test]
+    fn each_character_comes_from_the_first_font_in_the_chain_that_has_it() {
+        let Ok(inter) = ttf_parser::Face::parse(UNICODE_FONT, 0) else {
+            unreachable!("the bundled font does not parse");
+        };
+        // Two fonts: Inter first (Cyrillic, no Chinese), then a CJK font from the computer.
+        let Some(cjk) = (0..cjk_font_count())
+            .find_map(|i| loaded_cjk(i).filter(|l| l.face.glyph_index('\u{4e2d}').is_some_and(|g| g.0 != 0)))
+        else {
+            return;
+        };
+        let chain = || [Some(&inter), None, Some(&cjk.face)];
+        // A character both have comes from the first.
+        if let Some(shared) = "A1Ж"
+            .chars()
+            .find(|&c| cjk.face.glyph_index(c).is_some_and(|g| g.0 != 0))
+        {
+            assert_eq!(glyph_in_chain(chain(), shared).map(|g| g.font), Some(Embedded::Cjk(0)));
+        }
+        // One the first lacks comes from the next that has it, past one that could not be used.
+        let Some(g) = glyph_in_chain(chain(), '\u{4e2d}') else {
+            unreachable!("{} has 中", cjk.font.path.display());
+        };
+        assert_eq!(g.font, Embedded::Cjk(2));
+        assert_eq!(Some(g.id), cjk.face.glyph_index('\u{4e2d}').map(|g| g.0));
+        // One none has is no glyph.
+        assert_eq!(glyph_in_chain(chain(), '\u{fffe}'), None);
     }
 
     #[test]
@@ -517,12 +590,16 @@ mod tests {
             "{}",
             cjk.name
         );
-        let Some(g) = unicode_glyph('\u{4e2d}') else {
-            unreachable!("{} has no 中", cjk.path.display());
+        // Whichever of Chinese, Japanese and Korean the fonts found have.
+        let Some((c, g)) = ['\u{4e2d}', '\u{3042}', '\u{ac00}']
+            .into_iter()
+            .find_map(|c| unicode_glyph(c).map(|g| (c, g)))
+        else {
+            return;
         };
         assert!(matches!(g.font, Embedded::Cjk(_)), "{g:?}");
-        assert!(pdf_prints('\u{4e2d}'));
-        assert!((text_width_mm("\u{4e2d}", 0.72) - g.width / 1000.0).abs() < 1e-9);
+        assert!(pdf_prints(c));
+        assert!((text_width_mm(&c.to_string(), 0.72) - g.width / 1000.0).abs() < 1e-9);
         // Inter keeps the characters it has.
         assert_eq!(unicode_glyph('Ж').map(|g| g.font), Some(Embedded::Inter));
     }

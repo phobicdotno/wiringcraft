@@ -2913,7 +2913,7 @@ fn text_widths_are_helvetica_advance_widths() {
         ("ø", 611.0),
         ("\u{2014}", 1000.0),
         ("\u{2013}", 556.0),
-        ("\u{1200}", 556.0),
+        ("\u{1f600}", 556.0),
     ] {
         let measured = crate::writer::text_width_mm(text, 10.0);
         assert!(
@@ -4350,7 +4350,7 @@ fn page_text_writes_the_rest_of_winansi() {
     assert_eq!(writer::pdf_text("→Д"), "<3E3F>");
     assert!(wc_core::font::unicode_glyph('Д').is_some(), "Inter has Д");
     assert_eq!(
-        writer::text_runs("→Д\u{1200}"),
+        writer::text_runs("→Д\u{1f600}"),
         vec![
             ("F1", "3E".to_owned()),
             ("F2", "0414".to_owned()),
@@ -4491,19 +4491,23 @@ fn a_missing_symbol_is_warned_about_once_per_page_with_its_placements() {
 
 #[test]
 fn text_the_pdf_cannot_print_is_warned_about_once_per_sheet() {
-    // No embedded font has Ethiopic: it prints as '?', so say so (Latin-1, the euro and dashes
+    // No embedded font prints an emoji (beyond the Basic Multilingual Plane): it prints as '?', so say so (Latin-1, the euro and dashes
     // print in Helvetica, Ω and Cyrillic in Inter, Chinese in the CJK font when there is one, and
     // an arrow prints as '>' on purpose).
     let mut project = Project::new("Demo");
     project.pages = vec![
-        Page::new("p1", "1", "Motor 10 kΩ Ω Жар ሀሁ ሀ"),
+        Page::new("p1", "1", "Motor 10 kΩ Ω Жар 😀😁 😀"),
         Page::new("p2", "2", "Pumpe – Ålesund 200 € → B"),
     ];
     let (_, report) = export(&project, &BTreeMap::new(), &Options::default());
-    assert_eq!(
-        report.warnings,
-        vec!["page 1: the PDF cannot print ሀ ሁ in its text; they show as ?".to_string()]
+    // After it, any Chinese, Japanese and Korean font that could not be used, and why.
+    let mut expected = vec!["page 1: the PDF cannot print 😀 😁 in its text; they show as ?".to_string()];
+    expected.extend(
+        wc_core::font::cjk_font_problems()
+            .into_iter()
+            .map(|why| format!("Chinese, Japanese and Korean font left out: {why}")),
     );
+    assert_eq!(report.warnings, expected);
 }
 
 #[test]
@@ -4546,18 +4550,22 @@ fn chinese_japanese_and_korean_print_with_the_cjk_font() {
         assert!(text.contains(&format!("<{code}> <{code}>")), "{c} copies as itself");
         used.insert(g.font);
     }
-    // The title runs from Helvetica into the CJK font, by code point.
-    let Some(pei) = wc_core::font::unicode_glyph('配') else {
-        unreachable!("{} has 配", cjk.name);
-    };
-    assert_eq!(
-        writer::text_runs("K1 配电"),
-        vec![
-            ("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned()),
-            (writer::font_resource(pei.font), "914D7535".to_owned())
-        ]
-    );
-    assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
+    // The title runs from Helvetica into the CJK fonts, by code point: a run per font, so 配 and
+    // 电 share one only when the same font has both.
+    let fonts: Vec<_> = "配电柜".chars().map(wc_core::font::unicode_glyph).collect();
+    if let [Some(pei), Some(dian), Some(gui)] = fonts[..] {
+        let mut expected = vec![("F1", writer::pdf_text("K1 ").trim_matches(['<', '>']).to_owned())];
+        for (g, code) in [(pei, "914D"), (dian, "7535")] {
+            match expected.last_mut() {
+                Some((f, codes)) if *f == writer::font_resource(g.font) => codes.push_str(code),
+                _ => expected.push((writer::font_resource(g.font), code.to_owned())),
+            }
+        }
+        assert_eq!(writer::text_runs("K1 配电"), expected);
+        if pei.font == dian.font && dian.font == gui.font {
+            assert!(text.contains("<914D753567DC> Tj"), "配电柜 is drawn with its own codes");
+        }
+    }
     // Inter for the Cyrillic and a font per CJK font used, each an embedded subset with a
     // ToUnicode map, so the text copies and searches as written.
     assert_eq!(text.matches("/Subtype /Type0").count(), 1 + used.len());

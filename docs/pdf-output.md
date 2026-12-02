@@ -175,13 +175,18 @@ one (each font is read only when a character the ones before it lack is printed)
 - macOS: Arial Unicode, then STHeiti.
 
 The environment variable `WIRINGCRAFT_CJK_FONT` names other font files to use instead, first
-first, separated as in `PATH`; set but empty, none is used. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
+first, separated as in `PATH`; set but empty, none is used. A font named there need not have any
+particular character: one that only adds what the fonts before it lack is used for those. The license is the font's own (WenQuanYi Zen Hei: GPL with the font
 embedding exception; the Windows and macOS fonts may be embedded in documents). The editor shows
-these characters with the same fonts, and texts are measured with their widths.
+these characters with the same fonts (as many as it takes for Chinese, Japanese and Korean to
+each have one, so a font that only adds rarer characters prints them but the editor shows a box),
+and texts are measured with their widths.
 
 Characters no font has a glyph for (Chinese, Japanese and Korean on a computer without such a
 font, Ethiopic, emoji and others outside the Basic Multilingual Plane, control characters) print
-as `?`, and the export warns with the page number and the characters.
+as `?`, and the export warns with the page number and the characters. When it does, it also names
+each Chinese, Japanese and Korean font file that could not be used (missing, unreadable, or
+without TrueType outlines) and why, so a wrong `WIRINGCRAFT_CJK_FONT` can be put right.
 Bookmarks, layer names and the document title can hold any character.
 
 Revision letters stay Latin-1 only: Cyrillic and Greek print, but their `А`, `В`, `Е`, `Ο` read
