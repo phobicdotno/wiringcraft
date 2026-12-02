@@ -604,7 +604,7 @@ pub struct LibraryManager {
     /// The macros listed, and the project and library versions they were read for (a change
     /// made here reads them again).
     macro_rows: Vec<MacroEntry>,
-    macro_rows_for: Option<(u64, u64)>,
+    macro_rows_for: Option<(u64, u64, u64)>,
     /// The macro picked in the list, by its file, and the name typed for it.
     pub picked_macro: Option<PathBuf>,
     pub macro_name: String,
@@ -641,9 +641,10 @@ impl LibraryManager {
         &self.part_rows
     }
 
-    /// The macros listed, read again when the project or its library changed.
+    /// The macros listed, read again when the project or its library changed, or a macro was
+    /// saved (Save as macro, Save page as macro, the assistant).
     pub fn macro_rows(&mut self, open: &Open) -> &[MacroEntry] {
-        let now = (open.revision(), open.library_load());
+        let now = (open.revision(), open.library_load(), open.macro_writes());
         if self.macro_rows_for != Some(now) {
             self.macro_rows = open.macros();
             self.macro_rows_for = Some(now);
@@ -1593,6 +1594,12 @@ mod tests {
         crate::theme::install_fonts(&ctx);
         let shown = texts(&ctx, &mut m, &mut o);
         assert!(shown.iter().any(|t| t.starts_with("Motor")), "{shown:?}");
+        // A macro saved with Save as macro shows at once, without a project edit.
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let listed = m.macro_rows(&o).len();
+        let saved = o.save_page_macro(1, "Whole page", "")?;
+        assert_eq!(m.macro_rows(&o).len(), listed + 1);
+        o.delete_macro(&saved)?;
 
         // Rename: the file takes the new name's id; Undo puts the old file back.
         m.pick_macro(motor.clone());
