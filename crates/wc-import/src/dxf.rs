@@ -856,22 +856,15 @@ fn shapes(
             }
             "INSERT" => {
                 if let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) {
-                    // The block's base point goes on the insertion point.
-                    let (bx, by) = d.bases.get(name).copied().unwrap_or_default();
-                    // An array (MINSERT): one copy per column and row, the spacings along the
-                    // block's own turned axes (not scaled), as AutoCAD draws it.
-                    let array = ArrayCells::of(e);
-                    let cells = array.len();
-                    // Read once: a group code is found by a scan of the entity.
-                    let (ix, iy, sx, sy, rot) = (e.f(10), e.f(20), e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50));
+                    // The block's base point goes on the insertion point. An array (MINSERT):
+                    // one copy per column and row, the spacings along the block's own turned
+                    // axes (not scaled), as AutoCAD draws it.
+                    let copies = BlockCopies::of(d, name, e);
+                    let cells = copies.len();
                     // The placement of a copy, inside the outer placement. A copy placed past
                     // the range of numbers is not refused here: its shapes are, one by one, and
                     // each copy takes from the budget like any other.
-                    let cell_xf = |cell: usize| {
-                        Xf::from_base((bx, by))
-                            .then(&Xf::insert(array.at(cell, (ix, iy)), sx, sy, rot))
-                            .then(&xf)
-                    };
+                    let cell_xf = |cell: usize| copies.copy(cell, &xf);
                     // Copies too deep would only be turned away, without taking from the
                     // budget: counted at once instead of one by one.
                     let too_deep = depth + 1 > MAX_NESTING;
@@ -925,8 +918,7 @@ fn shapes(
             "DIMENSION" if e.get(2).and_then(|n| d.block(n)).is_some() => {
                 if let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) {
                     // Placed by its base point like any block (normally (0, 0) for a dimension).
-                    let (bx, by) = d.bases.get(name).copied().unwrap_or_default();
-                    let dxf = Xf::from_base((bx, by)).then(&xf);
+                    let dxf = BlockCopies::of(d, name, e).copy(0, &xf);
                     shapes(
                         d,
                         inner,
@@ -1285,16 +1277,11 @@ fn mask_outlines(
             let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
                 return Some(false);
             };
-            let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
             // As [`shapes`] places each copy of an array; a DIMENSION places its block once.
-            let array = (e.kind == "INSERT").then(|| ArrayCells::of(e));
-            let (ix, iy, sx, sy, rot) = (e.f(10), e.f(20), e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50));
-            for cell in 0..array.as_ref().map_or(1, ArrayCells::len) {
+            let copies = BlockCopies::of(d, name, e);
+            for cell in 0..copies.len() {
                 *work = work.checked_sub(1)?;
-                let copy = match &array {
-                    Some(a) => base.then(&Xf::insert(a.at(cell, (ix, iy)), sx, sy, rot)).then(xf),
-                    None => base.then(xf),
-                };
+                let copy = copies.copy(cell, xf);
                 for i in inner {
                     *work = work.checked_sub(1)?;
                     if holds_a_mask(d, i, depth + 1, masks)
@@ -2904,6 +2891,65 @@ pub struct ImportedPage {
 
 fn normalise_block_name(n: &str) -> String {
     n.trim().to_lowercase().replace([' ', '/'], "-")
+}
+
+/// Where a block reference (an INSERT, or a DIMENSION drawn by its block) places each copy of
+/// block `name`: the block's base point on the insertion point, then, for an INSERT, each
+/// array cell (see [`ArrayCells`]) with its scale and turn. A DIMENSION places its block once,
+/// as it is. Shared by [`shapes`] and [`mask_outlines`] so a mask is checked where it is drawn
+/// (#2141); each charges its own budget per copy.
+struct BlockCopies {
+    base: Xf,
+    /// The INSERT's array; `None` for a DIMENSION, which places its block as it is.
+    array: Option<ArrayCells>,
+    /// The INSERT's insertion point (10, 20), scales (41, 42) and turn (50).
+    at: (f64, f64),
+    scale: (f64, f64),
+    rot: f64,
+}
+
+impl BlockCopies {
+    fn of(d: &Drawing, name: &str, e: &Entity) -> Self {
+        let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
+        if e.kind != "INSERT" {
+            return BlockCopies {
+                base,
+                array: None,
+                at: (0.0, 0.0),
+                scale: (1.0, 1.0),
+                rot: 0.0,
+            };
+        }
+        // Read once: a group code is found by a scan of the entity.
+        BlockCopies {
+            base,
+            array: Some(ArrayCells::of(e)),
+            at: (e.f(10), e.f(20)),
+            scale: (e.f_or(41, 1.0), e.f_or(42, 1.0)),
+            rot: e.f(50),
+        }
+    }
+
+    /// How many copies, stopping at `usize::MAX`.
+    fn len(&self) -> usize {
+        self.array.as_ref().map_or(1, ArrayCells::len)
+    }
+
+    /// The placement of copy `cell`, inside the outer placement `outer`.
+    fn copy(&self, cell: usize, outer: &Xf) -> Xf {
+        match &self.array {
+            Some(array) => self
+                .base
+                .then(&Xf::insert(
+                    array.at(cell, self.at),
+                    self.scale.0,
+                    self.scale.1,
+                    self.rot,
+                ))
+                .then(outer),
+            None => self.base.then(outer),
+        }
+    }
 }
 
 /// The copies of an INSERT placed as an array (MINSERT): column and row counts (codes 70 and
