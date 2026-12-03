@@ -2375,7 +2375,7 @@ fn the_drawing_limit_is_reported_apart_from_missing_drawings() {
     let sw = read(&sample()).unwrap();
     let coil = sw.symbols.iter().find(|s| s.id == 1).unwrap();
     let mut skipped = BTreeMap::new();
-    let mut budget = 0;
+    let mut budget = crate::dxf::Budget::new(0);
     assert_eq!(d.symbol_graphics(coil, &mut budget, &mut skipped), None);
     assert!(skipped.contains_key(crate::dxf::OVER_LIMIT), "{skipped:?}");
     assert!(d.has_block("COIL"));
@@ -2418,7 +2418,7 @@ fn reaching_the_drawing_limit_is_reported_by_the_import() {
     assert_eq!((c.source, c.imported), (2, 0));
     assert_eq!(
         c.note,
-        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity limit was reached"
+        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity or point limit was reached"
     );
 }
 
@@ -2481,7 +2481,7 @@ fn an_empty_block_drawn_before_the_limit_is_not_counted_as_over_it() {
     assert_eq!((c.source, c.imported), (2, 0));
     assert_eq!(
         c.note,
-        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity limit was reached"
+        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity or point limit was reached"
     );
 }
 
@@ -2503,7 +2503,11 @@ fn a_drawing_read_in_part_keeps_its_graphics_and_says_why() {
     let sw = read(&sample()).unwrap();
     let coil = sw.symbols.iter().find(|s| s.id == 1).unwrap();
     let g = d
-        .symbol_graphics(coil, &mut { crate::dxf::MAX_DRAWN }, &mut BTreeMap::new())
+        .symbol_graphics(
+            coil,
+            &mut crate::dxf::Budget::new(crate::dxf::MAX_DRAWN),
+            &mut BTreeMap::new(),
+        )
         .unwrap();
     assert!(has_line(&g, Point::new(0.0, 0.0), Point::new(0.0, -6.0)), "{g:?}");
 }
@@ -2700,7 +2704,7 @@ fn archive_names_with_dot_slash_are_read_like_plain_ones() {
     };
     let drawings = drawings::drawings_within(buf, "Projects/4", lim, None).unwrap();
     assert!(drawings.warnings.is_empty(), "{:?}", drawings.warnings);
-    let (mut budget, mut skipped) = (usize::MAX, BTreeMap::new());
+    let (mut budget, mut skipped) = (crate::dxf::Budget::new(usize::MAX), BTreeMap::new());
     let coil = drawings.block_graphics("Coil", &mut budget, &mut skipped).unwrap();
     assert!(
         matches!(coil[..], [Shape::Line { b, .. }] if (b.x - 1.0).abs() < 1e-9 && b.y.abs() < 1e-9),

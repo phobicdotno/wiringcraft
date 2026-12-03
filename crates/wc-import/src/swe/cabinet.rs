@@ -154,7 +154,7 @@ pub fn layouts(
     let mut out = Layouts::default();
     let mut ids: BTreeSet<String> = BTreeSet::new();
     // One drawing budget for every footprint sized from its drawing, on all layout pages.
-    let mut budget = p.drawings.draw_limit();
+    let mut budget = crate::dxf::Budget::new(p.drawings.draw_limit());
     for page in p.pages.iter().filter(|pg| pg.kind == KIND_CABINET) {
         let mut plate: Option<(Point, Point)> = None;
         // Items in page coordinates (y up), placed on the plate once its box is known.

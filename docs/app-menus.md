@@ -141,10 +141,10 @@ Drawing options:
 - **Parameters**: set the snap step (any step above 0 up to 100 mm; a step from the preferences is shown and kept as it is) and the grid spacing (mm) and the kinds of point object snap catches (endpoints, midpoints, circle and arc centres), kept in the [preferences](preferences.md).
 - ---
 - **Dockable panels** (a submenu; on the ribbon the View tab's Dockable panels and Panel layout groups):
-  - Show: **Pages**, **Panels**, **Devices**, **Symbols**, **Properties**, **Comments**: show or hide that side panel. A ticked entry is shown. A hidden panel keeps its side and width for when it shows again. Kept in the [preferences](preferences.md).
+  - Show: **Pages**, **Panels**, **Devices**, **Symbols**, **Properties**, **Comments**: show or hide that side panel. A ticked entry is shown. A hidden panel keeps its side and width, and a floating one its window, for when it shows again. A panel heading's **⋯** menu moves it to the other side, floats it in a window of its own or docks a floating one again ([Floating panels](app-window.md#floating-panels)). Kept in the [preferences](preferences.md).
   - **Layers**: show, hide and lock drawings, wire numbers, cross-references, comments and scanned sheets (a window of its own).
   - **Assistant**: show or hide the AI assistant: tell it what to draw or change and it works in the open project.
-  - Panel layout: **Save panel layout** keeps which panels show, their sides and widths, and whether the layer list and the assistant are shown; **Restore panel layout** brings that back (greyed out until a layout is saved); **Reset panel layout** goes back to the built-in layout (Pages, Panels and Devices on the left, Symbols, Properties and Comments on the right, the assistant and the layer list hidden). Reset keeps the saved layout.
+  - Panel layout: **Save panel layout** keeps which panels show, their sides and widths, which float and where, and whether the layer list and the assistant are shown; **Restore panel layout** brings that back (greyed out until a layout is saved); **Reset panel layout** goes back to the built-in layout (Pages, Panels and Devices on the left, Symbols, Properties and Comments on the right, none floating, the assistant and the layer list hidden). Reset keeps the saved layout.
 - ---
 - **Layout**: switch between the classic toolbars and the ribbon.
 - **Dark mode**: switch between the light and dark interface.

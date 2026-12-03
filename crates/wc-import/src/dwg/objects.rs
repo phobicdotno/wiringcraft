@@ -105,7 +105,7 @@ pub fn drawing(sections: &Sections) -> Result<Drawing> {
         warnings,
     } = dxf_drawing(sections)?;
     // One budget for model space and every block, so nested blocks cannot multiply the work.
-    let mut budget = dxf::MAX_DRAWN;
+    let mut budget = dxf::Budget::new(dxf::MAX_DRAWN);
     let mut draw = |ents: &[Entity], skipped: &mut BTreeMap<String, usize>| {
         let (shapes, points) = dxf::draw(&d, ents, skipped, &mut budget);
         (

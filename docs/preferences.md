@@ -85,6 +85,9 @@ The same folder holds:
 | `shown` | true or false | `true` | the panel is shown |
 | `side` | `"left"` or `"right"` | `"left"` for Pages, Panels and Devices, `"right"` for the others | the side of the window it is docked on |
 | `width` | number, points | `230.0` on the left, `280.0` on the right | the width of its column; kept between 160 and 620 |
+| `floating` | true or false | `false` | the panel shows in a window of its own instead of its column ([Floating panels](app-window.md#floating-panels)) |
+| `float_at` | `[x, y]`, points | left out (the system places it) | where the floating window's top left corner was last |
+| `float_size` | `[width, height]`, points | `[320.0, 520.0]` | the floating window's size; kept no smaller than 160 by 120 |
 
 `[dock]` itself also has `assistant_side` (`"left"` or `"right"`, default `"right"`) and
 `assistant_width` (points, default `340.0`, kept between 260 and 620).
@@ -92,7 +95,7 @@ The same folder holds:
 `[saved_layout]` has the same `[saved_layout.dock]` tables, plus `layers` (the layer list is
 open) and `assistant` (the assistant is shown). Restore panel layout puts all of it back.
 
-A file without `[dock]` (from before these keys) opens with the built-in layout: Pages, Panels
+A file without `floating` opens with every panel docked. A file without `[dock]` (from before these keys) opens with the built-in layout: Pages, Panels
 and Devices on the left, Symbols, Properties and Comments on the right. A table or key left out
 takes its default; in a panel table that is there with only some keys, a missing key takes
 that panel's own default (so `[dock.symbols]` without `side` stays on the right). A value the
