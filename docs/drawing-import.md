@@ -51,8 +51,11 @@ From the `ENTITIES` and `BLOCKS` sections:
 - WIPEOUT, as a mask: its clip boundary filled with the paper's colour, so what is drawn before
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or
   dark mode; PDF and SVG fill it white. Placed library symbols are drawn over the page's
-  graphics, so a mask drawn after a symbol in the file (one whose outline holds the symbol's
-  insertion point; a mask inside a block counts where the block reference places it) is marked to be drawn over the symbols (`over = true`): from the first such
+  graphics, so a mask drawn after a symbol in the file (one whose outline overlaps where the
+  symbol's block draws, its extent placed with the INSERT's scale, turn and mirror, or holds its
+  insertion point when the block is not in the file, draws nothing but points, or is too large
+  to measure in full; a mask inside a block counts where the block
+  reference places it) is marked to be drawn over the symbols (`over = true`): from the first such
   mask on, the page's graphics are drawn after the symbols, in their order, so the mask hides
   the symbol on screen and in PDF, SVG and DXF export as in the drawing, and what the file
   draws after the mask stays over it. When a mask from there on also covers a symbol the file
@@ -69,9 +72,9 @@ From the `ENTITIES` and `BLOCKS` sections:
   upright over its bounds, and said. A file that is not there, or not a PNG or JPEG, leaves the
   picture out with a warning naming it
   (`1 IMAGE picture not drawn: the file is not next to the drawing (C:\scans\logo.bmp)`).
-  `import page-dwg` places the IMAGEs WiringCraft's own DWG reader reads the same way. Pictures
-  in a DXF inside a zip archive, and in the drawings of a SolidWorks Electrical archive, are not
-  placed yet.
+  `import page-dwg` places the IMAGEs WiringCraft's own DWG reader reads the same way. `import archive`
+  takes a DXF's pictures from the archive itself, from the DXF's folder there (#2115). Pictures
+  in the drawings of a SolidWorks Electrical archive are not placed yet.
 
 A binary DXF is refused (`save as ASCII DXF`).
 
