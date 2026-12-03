@@ -726,8 +726,11 @@ impl Open {
                 };
                 let (w, h) = (side(min.x, max.x), side(min.y, max.y));
                 let (w0, h0) = (side(m0.x, m1.x), side(m0.y, m1.y));
-                if (w != w0 && w < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
-                    || (h != h0 && h < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
+                // A side that differs from the stored one only by rounding (moving a tiny
+                // picture far adds and takes off its position) is unchanged.
+                let changed = |now: f64, before: f64| (now - before).abs() > 1e-9;
+                if (changed(w, w0) && w < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
+                    || (changed(h, h0) && h < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
                 {
                     return Err("A picture side must be 1 mm or more.");
                 }

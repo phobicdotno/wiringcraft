@@ -979,6 +979,7 @@ fn shape_rows(
         }
         field += 1;
     };
+    let mut typed: Option<Vec<f64>> = None;
     match &mut shape {
         Shape::Circle { center, radius, .. } => {
             num(ui, "Centre X", &mut center.x, " mm");
@@ -1023,10 +1024,13 @@ fn shape_rows(
                 num(ui, "Height", h, " mm");
             }
             set_shape_fields(&mut shape, &v);
+            // The fields as typed: read back from the box, a negative Width or Height would
+            // come back as its size, the box the other way round.
+            typed = Some(v);
         }
         _ => {}
     }
-    let mut draft = shape_fields(&shape);
+    let mut draft = typed.unwrap_or_else(|| shape_fields(&shape));
     ps.shape_in_use = in_use;
     let fields: Vec<usize> = ended.iter().enumerate().filter_map(|(k, &e)| e.then_some(k)).collect();
     if fields.is_empty() {
@@ -1770,6 +1774,14 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                 let mut cur = g.clone();
                                 let mut refused = Vec::new();
                                 for (k, v) in c.changes {
+                                    // A negative Width or Height would be read back as the
+                                    // box the other way round, of that size: refused instead.
+                                    if picture && matches!(k, 2 | 3) && v < 0.0 {
+                                        ps.shape_refused
+                                            .insert(k, "A picture side must be 1 mm or more.".to_owned());
+                                        refused.push(k);
+                                        continue;
+                                    }
                                     let mut values = shape_fields(&cur);
                                     if picture && !ps.picture_free {
                                         keep_proportions(&mut values, k, v);
@@ -4293,6 +4305,28 @@ mod tests {
             Some("A picture side must be 1 mm or more.")
         );
 
+        // A negative Width or Height is refused, with proportions kept or not (#2148 review).
+        for (free, field) in [(false, n), (true, n), (false, n + 1), (true, n + 1)] {
+            p.ps.picture_free = free;
+            let mark = p.o.undo_mark();
+            p.key(egui::Key::Escape);
+            p.frame(Vec::new());
+            p.tab(field);
+            p.typed("-15");
+            p.key(egui::Key::Enter);
+            assert_eq!(
+                p.drawing(0),
+                picture(10.0, 40.0, 60.0, 50.0),
+                "free {free}, tab {field}"
+            );
+            assert_eq!(p.o.undo_mark(), mark, "no undo step: free {free}, tab {field}");
+            assert_eq!(
+                p.ps.shape_error.as_deref(),
+                Some("A picture side must be 1 mm or more.")
+            );
+        }
+        p.ps.picture_free = true;
+
         // Undo takes back one change at a time.
         assert!(p.o.undo());
         assert_eq!(p.drawing(0), picture(40.0, 40.0, 60.0, 50.0));
@@ -4307,10 +4341,30 @@ mod tests {
         p.ed.held_by.insert(page, "Ola".into());
         let (before, mark) = (p.o.project.clone(), p.o.undo_mark());
         p.tab(n);
+        // The fields are shown disabled there: tabbing reaches none of them.
+        assert_eq!(p.ctx.memory(|m| m.focused()), None, "no field takes the focus");
         p.typed("60");
         p.key(egui::Key::Enter);
         assert_eq!(p.o.project, before, "nothing was changed");
         assert_eq!(p.o.undo_mark(), mark, "no undo step");
+        Ok(())
+    }
+
+    /// A picture under 1 mm a side (imported so) moves by its X without its width read as
+    /// changed by rounding (#2148 review).
+    #[test]
+    fn a_tiny_picture_moves_by_its_x() -> Result<(), Box<dyn std::error::Error>> {
+        let n = tabs_to_picture_width()?;
+        let mut p = ShapePanel::new(&[picture(0.0, 0.0, 0.2, 0.2)]);
+        p.tab(n - 2);
+        p.typed("100");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.ps.shape_error, None);
+        let Shape::Picture { min, max, .. } = p.drawing(0) else {
+            unreachable!("still a picture")
+        };
+        assert_eq!(min, wc_core::geom::Point::new(100.0, 0.0));
+        assert!((max.x - 100.2).abs() < 1e-9 && (max.y - 0.2).abs() < 1e-9, "{max:?}");
         Ok(())
     }
 
