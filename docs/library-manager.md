@@ -103,7 +103,10 @@ says which one wins.
   has a footprint drawing and a 3D model, and their sizes, so it is clear whether Attach adds
   or replaces one. For a **project copy**:
   - **Save changes** gives the copy the form's maker, order number, description, symbol and
-    properties. Its id, contacts, footprint and 3D model stay; the id is not renamed.
+    properties. Its id, contacts, footprint and 3D model stay; the id is not renamed. A value
+    changed since the part was picked (on the Cable types tab, elsewhere, or by Undo) is kept
+    for each field, and each property by name, left as it was in the form; one changed in both
+    places is refused, naming it.
   - **Delete** removes the copy. It is refused while a device (as its part or an accessory) or
     a terminal-strip jumper uses it, and the message names them.
 - A **library source's** part is shown but not changed here: Save changes and Delete are
