@@ -486,9 +486,13 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
             Kind::KicadSymbols,
             Kind::Csv,
             Kind::Spreadsheet,
+            Kind::Image,
         ],
     )
     .map_err(e)?;
+    // Pictures are not imported on their own: a DXF's IMAGE entities place the ones packed
+    // next to it (#2115).
+    let (pictures, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(_, kind, _)| *kind == Kind::Image);
     if entries.is_empty() {
         return Err(
             "no importable PDF, DXF, AutomationML, KiCad symbols, CSV lists or Excel lists inside; run `wiringcraft-cli inspect` to see what is there"
@@ -550,6 +554,32 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
     // Removed when it goes out of scope, also on an early return.
     let staging = staging_dir("wiringcraft-archive-").map_err(e)?;
     let tmp = staging.path();
+    // The archive's pictures, at their paths in the archive, so a DXF staged at its own path
+    // finds them as it would next to it on disk. Only when a DXF can place them.
+    let unpacked = tmp.join("files");
+    if entries.iter().any(|(_, kind, _)| *kind == Kind::Dxf) {
+        for (raw, _, data) in &pictures {
+            // A path that climbs out (`..`) or starts elsewhere is not followed.
+            let Some(rel) = archive_path(raw) else {
+                continue;
+            };
+            let path = unpacked.join(rel);
+            // One that cannot be written is said missing by the drawing that places it, and
+            // the reason is told here.
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, data));
+            if let Err(why) = written {
+                err!(
+                    log,
+                    "warning: {}: picture not unpacked: {}",
+                    escape_field(raw),
+                    escape_field(&why.to_string())
+                );
+            }
+        }
+    }
     let mut next = first_page;
     for (i, ((name, raw), kind, data)) in entries.into_iter().enumerate() {
         let ext = match kind {
@@ -557,6 +587,30 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
             Kind::Dxf => "dxf",
             _ => "aml",
         };
+        // A DXF's pictures are looked for in its own folder in the archive, among the pictures
+        // unpacked there. `None` for a path that climbs out or a folder that cannot be made
+        // here: its pictures are then not looked for.
+        let beside = match kind {
+            Kind::Dxf => archive_path(&raw)
+                .map(|rel| {
+                    rel.parent()
+                        .map_or_else(|| unpacked.clone(), |folder| unpacked.join(folder))
+                })
+                .filter(|folder| match std::fs::create_dir_all(folder) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        err!(
+                            log,
+                            "warning: {name}: pictures not looked for: {}",
+                            escape_field(&why.to_string())
+                        );
+                        false
+                    }
+                }),
+            _ => None,
+        };
+        // Staged at a private path, not among the pictures: a picture folder in the archive can
+        // have any name a staged drawing would take.
         let path = tmp.join(format!("{i}.{ext}"));
         std::fs::write(&path, &data).map_err(e)?;
         out!(log, "{name}:");
@@ -587,8 +641,9 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
                     p.pages.push(Page::new(id.clone(), number.to_string(), raw.clone()));
                     p.sort_pages();
                     // A save that fails part way is cleaned up like a failed import.
-                    // Pictures the drawing places are not looked for in the staging folder.
-                    let r = save(dir, &p).and_then(|()| page_dxf_from(dir, &path, None, &id, 1.0, log));
+                    // Pictures the drawing places are looked for among the archive's own,
+                    // next to it in the archive (#2115).
+                    let r = save(dir, &p).and_then(|()| page_dxf_from(dir, &path, beside.as_deref(), &id, 1.0, log));
                     // A drawing that could not be imported leaves no blank page behind.
                     // When that fails too, the entry's own error still counts and the
                     // other entries still come in.
@@ -663,6 +718,25 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
         }
     }
     Ok(())
+}
+
+/// An archive entry's name as a relative path of plain folder and file names (`\\` read as
+/// `/`), or `None` when it climbs out (`..`), starts at a root or names a drive.
+fn archive_path(name: &str) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for part in name.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => return None,
+            p if p.contains(':') => return None,
+            p => path.push(p),
+        }
+    }
+    // A leading `/` gives an empty first part: from a root, not inside the archive.
+    if name.starts_with(['/', '\\']) || path.as_os_str().is_empty() {
+        return None;
+    }
+    Some(path)
 }
 
 /// A DXF drawing onto the page `page` (`import page-dxf`). The pictures its IMAGE entities
@@ -2575,6 +2649,142 @@ mod tests {
             assert!(w.finish().is_ok());
         }
         buf.into_inner()
+    }
+
+    /// A DXF in an archive places the IMAGE pictures packed with it (#2115): one next to it in
+    /// the archive, one at the relative path its image definition names; a picture not in the
+    /// archive is warned about by name, and a path that climbs out of the drawing's folder is
+    /// not followed (only a file of that name next to it would be taken).
+    #[test]
+    fn a_dxf_in_an_archive_places_the_pictures_packed_with_it() {
+        let t = tmp();
+        let dir = t.path().join("p");
+        assert!(store::save(&dir, &Project::new("t")).is_ok());
+        let png = b"\x89PNG\r\n\x1a\nlogo, not decoded here";
+        let stamp = b"\x89PNG\r\n\x1a\nstamp, not decoded here";
+        let outside = b"\x89PNG\r\n\x1a\noutside, not decoded here";
+        let image = |handle: &str| {
+            format!("0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.5\n13\n20\n23\n10\n340\n{handle}\n")
+        };
+        let ents = format!(
+            "0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n{}{}{}{}",
+            image("A1"),
+            image("A2"),
+            image("A3"),
+            image("A4")
+        );
+        let objects = "0\nIMAGEDEF\n5\nA1\n1\nC:\\Drawings\\logo.png\n0\nIMAGEDEF\n5\nA2\n1\nimg\\stamp.png\n\
+            0\nIMAGEDEF\n5\nA3\n1\ngone.png\n0\nIMAGEDEF\n5\nA4\n1\n..\\outside.png\n";
+        let text =
+            format!("0\nSECTION\n2\nENTITIES\n{ents}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n");
+        let file = t.path().join("plant.zip");
+        let bytes = zip_of(&[
+            ("drawings/page.dxf", text.as_bytes()),
+            ("drawings/logo.png", png),
+            ("drawings/img/stamp.png", stamp),
+            ("outside.png", outside),
+            ("../escape.png", outside),
+        ]);
+        assert!(std::fs::write(&file, bytes).is_ok());
+        let mut log = Log::default();
+        assert_eq!(archive(&dir, &file, 1, None, &mut log), Ok(()), "{}", log.text());
+        let p = match load(&dir) {
+            Ok(p) => p,
+            Err(why) => unreachable!("{why}"),
+        };
+        let Some(page) = p.page("dxf-1") else {
+            unreachable!("the drawing's page: {}", log.text())
+        };
+        let mut pictures: Vec<&str> = page
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                wc_core::geom::Shape::Picture { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect();
+        pictures.sort_unstable();
+        assert_eq!(pictures, ["pictures/logo.png", "pictures/stamp.png"], "{}", log.text());
+        assert_eq!(
+            std::fs::read(dir.join("pictures/logo.png")).ok().as_deref(),
+            Some(&png[..])
+        );
+        assert_eq!(
+            std::fs::read(dir.join("pictures/stamp.png")).ok().as_deref(),
+            Some(&stamp[..])
+        );
+        assert!(!dir.join("pictures/outside.png").exists());
+        let warnings: Vec<&str> = log.warnings().collect();
+        assert!(
+            warnings.iter().any(|w| w.contains(
+                "2 IMAGE pictures not drawn: the files are not next to the drawing (gone.png, ..\\outside.png)"
+            )),
+            "{warnings:?}"
+        );
+        // Pictures are not pages of their own.
+        assert_eq!(p.pages.len(), 1, "{}", log.text());
+    }
+
+    /// A picture folder in the archive named like a staged drawing does not stop the drawing
+    /// or the entries after it from coming in (#2145 review).
+    #[test]
+    fn a_picture_folder_named_like_a_staged_drawing_does_not_block_the_import() {
+        let t = tmp();
+        let dir = t.path().join("p");
+        assert!(store::save(&dir, &Project::new("t")).is_ok());
+        let png = b"\x89PNG\r\n\x1a\nlogo, not decoded here";
+        let text = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n\
+            0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.5\n13\n20\n23\n10\n340\nA1\n\
+            0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n0\nIMAGEDEF\n5\nA1\n1\n.wiringcraft-staged-0.dxf\\logo.png\n\
+            0\nENDSEC\n0\nEOF\n";
+        let file = t.path().join("plant.zip");
+        let bytes = zip_of(&[
+            ("drawings/page.dxf", text.as_bytes()),
+            ("drawings/.wiringcraft-staged-0.dxf/logo.png", png),
+            ("drawings/0.dxf/logo.png", png),
+            ("b.aml", AML.as_bytes()),
+        ]);
+        assert!(std::fs::write(&file, bytes).is_ok());
+        let mut log = Log::default();
+        assert_eq!(archive(&dir, &file, 1, None, &mut log), Ok(()), "{}", log.text());
+        let p = match load(&dir) {
+            Ok(p) => p,
+            Err(why) => unreachable!("{why}"),
+        };
+        let Some(page) = p.page("dxf-1") else {
+            unreachable!("the drawing's page: {}", log.text())
+        };
+        let pictures: Vec<&str> = page
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                wc_core::geom::Shape::Picture { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pictures, ["pictures/logo.png"], "{}", log.text());
+        // The entry after the drawing still comes in.
+        assert_eq!(p.pages.len(), 2, "{}", log.text());
+    }
+
+    #[test]
+    fn archive_paths_that_climb_out_are_not_followed() {
+        assert_eq!(
+            archive_path("a/b\\c.png"),
+            Some(PathBuf::from("a").join("b").join("c.png"))
+        );
+        assert_eq!(archive_path("./a.png"), Some(PathBuf::from("a.png")));
+        for bad in [
+            "../a.png",
+            "a/../../b.png",
+            "/etc/a.png",
+            "\\a.png",
+            "C:/a.png",
+            "",
+            "./",
+        ] {
+            assert_eq!(archive_path(bad), None, "{bad:?}");
+        }
     }
 
     #[test]
