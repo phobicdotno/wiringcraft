@@ -71,9 +71,9 @@ From the `ENTITIES` and `BLOCKS` sections:
   upright over its bounds, and said. A file that is not there, or not a PNG or JPEG, leaves the
   picture out with a warning naming it
   (`1 IMAGE picture not drawn: the file is not next to the drawing (C:\scans\logo.bmp)`).
-  `import page-dwg` places the IMAGEs WiringCraft's own DWG reader reads the same way. Pictures
-  in a DXF inside a zip archive, and in the drawings of a SolidWorks Electrical archive, are not
-  placed yet.
+  `import page-dwg` places the IMAGEs WiringCraft's own DWG reader reads the same way. `import archive`
+  takes a DXF's pictures from the archive itself, from the DXF's folder there (#2115). Pictures
+  in the drawings of a SolidWorks Electrical archive are not placed yet.
 
 A binary DXF is refused (`save as ASCII DXF`).
 
