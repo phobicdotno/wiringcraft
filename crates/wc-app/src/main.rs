@@ -478,6 +478,12 @@ struct App {
     /// Counts the panel layouts put in place by Restore, Reset or a move: a new count gives the
     /// side panels new ids, so they open at the widths kept in the preferences.
     dock_gen: u32,
+    /// When a floating panel's window last moved or was resized without the preferences
+    /// being saved since (#2135): saved once it has rested a second, not on every step of a drag.
+    float_unsaved: Option<f64>,
+    /// Each floating panel's window as it was opened: the same each frame, so the window is
+    /// not sent back to a place or size it is being dragged away from.
+    float_opened: std::collections::HashMap<dock::Pane, egui::ViewportBuilder>,
     /// The selection and the comment the Properties panel edits, as of the last frame: a new
     /// pick shows that panel again when it is hidden.
     editing: (Vec<Selection>, Option<String>),
@@ -1447,6 +1453,8 @@ impl App {
             after_open: None,
             preview_behind: None,
             dock_gen: 0,
+            float_unsaved: None,
+            float_opened: Default::default(),
             editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
@@ -9019,6 +9027,7 @@ impl eframe::App for App {
 
         let mut page_actions = Vec::new();
         self.dock_columns(ctx, &plan, &mut page_actions);
+        self.float_windows(ctx, &mut page_actions);
         if let Some(open) = self.open.as_mut() {
             // Keyboard edits wait while a dialog, an import or the symbol editor has the keyboard,
             // as the schematic's arrow keys do.
@@ -9658,6 +9667,91 @@ impl App {
         }
     }
 
+    /// The panels floating in windows of their own (#2135): each in a native window where the
+    /// system can open more than one, else in a window inside the main one. Closing one docks
+    /// the panel again on its side, so it is never lost off screen.
+    fn float_windows(&mut self, ctx: &egui::Context, page_actions: &mut Vec<Action>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        let t = theme::Theme::of(ctx);
+        let mut closed = Vec::new();
+        let floating = self.prefs.dock.floating();
+        self.float_opened.retain(|p, _| floating.contains(p));
+        for pane in floating {
+            let s = *self.prefs.dock.pane(pane);
+            let builder = self
+                .float_opened
+                .entry(pane)
+                .or_insert_with(|| {
+                    let b = egui::ViewportBuilder::default()
+                        .with_title(format!("{} – WiringCraft", pane.title()))
+                        .with_inner_size(s.float_size)
+                        .with_min_inner_size(dock::FLOAT_MIN)
+                        .with_icon(window_icon());
+                    match s.float_at {
+                        Some(at) => b.with_position(at),
+                        None => b,
+                    }
+                })
+                .clone();
+            let id = egui::ViewportId::from_hash_of(("float", pane.title()));
+            let (ed, ps) = (&mut self.ed, &mut self.panels);
+            let (close, at, size) = ctx.show_viewport_immediate(id, builder, |vctx, class| {
+                let mut draw = |ui: &mut egui::Ui| dock_column(ui, &[pane], open, ed, ps, page_actions);
+                if class == egui::ViewportClass::Embedded {
+                    let mut keep = true;
+                    egui::Window::new(pane.title())
+                        .id(egui::Id::new(("float", pane.title())))
+                        .open(&mut keep)
+                        .default_size(s.float_size)
+                        .show(vctx, |ui| draw(ui));
+                    return (!keep, None, None);
+                }
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::new()
+                            .fill(t.panel)
+                            .inner_margin(egui::Margin::symmetric(10, 8)),
+                    )
+                    .show(vctx, |ui| draw(ui));
+                // Kept as the main window's size is: in the units the window opens at.
+                let zoom = vctx.zoom_factor();
+                vctx.input(|i| {
+                    let v = i.viewport();
+                    let scaled = |p: egui::Pos2| [p.x * zoom, p.y * zoom];
+                    (
+                        v.close_requested(),
+                        v.outer_rect
+                            .filter(|_| v.minimized != Some(true))
+                            .map(|r| scaled(r.min)),
+                        v.inner_rect
+                            .filter(|_| v.minimized != Some(true))
+                            .map(|r| scaled(r.size().to_pos2())),
+                    )
+                })
+            });
+            if close {
+                closed.push(pane);
+            } else if self.prefs.dock.pane_mut(pane).keep_float_window(at, size) {
+                self.float_unsaved = Some(ctx.input(|i| i.time));
+            }
+        }
+        for pane in closed {
+            let side = self.prefs.dock.pane(pane).side;
+            self.apply_dock_cmd(dock::DockCmd::MoveTo(pane, side));
+        }
+        if let Some(since) = self.float_unsaved {
+            let rested = ctx.input(|i| i.time) - since;
+            if rested >= 1.0 {
+                self.float_unsaved = None;
+                self.prefs.save();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(1.0 - rested));
+            }
+        }
+    }
+
     /// The user picked or added something whose editor is in the Properties panel (an item on
     /// the sheet, a comment) while that panel is hidden: show it again, on its side and at its
     /// width, as other CAD tools do. Only a new pick does it, so Properties can be hidden while
@@ -9706,6 +9800,15 @@ impl App {
                 self.dock_gen = self.dock_gen.wrapping_add(1);
                 self.prefs.save();
                 self.ed.message = format!("The {} panel is on the {} side now.", p.title(), side.name());
+            }
+            dock::DockCmd::Float(p) => {
+                self.prefs.dock.float(p);
+                self.dock_gen = self.dock_gen.wrapping_add(1);
+                self.prefs.save();
+                self.ed.message = format!(
+                    "The {} panel is in a window of its own now; its ⋯ menu docks it again.",
+                    p.title()
+                );
             }
             dock::DockCmd::MoveAssistant(side) => {
                 self.prefs.dock.assistant_side = side;
@@ -11837,6 +11940,8 @@ mod nudge_tests {
             after_open: None,
             preview_behind: None,
             dock_gen: 0,
+            float_unsaved: None,
+            float_opened: Default::default(),
             editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
@@ -16616,6 +16721,8 @@ mod menu_action_tests {
             after_open: None,
             preview_behind: None,
             dock_gen: 0,
+            float_unsaved: None,
+            float_opened: Default::default(),
             editing: Default::default(),
         };
         (tmp, app, id)
@@ -17015,6 +17122,54 @@ mod menu_action_tests {
         assert_eq!(a.prefs.dock.assistant_side, dock::Side::Left);
     }
 
+    /// Float in own window takes a panel out of its column into a window of its own (inside the
+    /// main one where only one window can open, as here), and Dock puts it back (#2135).
+    #[test]
+    fn a_panel_floats_in_a_window_of_its_own_and_docks_again() -> Result<(), String> {
+        let (_tmp, mut a, _) = app();
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let frame = |a: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 700.0))),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                let plan = a.dock_plan(ctx);
+                let mut actions = Vec::new();
+                a.dock_columns(ctx, &plan, &mut actions);
+                a.float_windows(ctx, &mut actions);
+            });
+            // Where the Symbols heading is painted, and in which layer.
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == "SYMBOLS" => Some(c.clip_rect.center().x),
+                _ => None,
+            })
+        };
+        let docked = frame(&mut a).ok_or("the Symbols panel is not drawn")?;
+        assert!(docked > 1200.0, "docked on the right: {docked}");
+        let before = a.dock_gen;
+        a.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Symbols));
+        assert!(a.prefs.dock.symbols.floating);
+        assert_ne!(a.dock_gen, before, "the column opens without it");
+        assert!(a.ed.message.contains("window of its own"), "{}", a.ed.message);
+        assert!(!a.prefs.dock.column(dock::Side::Right).contains(&dock::Pane::Symbols));
+        let _ = frame(&mut a);
+        let floating = frame(&mut a).ok_or("the floating Symbols panel is not drawn")?;
+        assert!(
+            floating < 1200.0,
+            "in a window of its own, not the right column: {floating}"
+        );
+        // Its menu docks it on either side.
+        a.apply_dock_cmd(dock::DockCmd::MoveTo(dock::Pane::Symbols, dock::Side::Left));
+        assert!(!a.prefs.dock.symbols.floating);
+        assert!(a.prefs.dock.column(dock::Side::Left).contains(&dock::Pane::Symbols));
+        let _ = frame(&mut a);
+        let left = frame(&mut a).ok_or("not drawn docked again")?;
+        assert!(left < 400.0, "docked on the left: {left}");
+        Ok(())
+    }
+
     /// Save panel layout keeps the layout, Restore brings it back and Reset goes back to the
     /// built-in one (#2034).
     #[test]
@@ -17027,6 +17182,11 @@ mod menu_action_tests {
         // A layout of one's own, saved.
         a.prefs.dock.move_to(dock::Pane::Properties, dock::Side::Left);
         a.prefs.dock.set_column_width(dock::Side::Left, 333.0);
+        a.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Comments));
+        a.prefs
+            .dock
+            .comments
+            .keep_float_window(Some([50.0, 60.0]), Some([300.0, 400.0]));
         a.run(Action::PaneDevices);
         a.run(Action::Layers);
         a.run(Action::SavePanelLayout);
@@ -17047,6 +17207,11 @@ mod menu_action_tests {
         assert_eq!(a.prefs.dock.column_width(dock::Side::Left), Some(333.0));
         assert!(!a.prefs.dock.devices.shown);
         assert!(a.show_layers);
+        // The floating window too, with its place and size (#2135).
+        assert_eq!(a.prefs.dock.floating(), [dock::Pane::Comments]);
+        assert_eq!(a.prefs.dock.comments.float_at, Some([50.0, 60.0]));
+        a.run(Action::ResetPanelLayout);
+        assert_eq!(a.prefs.dock.floating(), [], "Reset docks every panel");
     }
 
     /// Picking a comment, adding one or selecting an item while the Properties panel is hidden

@@ -4517,6 +4517,8 @@ mod tests {
             after_open: None,
             preview_behind: None,
             dock_gen: 0,
+            float_unsaved: None,
+            float_opened: Default::default(),
             editing: Default::default(),
         };
         (tmp, app)
