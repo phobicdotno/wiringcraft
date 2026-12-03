@@ -4507,6 +4507,8 @@ mod tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            printing: None,
+            printer_lookup: None,
             zipping: None,
             unarchived: None,
             after_typed: Vec::new(),
