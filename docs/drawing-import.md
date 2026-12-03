@@ -46,7 +46,10 @@ From the `ENTITIES` and `BLOCKS` sections:
   `%%p` become ⌀, ° and ±;
 - LEADER, with its arrow head;
 - INSERT (a block reference), drawn as the block's contents, turned, scaled, mirrored and as an
-  array as placed. Blocks inside blocks are followed 8 levels deep;
+  array as placed. Blocks inside blocks are followed 8 levels deep. One import draws at most
+  2 000 000 entities and 10 000 000 points (a line has two, a polyline one per vertex), block
+  copies counted one by one, so a small block of a long polyline in a huge array cannot fill the
+  memory; what is left out past that is counted in a warning;
 - DIMENSION, drawn by the block the file keeps for it;
 - WIPEOUT, as a mask: its clip boundary filled with the paper's colour, so what is drawn before
   it is hidden as in the drawing. On screen the mask takes the paper's colour of the light or

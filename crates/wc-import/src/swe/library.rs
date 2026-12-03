@@ -1005,7 +1005,7 @@ fn read_named_blocks(
     let mut by_id: BTreeMap<String, (String, Symbol)> = BTreeMap::new();
     let mut skipped = 0usize;
     // One entity budget for every block drawing, like the project import's.
-    let mut budget = drawings.map_or(0, SweDrawings::draw_limit);
+    let mut budget = crate::dxf::Budget::new(drawings.map_or(0, SweDrawings::draw_limit));
     let mut not_drawn: BTreeMap<String, usize> = BTreeMap::new();
     // Blocks boxed, and blocks drawn only in part, because that budget ran out.
     let (mut over_budget, mut cut_short) = (0usize, 0usize);

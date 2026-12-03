@@ -90,8 +90,64 @@ pub const MAX_DRAWN: usize = 2_000_000;
 /// is left out before its points are made, and counted.
 pub const MAX_BULGED_POINTS: usize = 200_000;
 
-/// The key under which entities left out over [`MAX_DRAWN`] are counted.
+/// The most points one import makes, block references expanded (#2150): a small block of one
+/// long polyline inserted as a large MINSERT array stays under [`MAX_DRAWN`] entities but would
+/// otherwise make billions of points. A line takes two, a polyline one per vertex.
+pub const MAX_POINTS: usize = 10_000_000;
+
+/// The key under which entities left out over [`MAX_DRAWN`] or [`MAX_POINTS`] are counted.
 pub(crate) const OVER_LIMIT: &str = "over the limit";
+
+/// What one import may still draw: entities visited (block copies expanded) and points made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Budget {
+    pub entities: usize,
+    pub points: usize,
+}
+
+impl Budget {
+    /// `entities` entities and [`MAX_POINTS`] points.
+    pub(crate) const fn new(entities: usize) -> Self {
+        Self {
+            entities,
+            points: MAX_POINTS,
+        }
+    }
+
+    /// Nothing more may be drawn.
+    fn spent(&self) -> bool {
+        self.entities == 0 || self.points == 0
+    }
+}
+
+/// The points shape `s` holds, as [`Budget::points`] counts them.
+fn shape_points(s: &Shape) -> usize {
+    match s {
+        Shape::Polyline { points, .. } | Shape::Mask { points, .. } => points.len(),
+        Shape::Line { .. } | Shape::Rect { .. } | Shape::Picture { .. } | Shape::Dimension { .. } => 2,
+        Shape::Circle { .. } | Shape::Arc { .. } | Shape::Text { .. } => 1,
+    }
+}
+
+/// Put `s` on `out` when `budget` has room for its points. When it has not, `s` is left out
+/// and counted, and nothing more is drawn: the points budget is spent.
+fn put(
+    out: &mut Vec<(String, Shape)>,
+    layer: String,
+    s: Shape,
+    budget: &mut Budget,
+    skipped: &mut BTreeMap<String, usize>,
+) {
+    let n = shape_points(&s);
+    if n > budget.points {
+        budget.points = 0;
+        let over = skipped.entry(OVER_LIMIT.to_owned()).or_default();
+        *over = over.saturating_add(1);
+        return;
+    }
+    budget.points -= n;
+    out.push((layer, s));
+}
 
 /// Shapes and POINT positions, each with its layer.
 pub(crate) type Drawn = (Vec<(String, Shape)>, Vec<(String, Point)>);
@@ -99,7 +155,7 @@ pub(crate) type Drawn = (Vec<(String, Shape)>, Vec<(String, Point)>);
 /// Draw `ents` of `d` as page shapes with their layers (y flipped, unscaled), block references
 /// expanded, and the POINT positions. Entities not drawn are counted in `skipped`. Each entity
 /// visited takes one from `budget`; when it runs out the rest is left out (and counted).
-pub(crate) fn draw(d: &Drawing, ents: &[Entity], skipped: &mut BTreeMap<String, usize>, budget: &mut usize) -> Drawn {
+pub(crate) fn draw(d: &Drawing, ents: &[Entity], skipped: &mut BTreeMap<String, usize>, budget: &mut Budget) -> Drawn {
     draw_mapped(d, ents, Xf::ID.m, 0.0, skipped, budget)
 }
 
@@ -111,7 +167,7 @@ pub(crate) fn draw_mapped(
     m: [f64; 4],
     rot: f64,
     skipped: &mut BTreeMap<String, usize>,
-    budget: &mut usize,
+    budget: &mut Budget,
 ) -> Drawn {
     let mut out = Vec::new();
     let mut points = Vec::new();
@@ -431,7 +487,7 @@ fn shapes(
     out: &mut Vec<(String, Shape)>,
     points: &mut Vec<(String, Point)>,
     skipped: &mut BTreeMap<String, usize>,
-    budget: &mut usize,
+    budget: &mut Budget,
 ) {
     if depth > MAX_NESTING {
         // Block nesting this deep is either a cycle or not worth drawing; say what is left out.
@@ -478,13 +534,13 @@ fn shapes(
     // are left out with it, as on a page.
     let mut in_invisible_insert = false;
     for (i, e) in ents.iter().enumerate() {
-        if *budget == 0 {
+        if budget.spent() {
             // This entity and every one after it at this level are left out.
             let over = skipped.entry(OVER_LIMIT.to_owned()).or_default();
             *over = over.saturating_add(ents.len() - i);
             return;
         }
-        *budget -= 1;
+        budget.entities -= 1;
         // Charged to the budget like any other entity, so a repeated block cannot walk them free.
         if e.kind == "ATTRIB" && in_invisible_insert {
             continue;
@@ -609,14 +665,17 @@ fn shapes(
                     if all.len() > vs.len() {
                         *skipped.entry(LEADER_BAD_VERTICES.to_owned()).or_default() += all.len() - vs.len();
                     }
-                    out.push((
+                    put(
+                        out,
                         layer.clone(),
                         Shape::Polyline {
                             points: pts,
                             closed: false,
                             filled: false,
                         },
-                    ));
+                        budget,
+                        skipped,
+                    );
                     // 71 = 1: a filled arrow head with its tip on the first vertex, pointing
                     // along the first segment, AutoCAD's metric default size (2.5 long, 0.83
                     // wide), made in the entity's own coordinates so a placement scales it.
@@ -725,7 +784,7 @@ fn shapes(
                 }
                 for lp in outlines {
                     if let Some(s) = polyline(lp.into_iter().map(|(x, y)| q(x, y)).collect(), true, filled) {
-                        out.push((layer.clone(), s));
+                        put(out, layer.clone(), s, budget, skipped);
                     }
                 }
                 None
@@ -873,7 +932,7 @@ fn shapes(
                         *deep = deep.saturating_add(cells.saturating_mul(inner.len()));
                     }
                     for cell in 0..if too_deep { 0 } else { cells } {
-                        if *budget == 0 {
+                        if budget.spent() {
                             // The copies not drawn are counted like the entities in them.
                             let over = skipped.entry(OVER_LIMIT.to_owned()).or_default();
                             *over = over.saturating_add((cells - cell).saturating_mul(inner.len()));
@@ -967,7 +1026,7 @@ fn shapes(
                 let left_out = skipped.entry(key.to_owned()).or_default();
                 *left_out = left_out.saturating_add(1);
             }
-            Some(s) => out.push((layer, s)),
+            Some(s) => put(out, layer, s, budget, skipped),
             None => {}
         }
     }
@@ -1114,13 +1173,13 @@ fn symbol_extent(
     e: &Entity,
     at: (f64, f64),
     extents: &mut BTreeMap<String, Option<Extent>>,
-    budget: &mut usize,
+    budget: &mut Budget,
 ) -> Vec<(f64, f64)> {
     let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
         return vec![at];
     };
     let extent = *extents.entry(name.clone()).or_insert_with(|| {
-        if *budget == 0 {
+        if budget.spent() {
             return None;
         }
         let mut skipped = BTreeMap::new();
@@ -2604,7 +2663,9 @@ pub(crate) fn skipped_warnings(skipped: BTreeMap<String, usize>) -> Vec<String> 
         .into_iter()
         .map(|(kind, n)| {
             if kind == OVER_LIMIT {
-                format!("{n} entities not drawn: the drawing expands to more than {MAX_DRAWN} entities")
+                format!(
+                    "{n} entities not drawn: the drawing expands to more than {MAX_DRAWN} entities or {MAX_POINTS} points"
+                )
             } else if kind == TOO_DEEP {
                 let s = if n == 1 { "y" } else { "ies" };
                 format!(
@@ -2815,7 +2876,7 @@ pub fn symbol_with_warnings(text: &str, id: &str, name: &str) -> Result<(wc_core
         &mut raw,
         &mut points,
         &mut skipped,
-        &mut { MAX_DRAWN },
+        &mut Budget::new(MAX_DRAWN),
     );
     let mut pins: Vec<(Option<String>, Point)> = points.into_iter().map(|(_, p)| (None, p)).collect();
     let mut labels = Vec::new();
@@ -2865,7 +2926,7 @@ pub fn footprint(text: &str) -> Result<(wc_core::Footprint, Vec<String>)> {
         &mut raw,
         &mut points,
         &mut skipped,
-        &mut { MAX_DRAWN },
+        &mut Budget::new(MAX_DRAWN),
     );
     let graphics: Vec<Shape> = raw.into_iter().map(|(_, s)| s).collect();
     let warnings = skipped_warnings(skipped);
@@ -3021,13 +3082,13 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     let mut plain = Vec::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     // Placed symbols take from the same budget as the drawn entities.
-    let mut budget = MAX_DRAWN;
+    let mut budget = Budget::new(MAX_DRAWN);
     // Where the symbols placed so far lie, in the file's coordinates ([`symbol_extent`]), and
     // where in `plain` the WIPEOUTs drawn after them that cover one are (#2085): see
     // [`covers_a_placed_symbol`]. Their masks are drawn over the symbols (#2101).
     let mut placed: Vec<Vec<(f64, f64)>> = Vec::new();
     let mut extents = BTreeMap::new();
-    let mut extent_work = SYMBOL_EXTENT_WORK;
+    let mut extent_work = Budget::new(SYMBOL_EXTENT_WORK);
     let mut masks_over: Vec<usize> = Vec::new();
     // Every mask checked (a WIPEOUT, or a block reference drawing one: #2107), with how many
     // symbols were placed before it, and the last one past the check's limit: what goes over
@@ -3106,12 +3167,12 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                 let (ix, iy, mirror) = (e.f(10), e.f(20), e.f_or(41, 1.0) < 0.0);
                 let mut tag = tag;
                 for cell in 0..copies {
-                    if budget == 0 {
+                    if budget.spent() {
                         let over = skipped.entry(OVER_LIMIT.to_owned()).or_default();
                         *over = over.saturating_add(copies - cell);
                         break;
                     }
-                    budget -= 1;
+                    budget.entities -= 1;
                     if odd {
                         let entry = odd_angles.entry((*id).clone()).or_default();
                         if in_range {
@@ -3415,7 +3476,7 @@ mod tests {
         // An entity whose kind is the too-deep key, after that count reached usize::MAX.
         let d = parse(&dxf(&format!("0\n{TOO_DEEP}\n"), ""))?;
         let mut skipped = BTreeMap::from([(TOO_DEEP.to_owned(), usize::MAX)]);
-        let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut { MAX_DRAWN });
+        let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut Budget::new(MAX_DRAWN));
         assert!(shapes.is_empty());
         assert_eq!(skipped.get(TOO_DEEP), Some(&usize::MAX), "{skipped:?}");
         Ok(())
@@ -4035,26 +4096,26 @@ mod tests {
         let [points, lines] = d.entities.as_slice() else {
             unreachable!("two inserts: {:?}", d.entities.len())
         };
-        let mut budget = SYMBOL_EXTENT_WORK;
+        let mut budget = Budget::new(SYMBOL_EXTENT_WORK);
         assert_eq!(
             symbol_extent(&d, points, (0.0, 0.0), &mut BTreeMap::new(), &mut budget),
             [(0.0, 0.0)]
         );
         // One of the two lines drawn: not measured, and not remembered as measured.
         let mut extents = BTreeMap::new();
-        let mut budget = 1;
+        let mut budget = Budget::new(1);
         assert_eq!(
             symbol_extent(&d, lines, (0.0, 0.0), &mut extents, &mut budget),
             [(0.0, 0.0)]
         );
         assert_eq!(extents.get("L"), Some(&None), "{extents:?}");
         // Both lines with exactly the work left.
-        let mut budget = 2;
+        let mut budget = Budget::new(2);
         assert_eq!(
             symbol_extent(&d, lines, (0.0, 0.0), &mut BTreeMap::new(), &mut budget),
             [(-10.0, 0.0), (110.0, 0.0), (110.0, 100.0), (-10.0, 100.0)]
         );
-        assert_eq!(budget, 0);
+        assert_eq!(budget.entities, 0);
         Ok(())
     }
 
@@ -4538,7 +4599,7 @@ mod tests {
         for arrow in [0, 1] {
             let d = parse(&dxf(&leader(arrow), ""))?;
             let mut skipped = BTreeMap::new();
-            let mut budget = MAX_DRAWN;
+            let mut budget = Budget::new(MAX_DRAWN);
             let (shapes, _) = draw_mapped(&d, &d.entities, [1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
             assert!(skipped.is_empty(), "{skipped:?}");
             assert_eq!(shapes.len(), 1 + arrow as usize, "{shapes:?}");
@@ -4594,7 +4655,7 @@ mod tests {
                       0\nARC\n10\n0\n20\n0\n40\n2\n50\n0\n51\n90\n0\nENDBLK\n";
         let d = parse(&dxf("0\nINSERT\n2\nINNER\n10\n0\n20\n0\n50\n90\n", blocks))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         let (shapes, _) = draw_mapped(&d, &d.entities, [-1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
         let near = |a: Point, b: Point| a.distance(b) < 1e-9;
         // (10, 0) turns to (0, 10), stays there when mirrored in x, and is (0, -10) on the page.
@@ -4623,7 +4684,7 @@ mod tests {
             blocks,
         ))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         let (shapes, _) = draw_mapped(&d, &d.entities, [1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
         let polylines: Vec<(&Vec<Point>, bool)> = shapes
             .iter()
@@ -4690,7 +4751,7 @@ mod tests {
                       0\nARC\n10\n1e308\n20\n0\n40\n1e308\n50\n0\n51\n90\n0\nENDBLK\n";
         let d = parse(&dxf("0\nINSERT\n2\nB\n10\n0\n20\n0\n41\n0.5\n42\n0.25\n", blocks))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         let (shapes, _) = draw_mapped(&d, &d.entities, [1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
         assert_eq!(shapes.len(), 2, "{shapes:?} {skipped:?}");
         for (_, s) in &shapes {
@@ -4702,7 +4763,7 @@ mod tests {
         // One whose placed points are out of range is left out and counted.
         let d = parse(&dxf("0\nINSERT\n2\nB\n10\n0\n20\n0\n41\n4\n42\n1\n", blocks))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         let (shapes, _) = draw_mapped(&d, &d.entities, [1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
         assert!(shapes.is_empty(), "{shapes:?}");
         assert_eq!(skipped.get(STRETCHED_NOT_NUMBERS), Some(&2), "{skipped:?}");
@@ -4715,7 +4776,7 @@ mod tests {
         let draw = |blocks: &str, insert: &str| -> Result<Drawn> {
             let d = parse(&dxf(insert, blocks))?;
             let mut skipped = BTreeMap::new();
-            let mut budget = MAX_DRAWN;
+            let mut budget = Budget::new(MAX_DRAWN);
             let (shapes, _) = draw_mapped(&d, &d.entities, [1.0, 0.0, 0.0, 1.0], 0.0, &mut skipped, &mut budget);
             Ok((shapes, skipped))
         };
@@ -4992,7 +5053,7 @@ mod tests {
             &mut raw,
             &mut points,
             &mut skipped,
-            &mut { MAX_DRAWN },
+            &mut Budget::new(MAX_DRAWN),
         );
         Ok((raw.into_iter().map(|(_, s)| s).collect(), skipped))
     }
@@ -5444,15 +5505,46 @@ mod tests {
         // A huge array stops at the budget and counts the copies left out.
         let d = parse(&dxf("0\nINSERT\n2\nB\n70\n30000\n71\n30000\n44\n1\n", blocks))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = 10;
+        let mut budget = Budget::new(10);
         let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut budget);
         assert_eq!(shapes.len(), 9);
         assert_eq!(skipped.get(OVER_LIMIT), Some(&(30_000 * 30_000 - 9)), "{skipped:?}");
+        // A small block of one long polyline in a large array stays far under the entity
+        // budget, but stops at the points budget: the copies after it are counted (#2150).
+        let mut long = String::from("0\nBLOCK\n2\nP\n10\n0\n20\n0\n0\nLWPOLYLINE\n90\n10000\n");
+        for i in 0..10_000 {
+            long.push_str(&format!("10\n{i}\n20\n{}\n", i % 2));
+        }
+        long.push_str("0\nENDBLK\n");
+        let d = parse(&dxf("0\nINSERT\n2\nP\n70\n1000\n71\n1000\n44\n1\n45\n1\n", &long))?;
+        let started = std::time::Instant::now();
+        let mut skipped = BTreeMap::new();
+        let mut budget = Budget::new(MAX_DRAWN);
+        let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut budget);
+        let made: usize = shapes.iter().map(|(_, s)| shape_points(s)).sum();
+        assert!(made <= MAX_POINTS, "{made}");
+        assert_eq!(shapes.len(), MAX_POINTS / 10_000);
+        assert_eq!(budget.points, 0);
+        assert!(
+            budget.entities > MAX_DRAWN - 2 * MAX_POINTS / 10_000,
+            "the entity budget is barely used"
+        );
+        // The copy that did not fit, and every copy after it.
+        assert_eq!(
+            skipped.get(OVER_LIMIT),
+            Some(&(1 + 1_000_000 - MAX_POINTS / 10_000 - 1)),
+            "{skipped:?}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "{:?}",
+            started.elapsed()
+        );
         // A count already there and a bulk count past usize::MAX stop at usize::MAX.
         let two = "0\nBLOCK\n2\nB\n10\n0\n20\n0\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n0\nLINE\n10\n0\n20\n0\n11\n0\n21\n1\n0\nENDBLK\n";
         let d = parse(&dxf("0\nINSERT\n2\nB\n70\n1e12\n71\n1e12\n", two))?;
         let mut skipped = BTreeMap::from([(OVER_LIMIT.to_owned(), 5)]);
-        let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut 1);
+        let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut Budget::new(1));
         assert!(shapes.is_empty());
         assert_eq!(skipped.get(OVER_LIMIT), Some(&usize::MAX), "{skipped:?}");
         Ok(())
@@ -5465,7 +5557,7 @@ mod tests {
         // At the nesting limit every copy would be turned away: counted without visiting them.
         let d = parse(&dxf(big, blocks))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         let mut out = Vec::new();
         shapes(
             &d,
@@ -5482,7 +5574,7 @@ mod tests {
         );
         assert!(out.is_empty());
         assert_eq!(skipped.get(TOO_DEEP), Some(&(30_000 * 30_000)), "{skipped:?}");
-        assert_eq!(budget, MAX_DRAWN - 1);
+        assert_eq!(budget.entities, MAX_DRAWN - 1);
         // Spacing so large the third copy lands past the numbers: its line is left out with a
         // warning, the first two are drawn.
         let (g, skipped) = drawn("0\nINSERT\n2\nB\n70\n3\n71\n1\n44\n1e308\n", blocks)?;
@@ -5515,7 +5607,7 @@ mod tests {
                 &mut raw,
                 &mut Vec::new(),
                 &mut skipped,
-                &mut { MAX_DRAWN },
+                &mut Budget::new(MAX_DRAWN),
             );
             assert!(skipped.is_empty(), "{skipped:?}");
             assert!(!raw.is_empty(), "{raw:?}");
@@ -5640,11 +5732,11 @@ mod tests {
         let line = "0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n";
         let d = parse(&dxf(&line.repeat(5), ""))?;
         let mut skipped = BTreeMap::new();
-        let mut budget = 2;
+        let mut budget = Budget::new(2);
         let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut budget);
         assert_eq!(shapes.len(), 2);
         assert_eq!(skipped.get(OVER_LIMIT), Some(&3), "{skipped:?}");
-        assert_eq!(budget, 0);
+        assert_eq!(budget.entities, 0);
         Ok(())
     }
 
@@ -5657,19 +5749,19 @@ mod tests {
         // the two lines after it are counted as over the limit, and nothing is drawn.
         let line = "0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n";
         let d = parse(&dxf(&format!("{hidden}{line}{line}"), blocks))?;
-        let (mut skipped, mut budget) = (BTreeMap::new(), 3);
+        let (mut skipped, mut budget) = (BTreeMap::new(), Budget::new(3));
         let (shapes, _) = draw(&d, &d.entities, &mut skipped, &mut budget);
         assert!(shapes.is_empty(), "{shapes:?}");
         assert_eq!(skipped.get(OVER_LIMIT), Some(&3), "{skipped:?}");
-        assert_eq!(budget, 0);
+        assert_eq!(budget.entities, 0);
         // A block holding such an INSERT, placed as a 4 x 5 array: each copy walks the
         // attributes again and pays for them, so the budget runs out instead of being walked free.
         let rep = format!("0\nBLOCK\n2\nREP\n{hidden}0\nENDBLK\n");
         let arr = "0\nINSERT\n2\nREP\n10\n0\n20\n0\n70\n4\n71\n5\n44\n1\n45\n1\n";
         let d = parse(&dxf(arr, &format!("{blocks}{rep}")))?;
-        let (mut skipped, mut budget) = (BTreeMap::new(), 50);
+        let (mut skipped, mut budget) = (BTreeMap::new(), Budget::new(50));
         draw(&d, &d.entities, &mut skipped, &mut budget);
-        assert_eq!(budget, 0, "20 copies of 4 entities need more than 50");
+        assert_eq!(budget.entities, 0, "20 copies of 4 entities need more than 50");
         assert!(skipped.get(OVER_LIMIT).is_some_and(|n| *n > 0), "{skipped:?}");
         Ok(())
     }
@@ -5758,7 +5850,7 @@ mod tests {
         let d = parse(&dxf_with_images(ents, objects))?;
         assert_eq!(d.images.get("2A").map(String::as_str), Some("C:\\Drawings\\logo.png"));
         let (mut raw, mut points, mut skipped) = (Vec::new(), Vec::new(), BTreeMap::new());
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         shapes(
             &d,
             &d.entities,
@@ -5819,7 +5911,7 @@ mod tests {
         let objects = "0\nIMAGEDEF\n5\n2A\n1\nlogo.png\n";
         let d = parse(&dxf_with_images(ents, objects))?;
         let (mut raw, mut points, mut skipped) = (Vec::new(), Vec::new(), BTreeMap::new());
-        let mut budget = MAX_DRAWN;
+        let mut budget = Budget::new(MAX_DRAWN);
         shapes(
             &d,
             &d.entities,
@@ -6290,7 +6382,7 @@ mod tests {
             &mut raw,
             &mut Vec::new(),
             &mut skipped,
-            &mut { MAX_DRAWN },
+            &mut Budget::new(MAX_DRAWN),
         );
         assert!(skipped.is_empty(), "{skipped:?}");
         let lines: Vec<(Point, Point)> = raw
@@ -6617,7 +6709,8 @@ mod tests {
         // At a scale where the loop overflows once placed, the loop is left out: only that is
         // said, not a spline drawn through its points.
         let d = parse(&dxf(&hatch("1"), ""))?;
-        let (mut raw, mut points, mut skipped, mut budget) = (Vec::new(), Vec::new(), BTreeMap::new(), MAX_DRAWN);
+        let (mut raw, mut points, mut skipped, mut budget) =
+            (Vec::new(), Vec::new(), BTreeMap::new(), Budget::new(MAX_DRAWN));
         shapes(
             &d,
             &d.entities,
@@ -6704,7 +6797,8 @@ mod tests {
         // scale; its points alone would not.
         let ents = "0\nSPLINE\n71\n2\n11\n0\n21\n0\n11\n0.5\n21\n1\n11\n1\n21\n1\n";
         let d = parse(&format!("0\nSECTION\n2\nENTITIES\n{ents}0\nENDSEC\n0\nEOF\n"))?;
-        let (mut raw, mut points, mut skipped, mut budget) = (Vec::new(), Vec::new(), BTreeMap::new(), MAX_DRAWN);
+        let (mut raw, mut points, mut skipped, mut budget) =
+            (Vec::new(), Vec::new(), BTreeMap::new(), Budget::new(MAX_DRAWN));
         shapes(
             &d,
             &d.entities,

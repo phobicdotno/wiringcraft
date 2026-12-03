@@ -1545,7 +1545,7 @@ fn local_pins(s: &SweSymbol) -> Vec<(String, Point)> {
 fn draw_symbol(
     p: &SweProject,
     s: &SweSymbol,
-    budget: &mut usize,
+    budget: &mut crate::dxf::Budget,
     skipped: &mut BTreeMap<String, usize>,
 ) -> (Option<Vec<Shape>>, bool) {
     let over_before = skipped.get(crate::dxf::OVER_LIMIT).copied().unwrap_or(0);
@@ -1928,7 +1928,7 @@ pub fn build_with(
     let mut fallback_blocks: BTreeSet<String> = BTreeSet::new();
     let mut pages_with_drawing = 0usize;
     // One budget for every drawing of the import, like the DWG reader's own.
-    let mut draw_budget = p.drawings.draw_limit();
+    let mut draw_budget = crate::dxf::Budget::new(p.drawings.draw_limit());
     // Entities of the drawings left out while drawing, and symbols that fell back to boxes
     // only because that budget ran out.
     let mut draw_skipped: BTreeMap<String, usize> = BTreeMap::new();
@@ -2580,8 +2580,9 @@ pub fn build_with(
 
     if let Some(n) = draw_skipped.get(crate::dxf::OVER_LIMIT) {
         warnings.push(format!(
-            "the symbol and page drawings reached the limit of {} entities; {n} more were left out",
-            p.drawings.draw_limit()
+            "the symbol and page drawings reached the limit of {} entities or {} points; {n} more were left out",
+            p.drawings.draw_limit(),
+            crate::dxf::MAX_POINTS
         ));
     }
     if unknown_component > 0 {
