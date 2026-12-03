@@ -68,8 +68,15 @@ pub fn rows(p: &Project) -> Vec<Row> {
         }
     }
     for s in &p.meta.potential_specs {
-        for end in [&s.spec.from_end, &s.spec.to_end].into_iter().flatten() {
-            count(&mut rows, end, true);
+        // A row counts once for a type, also when both its ends have it.
+        let (from, to) = (s.spec.from_end.as_deref(), s.spec.to_end.as_deref());
+        if let Some(f) = from {
+            count(&mut rows, f, true);
+        }
+        if let Some(t) = to
+            && !from.is_some_and(|f| same(f, t))
+        {
+            count(&mut rows, t, true);
         }
     }
     if let Some(unlisted) = rows.get_mut(listed..) {
@@ -220,6 +227,16 @@ mod tests {
                 ..WireSpec::default()
             },
         });
+        p.meta.potential_specs.push(crate::potential_spec::PotentialSpec {
+            potential: "0V".into(),
+            spec: WireSpec {
+                from_end: Some("Ring lug M5".into()),
+                to_end: Some("ring lug M5".into()),
+                ..WireSpec::default()
+            },
+        });
+        let lug = rows(&p).into_iter().find(|r| r.name == "ring lug M5");
+        assert_eq!(lug.map(|r| (r.ends, r.potentials)), Some((1, 2)), "each row once");
         assert_eq!(rename(&mut p, "ring lug M5", "ring lug M6")?, 1);
         assert_eq!(p.meta.terminations[0], "ring lug M6");
         assert_eq!(p.pages[0].wires[0].spec.to_end.as_deref(), Some("ring lug M6"));

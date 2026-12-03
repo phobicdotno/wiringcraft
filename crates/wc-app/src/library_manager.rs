@@ -648,6 +648,9 @@ pub struct LibraryManager {
     /// The termination type picked in the list, and the name typed for a new or renamed one.
     pub picked_termination: Option<String>,
     pub termination_name: String,
+    /// The termination types listed, and the project version they were read for.
+    termination_rows: Vec<wc_core::termination::Row>,
+    termination_rows_for: Option<u64>,
 }
 
 impl LibraryManager {
@@ -679,6 +682,16 @@ impl LibraryManager {
             self.part_rows_for = Some(now);
         }
         &self.part_rows
+    }
+
+    /// The termination types listed, read again when the project changed.
+    pub fn termination_rows(&mut self, open: &Open) -> &[wc_core::termination::Row] {
+        let now = open.revision();
+        if self.termination_rows_for != Some(now) {
+            self.termination_rows = wc_core::termination::rows(&open.project);
+            self.termination_rows_for = Some(now);
+        }
+        &self.termination_rows
     }
 
     /// The macros listed, read again when the project or its library changed, or a macro was
@@ -1505,7 +1518,16 @@ impl LibraryManager {
     fn terminations_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
         let theme = Theme::of(ui.ctx());
         ui.label(RichText::new(TERMINATIONS_NOTE).color(theme.faint));
-        let rows = wc_core::termination::rows(&open.project);
+        let rows = self.termination_rows(open).to_vec();
+        // A pick that no longer exists (taken back by Undo, say) is dropped: Rename and Remove
+        // would find nothing to change (#2158 review).
+        if self
+            .picked_termination
+            .as_deref()
+            .is_some_and(|p| !rows.iter().any(|r| wc_core::termination::same(p, &r.name)))
+        {
+            self.picked_termination = None;
+        }
         if rows.is_empty() {
             ui.label(RichText::new("No termination types yet: add one below.").color(theme.faint));
         }
@@ -1610,6 +1632,12 @@ impl LibraryManager {
         let Some(old) = self.picked_termination.clone() else {
             return;
         };
+        let rows = wc_core::termination::rows(&open.project);
+        if !rows.iter().any(|r| wc_core::termination::same(&r.name, &old)) {
+            self.picked_termination = None;
+            self.message = format!("Not renamed: {old} is no longer used or listed.");
+            return;
+        }
         let new = self.termination_name.trim().to_owned();
         self.message = match rename_termination(open, &old, &new) {
             Ok(ends) => {
@@ -2702,6 +2730,23 @@ mod tests {
         assert_eq!(m.message, "Renamed ring lug M5 to ring lug M6 (1 wire end).");
         let end = |o: &Open| o.project.pages[0].wires.last().and_then(|w| w.spec.from_end.clone());
         assert_eq!(end(&o).as_deref(), Some("ring lug M6"));
+
+        // A pick taken back by Undo is not renamed again as if it were there.
+        m.termination_name = "ferrule 2.5 mm²".into();
+        m.add_termination(&mut o);
+        m.picked_termination = Some("ferrule 2.5 mm²".into());
+        m.termination_name = "ferrule 4 mm²".into();
+        m.rename_termination(&mut o);
+        assert_eq!(m.message, "Renamed ferrule 2.5 mm² to ferrule 4 mm² (0 wire ends).");
+        o.undo();
+        o.undo();
+        assert_eq!(o.project.meta.terminations, ["ferrule 1.5 mm²"]);
+        let steps = o.undo_steps();
+        m.termination_name = "ferrule 6 mm²".into();
+        m.rename_termination(&mut o);
+        assert!(m.message.contains("no longer used or listed"), "{}", m.message);
+        assert_eq!(m.picked_termination, None);
+        assert_eq!(o.undo_steps(), steps);
 
         m.picked_termination = Some("ferrule 1.5 mm²".into());
         m.remove_termination(&mut o);
