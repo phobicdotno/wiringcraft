@@ -10652,7 +10652,7 @@ fn ask_before_terminate(ctx: &egui::Context) {
     /// `-[delegate applicationShouldTerminate:]`.
     unsafe extern "C-unwind" fn should_terminate(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> usize {
         if let Some(ctx) = CONTEXT.get() {
-            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            terminate_as_close(ctx);
         }
         TERMINATE_CANCEL
     }
@@ -10688,6 +10688,21 @@ fn ask_before_terminate(ctx: &egui::Context) {
             imp,
             c"Q@:@".as_ptr(),
         );
+    }
+}
+
+/// Turn a terminate (Dock > Quit, logout, shutdown) into a close of the main window, which asks
+/// about unsaved changes as its close button does. A minimized window is restored and brought
+/// to the front first, so the question shows instead of waiting unseen in the Dock (#2154
+/// review).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn terminate_as_close(ctx: &egui::Context) {
+    for cmd in [
+        egui::ViewportCommand::Minimized(false),
+        egui::ViewportCommand::Focus,
+        egui::ViewportCommand::Close,
+    ] {
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, cmd);
     }
 }
 
@@ -17349,6 +17364,27 @@ mod menu_action_tests {
         assert!(!a.float_opened.contains_key(&dock::Pane::Comments));
         assert!(a.prefs.dock.comments.floating);
         Ok(())
+    }
+
+    /// A terminate from the Dock, a logout or a shutdown restores and focuses the main window
+    /// before asking it to close, so the unsaved-changes question is seen (#2154 review).
+    #[test]
+    fn a_terminate_restores_the_main_window_and_asks_it_to_close() {
+        let ctx = egui::Context::default();
+        let out = ctx.run(egui::RawInput::default(), terminate_as_close);
+        let commands = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            commands,
+            [
+                egui::ViewportCommand::Minimized(false),
+                egui::ViewportCommand::Focus,
+                egui::ViewportCommand::Close,
+            ]
+        );
     }
 
     /// A save, close or exit waits a frame for a value typed in a floating panel's own window,
