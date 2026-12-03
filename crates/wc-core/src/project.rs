@@ -116,6 +116,10 @@ pub struct ProjectMeta {
     /// ([`crate::terminal_type`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal_types: Vec<String>,
+    /// Page templates saved under a name, to switch [`ProjectMeta::template`] between
+    /// ([`crate::title_blocks`]).
+    #[serde(default, rename = "saved_title_block", skip_serializing_if = "Vec::is_empty")]
+    pub saved_title_blocks: Vec<crate::title_blocks::SavedTitleBlock>,
     /// The project's classification: the category tree symbols and parts are filed under
     /// ([`crate::classification`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -968,6 +972,7 @@ impl ProjectMeta {
             pdf_reports: None,
             wire_reserve: None,
             potential_specs: Vec::new(),
+            saved_title_blocks: Vec::new(),
             duct_depth: None,
             rail_reserve: None,
             terminations: Vec::new(),

@@ -12,9 +12,9 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has eight: **Library sources**, **Symbols**,
-**Manufacturer parts**, **Macros**, **Wire terminations**, **Cable types**, **Terminal types**
-and **Classification**. Title blocks follow as their own tab (issue #2035).
+The window has a tab per kind of item. Today it has nine: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros**, **Wire terminations**, **Cable types**, **Terminal types**,
+**Classification** and **Title blocks** (issue #2035).
 
 ## Library sources
 
@@ -246,6 +246,25 @@ to work on it; letter case and spaces around a level do not count.
 
 Each change is one undo step of the project, a rename with every copy it changed. As for Set
 category, a copy's new category reaches its file with the project's next save.
+
+## Title blocks
+
+Every page is drawn with the project's page template: the frame's reference columns and the
+title block's boxes (`[template]` in `project.toml`, edited with **Project > Page template**).
+The tab keeps page templates under a name (`[[saved_title_block]]` in `project.toml`), so a
+project can switch between, say, an A3 and a customer's title block. Each row shows the name,
+the column and box count, and **in use** when the pages are drawn with it now. Pick a row to work
+on it; letter case and spaces around a name do not count.
+
+- **Save current as** saves the page template in use under the name typed, at the end of the
+  list. A name already saved is refused.
+- **Use for project** draws every page with the picked title block. A saved title block that
+  cannot be used (a hand edit left a column count of 0, say) is refused with the reason.
+- **Update from current** replaces the picked title block with the page template in use.
+- **Rename** gives the picked title block the name typed. A name another one has is refused.
+- **Delete** deletes the picked title block. The page template in use stays as it is.
+
+Each change is one undo step of the project. Choosing a title block per page follows (#2035).
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.
