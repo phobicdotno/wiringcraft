@@ -445,7 +445,11 @@ wiringcraft-cli import archive [OPTIONS] <FILE>
 Imports the open-format entries of another tool's project archive, each as its own command would:
 
 - PDF entries as trace pages (`pdf`), DXF entries each on a new page `dxf-<number>` (`page-dxf`),
-  AutomationML entries as overview pages (`aml`), numbered on from `--first-page`;
+  AutomationML entries as overview pages (`aml`), numbered on from `--first-page`. A DXF's IMAGE
+  pictures are taken from the PNG and JPEG files packed in the same archive, as `page-dxf` takes
+  them from next to the drawing: in the DXF's folder in the archive, at the relative path the
+  drawing names or by file name alone. Archive paths that climb out (`..`) are not followed;
+  pictures are not imported as pages of their own;
 - `.kicad_sym` entries (and old KiCad `.lib` libraries) into `--lib` with the prefix `kicad.<entry name>` (`symbol-kicad`);
 - CSV and Excel (`.xlsx`) lists last, told apart by their header: a device and an address column
   make a PLC address list (`plc-csv`), an order or part number column a parts list for `--lib`
