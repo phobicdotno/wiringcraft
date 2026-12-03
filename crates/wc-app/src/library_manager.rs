@@ -3968,8 +3968,9 @@ mod tests {
         // name that would change the project otherwise.
         let saved = o.project.meta.saved_title_blocks.clone();
         let name = saved[0].name.clone();
-        o.checkpoint();
-        o.project.meta.template = standard.clone();
+        // The picked one differs from the template in use, so Use and Update would change it.
+        assert_eq!(saved[0].template, standard);
+        assert_eq!(o.project.meta.template, wide);
         let template = o.project.meta.template.clone();
         let steps = o.undo_steps();
         m.shared = true;
