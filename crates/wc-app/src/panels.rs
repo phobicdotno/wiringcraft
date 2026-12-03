@@ -1946,13 +1946,48 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                     });
                     ui.end_row();
                     ui.label("Core");
-                    let rc = ui.add(
-                        egui::TextEdit::singleline(&mut ps.core)
-                            .hint_text("e.g. 1 or BN")
-                            .desired_width(110.0),
-                    );
+                    // The cable type's cores, when the cable's part is one (#2162).
+                    let cores = DeviceTag::parse(ps.cable.trim())
+                        .map(|tag| open.cable_core_choices(&tag, page_idx, &id))
+                        .unwrap_or_default();
+                    let rc = ui.horizontal(|ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut ps.core)
+                                .hint_text("e.g. 1 or BN")
+                                .desired_width(110.0),
+                        );
+                        let mut picked = false;
+                        if !cores.is_empty() {
+                            egui::ComboBox::from_id_salt("cable cores")
+                                .selected_text("")
+                                .width(18.0)
+                                .show_ui(ui, |ui| {
+                                    for c in &cores {
+                                        let on = c.name.trim().eq_ignore_ascii_case(ps.core.trim());
+                                        let mut text = c.name.clone();
+                                        if !c.colour.is_empty() {
+                                            text = format!("{text}  {}", c.colour);
+                                        }
+                                        if c.used {
+                                            text.push_str("  (used)");
+                                        }
+                                        let label = ui.selectable_label(on, text);
+                                        let label = if c.used {
+                                            label.on_hover_text("Another wire of this cable is on this core")
+                                        } else {
+                                            label
+                                        };
+                                        if label.clicked() {
+                                            ps.core = c.name.clone();
+                                            picked = true;
+                                        }
+                                    }
+                                });
+                        }
+                        committed(&r) || picked
+                    });
                     ui.end_row();
-                    if r.inner || committed(&rc) {
+                    if r.inner || rc.inner {
                         let cable = ps.cable.trim();
                         if cable.is_empty() {
                             ps.cable_error = None;

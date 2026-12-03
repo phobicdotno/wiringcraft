@@ -28,8 +28,9 @@ wiringcraft-cli device -W1 --part demo.olflex-4g1-5 --description "Pump motor fe
 A cable part is a normal library part (`parts/<id>.json`): manufacturer, order number,
 description and free properties. The Library manager's **Cable types** tab makes and edits
 cable parts with their cores, core cross-section and outer diameter (see
-[library-manager.md](library-manager.md#cable-types)). WiringCraft does not yet use the cores of
-the part on the wires, so the core names on the wires are up to you.
+[library-manager.md](library-manager.md#cable-types)). A wire in such a cable can take its core
+from the part's cores (see below); the core name stays free text, so a name the part does not
+list can still be typed.
 
 A cable part (or the cable device itself) with an `Outer diameter` property, such as `9.6 mm`,
 fills a wire duct by that diameter instead of by its cores: see
@@ -57,8 +58,12 @@ wiringcraft-cli wire p1 s5:2 s1:PE --cable -W1 --core GNYE
 wire then runs in the cable without naming a core.
 
 In the app, select a wire and fill in Cable and Core in its properties. The small list next to
-Cable offers the cables already used in the project. An empty Cable takes the wire out of its
-cable. A tag that cannot be read shows an error under the field and nothing changes.
+Cable offers the cables already used in the project. When the cable's device has a cable type
+part, the small list next to Core offers that type's cores with their colours (`1  BN`,
+`PE  GNYE`); a core another wire of the same cable is already on is marked `(used)`. Picking
+one puts the wire on that core as one undo step. A cable without a cable type part shows no
+list there. An empty Cable takes the wire out of its cable. A tag that cannot be read shows an
+error under the field and nothing changes.
 
 On the page, in the app and in the PDF, the core is written next to the wire as `-W1:1`
 (or `-W1` when no core is named), after the wire number and the potential.
