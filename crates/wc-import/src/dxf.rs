@@ -2996,8 +2996,21 @@ impl ArrayCells {
 /// DEVICE, BMK or REF; everything else is kept as graphics. The drawing is moved so its top-left
 /// corner sits inside the page frame.
 pub fn page(text: &str, scale: f64, known_symbols: &BTreeSet<String>) -> Result<ImportedPage> {
+    page_with(text, scale, known_symbols, &|_| true)
+}
+
+/// [`page`], told which picture files its IMAGEs name can be placed (`available`, given the
+/// name as the image definition has it): the others are left out of choosing which entities
+/// are too far away and of framing the drawing (#2120), and returned as they are, after the
+/// rest, for the caller to report.
+pub fn page_with(
+    text: &str,
+    scale: f64,
+    known_symbols: &BTreeSet<String>,
+    available: &dyn Fn(&str) -> bool,
+) -> Result<ImportedPage> {
     check_scale(scale)?;
-    page_of(&parse(text)?, scale, known_symbols)
+    page_of_with(&parse(text)?, scale, known_symbols, available)
 }
 
 pub(crate) fn check_scale(scale: f64) -> Result<()> {
@@ -3007,8 +3020,13 @@ pub(crate) fn check_scale(scale: f64) -> Result<()> {
     Ok(())
 }
 
-/// [`page`] for a drawing already read, from a DXF or a DWG file ([`crate::dwg::page`]).
-pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>) -> Result<ImportedPage> {
+/// [`page_with`] for a drawing already read, from a DXF or a DWG file ([`crate::dwg::page`]).
+pub(crate) fn page_of_with(
+    d: &Drawing,
+    scale: f64,
+    known_symbols: &BTreeSet<String>,
+    available: &dyn Fn(&str) -> bool,
+) -> Result<ImportedPage> {
     check_scale(scale)?;
     let known: BTreeMap<String, &String> = known_symbols.iter().map(|s| (normalise_block_name(s), s)).collect();
     let mut out = ImportedPage::default();
@@ -3263,6 +3281,15 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     }
     convert(plain.get(from..).unwrap_or_default(), &mut raw);
     out.graphics = raw.into_iter().map(|(_, s)| s).collect();
+    // Pictures whose files cannot be placed are held back: one far from the rest must not
+    // make the real drawing look far away, nor move where it is framed (#2120). Each file is
+    // asked about once.
+    let mut placeable: BTreeMap<String, bool> = BTreeMap::new();
+    let (held, kept): (Vec<Shape>, Vec<Shape>) = std::mem::take(&mut out.graphics).into_iter().partition(|s| {
+        matches!(s, Shape::Picture { file, .. }
+            if !*placeable.entry(file.clone()).or_insert_with(|| available(file)))
+    });
+    out.graphics = kept;
     out.warnings = skipped_warnings(skipped.clone());
     // Entities farther than FAR_OUT from the middle of the drawing (the median point, which a
     // few stray ones cannot move) are left out and said: moving one onto the page would drag
@@ -3327,6 +3354,12 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         })
         .collect();
     pts.extend(out.symbols.iter().map(|s| s.at));
+    // Only pictures that cannot be placed: nothing to frame, and the caller says why they are
+    // not drawn.
+    if pts.is_empty() && !held.is_empty() {
+        out.graphics = held;
+        return Ok(out);
+    }
     if pts.is_empty() {
         // Say what was left out, which is often why nothing is left to draw.
         let mut why = "the drawing has no entities WiringCraft can read".to_owned();
@@ -3359,6 +3392,7 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         out.warnings = skipped_warnings(skipped);
         out.warnings.extend(tag_warnings);
     }
+    out.graphics.extend(held);
     Ok(out)
 }
 
