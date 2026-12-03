@@ -327,6 +327,15 @@ enum Drag {
         size: (f64, f64),
         shift: Point,
     },
+    /// The bottom-right corner of the one selected picture `index` (a free drawing) dragged
+    /// from `from`: `start` is its box when the drag began (top-left, bottom-right) and `now`
+    /// the box it gets when let go (#2131).
+    PictureSize {
+        index: usize,
+        from: Point,
+        start: (Point, Point),
+        now: (Point, Point),
+    },
 }
 
 impl Editor {
@@ -2118,6 +2127,29 @@ fn select_tool(
                     }
                 }
             }
+            // As a black box's corner: also in the frame the button is let go.
+            Some(Drag::PictureSize {
+                index,
+                from,
+                start,
+                now,
+            }) if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() => {
+                if let Some(cur) = primary_release_pos(&resp.ctx)
+                    .or(resp.interact_pointer_pos())
+                    .map(|p| xf.mm(p))
+                {
+                    let free = resp.ctx.input(|i| i.modifiers.shift);
+                    let sized = picture_dragged(start, Point::new(cur.x - from.x, cur.y - from.y), free);
+                    if sized != now {
+                        ed.drag = Some(Drag::PictureSize {
+                            index,
+                            from,
+                            start,
+                            now: sized,
+                        });
+                    }
+                }
+            }
             Some(Drag::Box { from }) => {
                 if let Some(cur) = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| xf.mm(p)) {
                     let r = Rect::from_two_pos(xf.s(from), xf.s(cur));
@@ -2141,6 +2173,7 @@ fn select_tool(
         }
     }
     paint_box_sizing(painter, open, ed, page, xf, &t, held);
+    paint_picture_sizing(painter, ed, page, xf, &t, held);
     if resp.drag_stopped() {
         let alt = resp.ctx.input(|i| i.modifiers.alt);
         drag_released(open, ed, alt);
@@ -2221,6 +2254,65 @@ fn box_corner_hit(c: Point, at: Point, tol: f64, size: (f64, f64)) -> bool {
     (at.x - c.x).abs() <= r && (at.y - c.y).abs() <= r
 }
 
+/// The one selected picture among the page's drawings: its index and its box (top-left,
+/// bottom-right), whichever way round it is stored.
+fn selected_picture(ed: &Editor, page: &Page) -> Option<(usize, (Point, Point))> {
+    let Some(Selection::Graphic(i)) = ed.one() else {
+        return None;
+    };
+    let Some(Shape::Picture { min, max, .. }) = page.graphics.get(*i) else {
+        return None;
+    };
+    Some((
+        *i,
+        (
+            Point::new(min.x.min(max.x), min.y.min(max.y)),
+            Point::new(min.x.max(max.x), min.y.max(max.y)),
+        ),
+    ))
+}
+
+/// The smallest side a picture is sized to by its corner, in mm.
+const PICTURE_MIN_SIDE: f64 = 1.0;
+
+/// A picture's box `(a, b)` (top-left, bottom-right) after its bottom-right corner is dragged
+/// by `d`: the top-left corner stays. Its proportions are kept (the side dragged further,
+/// relative to its size, leads) unless `free`; no side gets below [`PICTURE_MIN_SIDE`].
+fn picture_dragged((a, b): (Point, Point), d: Point, free: bool) -> (Point, Point) {
+    let (w0, h0) = (b.x - a.x, b.y - a.y);
+    let (w, h) = (b.x + d.x - a.x, b.y + d.y - a.y);
+    let (w, h) = if free || w0 <= 0.0 || h0 <= 0.0 {
+        (w.max(PICTURE_MIN_SIDE), h.max(PICTURE_MIN_SIDE))
+    } else {
+        let least = (PICTURE_MIN_SIDE / w0).max(PICTURE_MIN_SIDE / h0);
+        let k = (w / w0).max(h / h0).max(least);
+        (w0 * k, h0 * k)
+    };
+    (a, Point::new(a.x + w, a.y + h))
+}
+
+/// The sizing corner of the one selected picture, and while it is dragged the box it will
+/// get. Not on a page someone else holds.
+fn paint_picture_sizing(painter: &egui::Painter, ed: &Editor, page: &Page, xf: &Xf, t: &theme::Theme, held: bool) {
+    if held {
+        return;
+    }
+    let corner = |b: Point| {
+        painter.rect_filled(Rect::from_center_size(xf.s(b), Vec2::splat(7.0)), 1.0, t.selection);
+    };
+    if let Some(Drag::PictureSize { now: (a, b), .. }) = &ed.drag {
+        painter.rect_stroke(
+            Rect::from_two_pos(xf.s(*a), xf.s(*b)),
+            0.0,
+            Stroke::new(1.5_f32, t.ghost),
+            egui::StrokeKind::Middle,
+        );
+        corner(*b);
+    } else if let Some((_, (_, b))) = selected_picture(ed, page) {
+        corner(b);
+    }
+}
+
 /// Whether `at` is on the sizing corner of a logo box whose bottom-right corner is `max`.
 /// What a select-tool drag starting at `at` does: size or move the cover logo, move the
 /// items under it (selecting them first), or draw a selection box. On a page someone else
@@ -2255,6 +2347,17 @@ fn drag_start(
             start,
             size: start,
             shift: Point::new(0.0, 0.0),
+        };
+    }
+    // So does the sizing corner of the one selected picture (#2131).
+    if let Some((index, (a, b))) = selected_picture(ed, page)
+        && box_corner_hit(b, at, tol, (b.x - a.x, b.y - a.y))
+    {
+        return Drag::PictureSize {
+            index,
+            from: at,
+            start: (a, b),
+            now: (a, b),
         };
     }
     let logo = wc_pdf::cover_logo_box(&open.project, page);
@@ -2432,7 +2535,7 @@ fn stop_if_held(ed: &mut Editor, held: bool) {
     if held
         && matches!(
             ed.drag,
-            Some(Drag::Move { .. } | Drag::Logo { .. } | Drag::BoxSize { .. })
+            Some(Drag::Move { .. } | Drag::Logo { .. } | Drag::BoxSize { .. } | Drag::PictureSize { .. })
         )
     {
         ed.drag = None;
@@ -2539,6 +2642,11 @@ fn drag_released(open: &mut Open, ed: &mut Editor, alt: bool) {
     {
         box_sized(open, ed, &id, size, shift);
     }
+    if let Some(Drag::PictureSize { index, start, now, .. }) = ed.drag.clone()
+        && now != start
+    {
+        picture_sized(open, ed, index, now);
+    }
     if let Some(Drag::Move { .. }) = ed.drag {
         open.end_drag_move();
     }
@@ -2596,6 +2704,24 @@ fn box_sized(open: &mut Open, ed: &mut Editor, id: &str, size: (f64, f64), shift
             warnings.join("; ")
         ),
         Err(e) => format!("The box was not sized: {e}"),
+    };
+}
+
+/// The end of a drag on a picture's sizing corner: the picture gets the box `(a, b)`, as one
+/// undo step (#2131).
+fn picture_sized(open: &mut Open, ed: &mut Editor, index: usize, (a, b): (Point, Point)) {
+    let Some(Shape::Picture { file, .. }) = open.project.pages.get(ed.page).and_then(|p| p.graphics.get(index)) else {
+        ed.message = "The picture was not sized: it is no longer on this page.".to_owned();
+        return;
+    };
+    let new = Shape::Picture {
+        min: a,
+        max: b,
+        file: file.clone(),
+    };
+    ed.message = match open.set_shape(ed.page, index, new) {
+        Ok(_) => format!("Picture sized to {:.1} x {:.1} mm.", b.x - a.x, b.y - a.y),
+        Err(e) => format!("The picture was not sized: {e}"),
     };
 }
 
@@ -3990,6 +4116,131 @@ mod tests {
         let seen = ed.cursor.unwrap();
         let origin = egui::pos2(300.0 - seen.x as f32, 300.0 - seen.y as f32);
         (tmp, open, id, ed, ctx, origin)
+    }
+
+    /// A selected picture among the drawings is sized by dragging its bottom-right corner:
+    /// proportions kept, Shift frees them, one undo step per drag, never below 1 mm; not on a
+    /// page someone else holds (#2131).
+    #[test]
+    fn a_selected_picture_is_sized_by_dragging_its_corner() {
+        let (_tmp, mut open) = project();
+        open.project.pages[0].graphics.push(Shape::Picture {
+            min: Point::new(40.0, 40.0),
+            max: Point::new(70.0, 60.0),
+            file: "logo.png".into(),
+        });
+        let index = open.project.pages[0].graphics.len() - 1;
+        let mut ed = Editor {
+            selection: vec![Selection::Graphic(index)],
+            view: View {
+                zoom: 1.0,
+                offset: Vec2::ZERO,
+                fit: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        painted(&ctx, &mut open, &mut ed, 0.5, vec![]);
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            1.0,
+            vec![egui::Event::PointerMoved(egui::pos2(300.0, 300.0))],
+        );
+        let Some(seen) = ed.cursor else {
+            unreachable!("the pointer is on the canvas")
+        };
+        let origin = egui::pos2(300.0 - seen.x as f32, 300.0 - seen.y as f32);
+        let at = |x: f32, y: f32| origin + Vec2::new(x, y);
+        let boxed = |o: &Open| match o.project.pages[0].graphics.get(index) {
+            Some(Shape::Picture { min, max, file }) => {
+                assert_eq!(file, "logo.png");
+                (*min, *max)
+            }
+            other => unreachable!("still a picture: {other:?}"),
+        };
+        let steps = open.undo_steps();
+        let mut t = 2.0;
+        // One drag over a few frames, with or without Shift held throughout.
+        let mut drag = |o: &mut Open, ed: &mut Editor, from: egui::Pos2, to: egui::Pos2, shift: bool| {
+            let modifiers = if shift {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            let mut frame = |o: &mut Open, ed: &mut Editor, events| {
+                t += 0.02;
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1000.0, 700.0))),
+                    time: Some(t),
+                    modifiers,
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| show(ui, o, ed, false, 1.0, true));
+                });
+            };
+            frame(o, ed, vec![egui::Event::PointerMoved(from), button(from, true)]);
+            for k in 1..=4 {
+                frame(
+                    o,
+                    ed,
+                    vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))],
+                );
+            }
+            frame(o, ed, vec![button(to, false)]);
+            frame(o, ed, vec![]);
+        };
+
+        // Kept proportions: dragged 15 mm right and 4 mm down, the width leads (30 to 45 mm).
+        drag(&mut open, &mut ed, at(70.0, 60.0), at(85.0, 64.0), false);
+        assert_eq!(
+            boxed(&open),
+            (Point::new(40.0, 40.0), Point::new(85.0, 70.0)),
+            "{}",
+            ed.message
+        );
+        assert_eq!(open.undo_steps(), steps + 1, "one undo step");
+        assert!(ed.message.contains("45.0 x 30.0 mm"), "{}", ed.message);
+        assert_eq!(ed.selection, vec![Selection::Graphic(index)], "still selected");
+
+        // Shift frees them.
+        drag(&mut open, &mut ed, at(85.0, 70.0), at(75.0, 80.0), true);
+        assert_eq!(boxed(&open), (Point::new(40.0, 40.0), Point::new(75.0, 80.0)));
+        assert_eq!(open.undo_steps(), steps + 2);
+
+        // Dragged past its top-left corner: kept at least 1 mm a side, proportions kept.
+        let (a, b) = picture_dragged(
+            (Point::new(40.0, 40.0), Point::new(70.0, 60.0)),
+            Point::new(-100.0, -100.0),
+            false,
+        );
+        assert_eq!(a, Point::new(40.0, 40.0));
+        assert!((b.y - 41.0).abs() < 1e-9 && (b.x - 41.5).abs() < 1e-9, "{b:?}");
+
+        // Undo takes back one drag at a time.
+        assert!(open.undo());
+        assert_eq!(boxed(&open), (Point::new(40.0, 40.0), Point::new(85.0, 70.0)));
+        assert!(open.undo());
+        assert_eq!(boxed(&open), (Point::new(40.0, 40.0), Point::new(70.0, 60.0)));
+
+        // On a page someone else holds the corner does nothing.
+        let page = open.project.pages[0].clone();
+        ed.held_by.insert(page.id.clone(), "Ola".into());
+        drag(&mut open, &mut ed, at(70.0, 60.0), at(90.0, 90.0), false);
+        assert_eq!(open.project.pages[0], page, "not sized");
+        let d = drag_start(&open, &mut ed, &page, Point::new(70.0, 60.0), 1.0, 2.5, false, true);
+        assert!(matches!(d, Drag::Box { .. }));
     }
 
     /// The symbol that item `id` on the first page places.
