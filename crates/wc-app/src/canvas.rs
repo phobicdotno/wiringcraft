@@ -1680,7 +1680,13 @@ pub fn show(
         return;
     }
     match ed.tool {
-        Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, &shown, tol, snap_step, held),
+        // Picked in the view the user saw, with the reach that view gives (#2149 review).
+        Tool::Select => {
+            let shown_tol = (6.0 / f64::from(shown.zoom)).max(0.8);
+            select_tool(
+                &painter, &resp, open, ed, &page, &xf, &shown, shown_tol, snap_step, held,
+            )
+        }
         Tool::Place => place_tool(&painter, &resp, open, ed, &xf, &t),
         Tool::Wire => wire_tool(&painter, &resp, open, ed, &page, &xf, &shown, &t, snap_step),
         Tool::Text => {
@@ -4609,6 +4615,36 @@ mod tests {
         assert!((ed.view.zoom - view.zoom).abs() > 0.01, "the zoom came in");
         ed.view = view;
         assert!(open.undo());
+
+        // A drag that starts as the view zooms out picks with the reach of the view the user
+        // saw: 8 mm below the box is out of reach at this zoom, so it draws a selection box
+        // rather than moving the box (#2149 review).
+        let placed = open.project.pages[0].symbol(&id).map(|s| s.at);
+        ed.selection.clear();
+        let (press, to) = (at(60.0, 70.0), at(60.0, 50.0));
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.6,
+            vec![egui::Event::PointerMoved(press), button(press, true)],
+        );
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.62,
+            vec![egui::Event::PointerMoved(to), egui::Event::Zoom(0.5)],
+        );
+        assert!(
+            matches!(ed.drag, Some(Drag::Box { .. })),
+            "a selection box, not a move: {:?}",
+            ed.drag
+        );
+        painted(&ctx, &mut open, &mut ed, 6.64, vec![button(to, false)]);
+        assert_eq!(open.project.pages[0].symbol(&id).map(|s| s.at), placed, "not moved");
+        ed.view = view;
+        ed.select_only(Selection::Symbol(id.clone()));
 
         // The box is deleted while its corner is held: another box that takes its place among
         // the page's items is not sized on release.
