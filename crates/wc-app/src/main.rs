@@ -12068,6 +12068,33 @@ mod nudge_tests {
         sent
     }
 
+    /// [`click_button`] without its last, idle frame: the frame after the release is the
+    /// caller's.
+    fn click_button_only(app: &mut App, ctx: &egui::Context, label: &str) {
+        let Some(at) = (0..2).find_map(|_| {
+            let out = app_frame_output(app, ctx, Vec::new(), false);
+            out.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        }) else {
+            unreachable!("no {label} button painted")
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            app_frame(app, ctx, events, false);
+        }
+    }
+
     /// While an import runs, its window's Grid and Dark mode controls read as on when the grid
     /// is shown and the theme is dark, as the toolbar and menu show them.
     #[test]
@@ -12943,12 +12970,28 @@ mod nudge_tests {
                 "{answer}: the question is asked: {}",
                 app.ed.message
             );
-            click_button(&mut app, &ctx, answer);
-            app_frame(&mut app, &ctx, Vec::new(), false);
+            click_button_only(&mut app, &ctx, answer);
             assert!(
                 matches!(&app.dialog, Some(Dialog::ProjectPreview { other, .. }) if other.dir == other_dir),
-                "{answer}: the preview is shown again"
+                "{answer}: the preview is shown again in the frame of the answer"
             );
+            if answer == "Cancel" {
+                // The preview is back before the next frame's keys: Delete and an arrow, each in
+                // its own frame, change nothing in the project behind it.
+                assert!(!app.ed.selection.is_empty(), "something is selected to delete or nudge");
+                let revision = app.open.as_ref().unwrap().revision();
+                for key in [Key::Delete, Key::ArrowRight] {
+                    let press = egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    };
+                    app_frame(&mut app, &ctx, vec![press], false);
+                    assert_eq!(app.open.as_ref().unwrap().revision(), revision, "{key:?} edits nothing");
+                }
+            }
             assert_eq!(app.open.is_some(), answer == "Cancel", "{answer}: the project is open");
             let saved = if answer == "Save" { on_disk + 1 } else { on_disk };
             assert_eq!(symbols(&dir), saved, "{answer}: what is on disk");
