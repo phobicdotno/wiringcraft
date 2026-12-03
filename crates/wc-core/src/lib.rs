@@ -38,6 +38,7 @@ pub mod tag;
 pub mod template;
 pub mod terminal_type;
 pub mod termination;
+pub mod title_blocks;
 pub mod translate;
 pub mod wire_length;
 pub mod xref;
