@@ -1432,7 +1432,11 @@ fn cable_type_cores(i: &Inputs<'_>, out: &mut Vec<Finding>) {
         }
     }
     for (cable, (ty, named)) in &cables {
-        let has = |name: &str| ty.cores.iter().any(|c| c.name.trim().eq_ignore_ascii_case(name));
+        // Folded as the names on the wires are, so `ø` matches a core `Ø` too.
+        let has = |name: &str| {
+            let name = name.to_uppercase();
+            ty.cores.iter().any(|c| c.name.trim().to_uppercase() == name)
+        };
         let list = || ty.cores.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
         for (_, core, page, wire) in named.iter().filter(|(_, core, ..)| !has(core)) {
             out.push(at(

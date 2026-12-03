@@ -1135,6 +1135,19 @@ fn check_names_a_core_its_cable_type_does_not_have() {
             core3,
         ]
     );
+    // Letter case outside ASCII counts the same: `ø` is core `Ø`, in any wire order.
+    let mut nordic = parts.clone();
+    if let Some(c) = nordic.get_mut("acme.c3") {
+        c.properties.insert("Core colours".into(), "1 BN, Ø GNYE".into());
+    }
+    set_core(&mut p, "w1", "ø");
+    set_core(&mut p, "w2", "Ø");
+    set_core(&mut p, "w3", "1");
+    set_core(&mut p, "w4", "");
+    assert!(found(&p, &nordic).is_empty());
+    set_core(&mut p, "w1", "Ø");
+    set_core(&mut p, "w2", "ø");
+    assert!(found(&p, &nordic).is_empty());
     // A cable whose part is not a cable type is not checked, nor one without a part.
     let mut plain = parts.clone();
     if let Some(c) = plain.get_mut("acme.c3") {
