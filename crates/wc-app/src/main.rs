@@ -501,6 +501,9 @@ struct App {
     /// answered, and the folder it is for: shown once that folder is opened, dropped when the
     /// question is cancelled or something else opens (#1978).
     after_open: Option<(PathBuf, String)>,
+    /// The project preview set aside while the save question about the open project is asked
+    /// (the dialog slot holds one dialog): shown again once the slot is free.
+    preview_behind: Option<Dialog>,
 }
 
 /// File > Import running on a worker thread, and what to do with the project when it ends.
@@ -1428,6 +1431,7 @@ impl App {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };
@@ -2552,6 +2556,10 @@ impl App {
     /// over a dialog that holds work of its own: that is finished or closed first.
     fn ask_unsaved(&mut self, leave: Leave) {
         let what = leave.not_done();
+        // The project preview holds no work: it waits behind the question, and comes back.
+        if matches!(self.dialog, Some(Dialog::ProjectPreview { .. })) {
+            self.preview_behind = self.dialog.take();
+        }
         if self
             .dialog
             .as_ref()
@@ -3943,6 +3951,9 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_none() {
+            self.dialog = self.preview_behind.take();
+        }
         let Some(mut dialog) = self.dialog.take() else { return };
         let mut keep = true;
         let mut then: Option<Then> = None;
@@ -6576,6 +6587,11 @@ impl App {
         }
         if let Some(f) = then {
             f(self);
+        }
+        // The preview set aside for the save question is back in the same frame, so no key
+        // pressed in the next one edits the project behind it.
+        if self.dialog.is_none() {
+            self.dialog = self.preview_behind.take();
         }
     }
 
@@ -9228,7 +9244,10 @@ impl App {
             return;
         }
         match state::Open::load(d) {
-            Ok(other) => self.dialog = Some(project_preview_dialog(other)),
+            Ok(other) => {
+                self.preview_behind = None;
+                self.dialog = Some(project_preview_dialog(other));
+            }
             Err(e) => {
                 if let Some(pm) = self.project_manager.as_mut() {
                     pm.note = Some(format!("{} cannot be read: {e}", d.display()));
@@ -11672,6 +11691,7 @@ mod nudge_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };
@@ -12046,6 +12066,33 @@ mod nudge_tests {
             sent.extend(app_frame(app, ctx, events, false));
         }
         sent
+    }
+
+    /// [`click_button`] without its last, idle frame: the frame after the release is the
+    /// caller's.
+    fn click_button_only(app: &mut App, ctx: &egui::Context, label: &str) {
+        let Some(at) = (0..2).find_map(|_| {
+            let out = app_frame_output(app, ctx, Vec::new(), false);
+            out.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        }) else {
+            unreachable!("no {label} button painted")
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            app_frame(app, ctx, events, false);
+        }
     }
 
     /// While an import runs, its window's Grid and Dark mode controls read as on when the grid
@@ -12891,6 +12938,64 @@ mod nudge_tests {
             matches!(app.dialog, Some(Dialog::ProjectPreview { .. })),
             "the preview of the other project stays open"
         );
+    }
+
+    /// Close project with unsaved changes while the project preview is open asks the save
+    /// question (#2118): the preview waits behind it and is shown again whatever the answer.
+    /// Cancel keeps the project open, Don't save closes it unsaved, Save saves and closes it.
+    #[test]
+    fn close_project_with_the_preview_open_asks_and_keeps_the_preview() {
+        for answer in ["Cancel", "Don't save", "Save"] {
+            let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+            theme::install_fonts(&ctx);
+            theme::apply(&ctx, app.prefs.theme);
+            app.open.as_mut().unwrap().save().unwrap();
+            let (_other_tmp, mut other) = state::tests::project();
+            other.save().unwrap();
+            let other_dir = prefs::absolute(&other.dir).unwrap();
+            app.project_manager = Some(Default::default());
+            app.preview_project(&other_dir);
+            assert!(matches!(app.dialog, Some(Dialog::ProjectPreview { .. })));
+            let page = app.ed.page;
+            let open = app.open.as_mut().unwrap();
+            open.place(page, "wc.coil", Point::new(100.0, 100.0)).unwrap();
+            assert!(app.unsaved(), "{answer}: a change not saved");
+            let dir = app.open.as_ref().unwrap().dir.clone();
+            let symbols = |d: &Path| wc_core::store::load(d).unwrap().pages[page].symbols.len();
+            let on_disk = symbols(&dir);
+
+            app.ask_close_project();
+            assert!(
+                matches!(app.dialog, Some(Dialog::Unsaved(Leave::CloseProject))),
+                "{answer}: the question is asked: {}",
+                app.ed.message
+            );
+            click_button_only(&mut app, &ctx, answer);
+            assert!(
+                matches!(&app.dialog, Some(Dialog::ProjectPreview { other, .. }) if other.dir == other_dir),
+                "{answer}: the preview is shown again in the frame of the answer"
+            );
+            if answer == "Cancel" {
+                // The preview is back before the next frame's keys: Delete and an arrow, each in
+                // its own frame, change nothing in the project behind it.
+                assert!(!app.ed.selection.is_empty(), "something is selected to delete or nudge");
+                let revision = app.open.as_ref().unwrap().revision();
+                for key in [Key::Delete, Key::ArrowRight] {
+                    let press = egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    };
+                    app_frame(&mut app, &ctx, vec![press], false);
+                    assert_eq!(app.open.as_ref().unwrap().revision(), revision, "{key:?} edits nothing");
+                }
+            }
+            assert_eq!(app.open.is_some(), answer == "Cancel", "{answer}: the project is open");
+            let saved = if answer == "Save" { on_disk + 1 } else { on_disk };
+            assert_eq!(symbols(&dir), saved, "{answer}: what is on disk");
+        }
     }
 
     /// Properties on the open project's own row is the open project's form.
@@ -16246,6 +16351,7 @@ mod menu_action_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };
