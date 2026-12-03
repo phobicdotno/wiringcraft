@@ -1114,8 +1114,8 @@ const SYMBOL_EXTENT_WORK: usize = 1_000_000;
 
 /// Where a placed symbol lies, in the file's coordinates: the four corners of its block's
 /// extent placed as the INSERT copy at `at` places it (scale, turn, mirror and base point), or
-/// the insertion point alone when the block is not in the file, draws nothing, or was not
-/// measured within [`SYMBOL_EXTENT_WORK`] (#2134). `extents` remembers each block's extent in
+/// the insertion point alone when the block is not in the file, draws nothing (POINTs alone
+/// do not count), or was not measured in full within [`SYMBOL_EXTENT_WORK`] (#2134). `extents` remembers each block's extent in
 /// its own coordinates; `budget` is the entities left to draw for them.
 fn symbol_extent(
     d: &Drawing,
@@ -1131,7 +1131,14 @@ fn symbol_extent(
         if *budget == 0 {
             return None;
         }
-        let (drawn, points) = draw(d, inner, &mut BTreeMap::new(), budget);
+        let mut skipped = BTreeMap::new();
+        // POINTs are not counted: a block of points alone draws nothing.
+        let (drawn, _) = draw(d, inner, &mut skipped, budget);
+        // Drawn only in part when the work ran out: a part could miss where a mask is, so the
+        // insertion point stands for it instead (#2146 review).
+        if skipped.contains_key(OVER_LIMIT) {
+            return None;
+        }
         // Drawn with y down: turned back to the file's y up.
         let corners = drawn
             .iter()
@@ -1139,7 +1146,6 @@ fn symbol_extent(
                 let (a, b) = s.bounds();
                 [a, b]
             })
-            .chain(points.iter().map(|(_, p)| *p))
             .map(|p| (p.x, -p.y));
         let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
         for (x, y) in corners {
@@ -3967,6 +3973,42 @@ mod tests {
             assert_eq!(masks(&p), want, "{name}: {p:?}");
             assert_eq!(said(&p), warned, "{name}: {:?}", p.warnings);
         }
+        Ok(())
+    }
+
+    /// A block of POINTs alone, or one drawn only in part before the work ran out, stands for
+    /// its insertion point; a block drawn in full with exactly the work left is measured
+    /// (#2146 review).
+    #[test]
+    fn a_symbol_extent_falls_back_to_the_insertion_point() -> Result<()> {
+        let blocks = "0\nBLOCK\n2\nP\n10\n0\n20\n0\n0\nPOINT\n10\n50\n20\n0\n0\nENDBLK\n\
+            0\nBLOCK\n2\nL\n10\n0\n20\n0\n0\nLINE\n10\n100\n20\n100\n11\n110\n21\n100\n\
+            0\nLINE\n10\n-10\n20\n0\n11\n10\n21\n0\n0\nENDBLK\n";
+        let ents = "0\nINSERT\n2\nP\n10\n0\n20\n0\n0\nINSERT\n2\nL\n10\n0\n20\n0\n";
+        let d = parse(&dxf(ents, blocks))?;
+        let [points, lines] = d.entities.as_slice() else {
+            unreachable!("two inserts: {:?}", d.entities.len())
+        };
+        let mut budget = SYMBOL_EXTENT_WORK;
+        assert_eq!(
+            symbol_extent(&d, points, (0.0, 0.0), &mut BTreeMap::new(), &mut budget),
+            [(0.0, 0.0)]
+        );
+        // One of the two lines drawn: not measured, and not remembered as measured.
+        let mut extents = BTreeMap::new();
+        let mut budget = 1;
+        assert_eq!(
+            symbol_extent(&d, lines, (0.0, 0.0), &mut extents, &mut budget),
+            [(0.0, 0.0)]
+        );
+        assert_eq!(extents.get("L"), Some(&None), "{extents:?}");
+        // Both lines with exactly the work left.
+        let mut budget = 2;
+        assert_eq!(
+            symbol_extent(&d, lines, (0.0, 0.0), &mut BTreeMap::new(), &mut budget),
+            [(-10.0, 0.0), (110.0, 0.0), (110.0, 100.0), (-10.0, 100.0)]
+        );
+        assert_eq!(budget, 0);
         Ok(())
     }
 
