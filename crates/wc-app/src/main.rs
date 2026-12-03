@@ -66,6 +66,11 @@ enum Dialog {
     OpenPath(prefs::FolderField, Option<String>),
     /// Save as without a save dialog: the folder for the copy, and why the last try failed.
     SaveAsPath(prefs::FolderField, Option<String>),
+    /// Save as template: the template's name, and why the last try failed.
+    SaveTemplate {
+        name: String,
+        error: Option<String>,
+    },
     NewProject {
         /// The folder the project folder goes in.
         location: prefs::FolderField,
@@ -496,6 +501,9 @@ struct App {
     /// answered, and the folder it is for: shown once that folder is opened, dropped when the
     /// question is cancelled or something else opens (#1978).
     after_open: Option<(PathBuf, String)>,
+    /// The project preview set aside while the save question about the open project is asked
+    /// (the dialog slot holds one dialog): shown again once the slot is free.
+    preview_behind: Option<Dialog>,
 }
 
 /// File > Import running on a worker thread, and what to do with the project when it ends.
@@ -634,6 +642,7 @@ fn waits_for_zip(a: Action) -> bool {
             | Action::ProjectManager
             | Action::Save
             | Action::SaveAs
+            | Action::SaveAsTemplate
             | Action::Commit
             | Action::CloseProject
             | Action::ArchiveProject
@@ -1170,6 +1179,7 @@ impl App {
     /// Why the window does not save while a command of the assistant runs.
     pub(crate) const SAVE_WAITS: &str = "Saving waits until the assistant's command has finished.";
     pub(crate) const ARCHIVE_WAITS: &str = "Archiving waits until the assistant's command has finished.";
+    pub(crate) const TEMPLATE_WAITS: &str = "Save as template waits until the assistant's command has finished.";
 
     /// Why the Translations dialog does not save into a folder that is not the open project's.
     pub(crate) const TRANSLATIONS_ELSEWHERE: &str = "Not saved: this dialog was opened for another project folder than the one that is open now. Close it and open Translations again.";
@@ -1421,6 +1431,7 @@ impl App {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };
@@ -1562,6 +1573,35 @@ impl App {
         } else {
             None
         }
+    }
+
+    /// Save as template: keep the open project, as last saved, as the template `name` in the
+    /// templates folder. Returns what to tell; the error says why not, with nothing made.
+    fn save_template(&mut self, name: &str) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("No project is open.".into());
+        };
+        if self.assistant.command_running() {
+            return Err(App::TEMPLATE_WAITS.into());
+        }
+        // An archive started while the dialog was open: the dialog's Save does not pass the
+        // check the menu action has.
+        if self.zipping.is_some() {
+            return Err(ZIP_RUNNING.into());
+        }
+        // The template is made from the project folder: changes not saved yet would be missing,
+        // and so would a black-box draft not applied yet.
+        if self.unsaved() {
+            return Err("The project has unsaved changes: save it first, then save it as a template.".into());
+        }
+        let templates = prefs::templates_dir().ok_or("There is no settings folder to keep templates in.")?;
+        let dir = prefs::template_dir_for(&templates, name)?;
+        wc_core::base::create_template(&open.dir, &dir).map_err(|e| format!("The template was not saved:\n{e}"))?;
+        Ok(format!(
+            "Saved as the template \"{}\" in {}; New project can start from it.",
+            name.trim(),
+            dir.display()
+        ))
     }
 
     /// Show the picker an action asked for, then carry the action out with what was picked.
@@ -2516,6 +2556,10 @@ impl App {
     /// over a dialog that holds work of its own: that is finished or closed first.
     fn ask_unsaved(&mut self, leave: Leave) {
         let what = leave.not_done();
+        // The project preview holds no work: it waits behind the question, and comes back.
+        if matches!(self.dialog, Some(Dialog::ProjectPreview { .. })) {
+            self.preview_behind = self.dialog.take();
+        }
         if self
             .dialog
             .as_ref()
@@ -3138,6 +3182,17 @@ impl App {
                 self.ed.message = App::SAVE_WAITS.into();
             }
             Action::SaveAs => self.pending = Some(Pending::SaveAs),
+            // An assistant command writes the project folder: a template taken meanwhile could
+            // hold half of its change.
+            Action::SaveAsTemplate if self.assistant.command_running() => {
+                self.ed.message = App::TEMPLATE_WAITS.into();
+            }
+            Action::SaveAsTemplate => {
+                self.dialog = Some(Dialog::SaveTemplate {
+                    name: open.project.meta.name.clone(),
+                    error: None,
+                });
+            }
             Action::Undo | Action::Redo => {
                 let before = panel_pick_before(&self.ed, &open.project);
                 let shown = open.project.pages.get(page).map(|p| p.id.clone());
@@ -3896,12 +3951,16 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_none() {
+            self.dialog = self.preview_behind.take();
+        }
         let Some(mut dialog) = self.dialog.take() else { return };
         let mut keep = true;
         let mut then: Option<Then> = None;
         let title = match &dialog {
             Dialog::OpenPath(..) => "Open project",
             Dialog::SaveAsPath(..) => "Save project as",
+            Dialog::SaveTemplate { .. } => "Save as template",
             Dialog::NewProject { .. } => "New project",
             Dialog::ProjectProps { .. } => "Project properties",
             Dialog::ProjectPreview { .. } => "Project preview",
@@ -4466,6 +4525,43 @@ impl App {
                         }
                     });
                 }
+                Dialog::SaveTemplate { name, error } => {
+                    ui.label("Name of the template:");
+                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(380.0));
+                    focus_on_open(ui, &r);
+                    let t = theme::Theme::of(ui.ctx());
+                    if let Some(e) = error {
+                        ui.label(RichText::new(e.as_str()).color(t.error));
+                    }
+                    ui.label(
+                        RichText::new(
+                            "The saved project is kept as a template, without its comments, history and exports. \
+                             New project lists it under Start from. {name} and {date} in its title block and \
+                             page titles stay, to become each new project's name and date.",
+                        )
+                        .color(t.muted),
+                    );
+                    ui.horizontal(|ui| {
+                        let go = ui.button("Save").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+                        if go {
+                            let n = name.clone();
+                            // Refused: the form comes back with the name, to edit and retry.
+                            then = Some(Box::new(move |app: &mut App| match app.save_template(&n) {
+                                Ok(m) => app.ed.message = m,
+                                Err(e) => {
+                                    app.dialog = Some(Dialog::SaveTemplate {
+                                        name: n,
+                                        error: Some(e),
+                                    })
+                                }
+                            }));
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                            keep = false;
+                        }
+                    });
+                }
                 Dialog::NewProject {
                     location,
                     name,
@@ -4514,6 +4610,37 @@ impl App {
                                 }
                             });
                             ui.end_row();
+                            // The templates kept with Save as template, by name.
+                            let templates = match prefs::templates() {
+                                Ok(t) => t,
+                                Err(e) => {
+                                    ui.label("Templates");
+                                    ui.label(RichText::new(e).color(theme::Theme::of(ui.ctx()).error));
+                                    ui.end_row();
+                                    Vec::new()
+                                }
+                            };
+                            if !templates.is_empty() {
+                                ui.label("Templates");
+                                let shown = templates
+                                    .iter()
+                                    .find(|(_, d)| d.to_str() == Some(base.trim()))
+                                    .map_or("Pick a template…", |(n, _)| n.as_str());
+                                egui::ComboBox::from_id_salt("newproj_template")
+                                    .selected_text(shown)
+                                    .width(300.0)
+                                    .show_ui(ui, |ui| {
+                                        for (n, d) in &templates {
+                                            if ui.selectable_label(d.to_str() == Some(base.trim()), n).clicked() {
+                                                match d.to_str() {
+                                                    Some(t) => *base = t.to_owned(),
+                                                    None => *error = Some("That template's folder name is not text.".into()),
+                                                }
+                                            }
+                                        }
+                                    });
+                                ui.end_row();
+                            }
                         });
                     // The folder follows the name and the location, whichever is typed last.
                     let target = location.path().and_then(|l| prefs::new_project_dir(&l, name));
@@ -6460,6 +6587,11 @@ impl App {
         }
         if let Some(f) = then {
             f(self);
+        }
+        // The preview set aside for the save question is back in the same frame, so no key
+        // pressed in the next one edits the project behind it.
+        if self.dialog.is_none() {
+            self.dialog = self.preview_behind.take();
         }
     }
 
@@ -9112,7 +9244,10 @@ impl App {
             return;
         }
         match state::Open::load(d) {
-            Ok(other) => self.dialog = Some(project_preview_dialog(other)),
+            Ok(other) => {
+                self.preview_behind = None;
+                self.dialog = Some(project_preview_dialog(other));
+            }
             Err(e) => {
                 if let Some(pm) = self.project_manager.as_mut() {
                     pm.note = Some(format!("{} cannot be read: {e}", d.display()));
@@ -11556,6 +11691,7 @@ mod nudge_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };
@@ -11932,6 +12068,33 @@ mod nudge_tests {
         sent
     }
 
+    /// [`click_button`] without its last, idle frame: the frame after the release is the
+    /// caller's.
+    fn click_button_only(app: &mut App, ctx: &egui::Context, label: &str) {
+        let Some(at) = (0..2).find_map(|_| {
+            let out = app_frame_output(app, ctx, Vec::new(), false);
+            out.shapes.iter().rev().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        }) else {
+            unreachable!("no {label} button painted")
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            app_frame(app, ctx, events, false);
+        }
+    }
+
     /// While an import runs, its window's Grid and Dark mode controls read as on when the grid
     /// is shown and the theme is dark, as the toolbar and menu show them.
     #[test]
@@ -11978,6 +12141,148 @@ mod nudge_tests {
             assert_eq!(seen.get("Grid"), Some(&grid), "grid {grid}, dark {dark}: {seen:?}");
             assert_eq!(seen.get("Dark mode"), Some(&dark), "grid {grid}, dark {dark}: {seen:?}");
         }
+    }
+
+    /// Save as template keeps the saved project in the templates folder (not while it has
+    /// unsaved changes, nor under a name a template has), and New project lists it by name and
+    /// makes a project from it (#2074).
+    #[test]
+    fn save_as_template_keeps_the_project_and_new_project_starts_from_it() {
+        let (tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        let templates = tmp.path().join("settings").join("templates");
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = Some(templates.clone()));
+        app.open
+            .as_mut()
+            .unwrap()
+            .project
+            .meta
+            .title_block
+            .insert("project_title".into(), "{name}".into());
+        app.run(Action::SaveAsTemplate);
+        assert!(matches!(&app.dialog, Some(Dialog::SaveTemplate { name, .. }) if !name.is_empty()));
+        app.dialog = None;
+        let e = app.save_template("Standard").unwrap_err();
+        assert!(e.contains("unsaved changes"), "{e}");
+        assert!(!templates.exists(), "nothing is made");
+        app.open.as_mut().unwrap().save().unwrap();
+        let dir = app.open.as_ref().unwrap().dir.clone();
+        std::fs::create_dir_all(dir.join("export")).unwrap();
+        std::fs::write(dir.join("export").join("drawing.pdf"), b"%PDF").unwrap();
+        app.dialog = Some(Dialog::SaveTemplate {
+            name: "Standard".into(),
+            error: None,
+        });
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        click_button(&mut app, &ctx, "Save");
+        assert!(app.dialog.is_none());
+        assert!(app.ed.message.contains("\"Standard\""), "{}", app.ed.message);
+        let kept = templates.join("Standard");
+        assert!(kept.join(wc_core::store::PROJECT_FILE).is_file());
+        assert!(!kept.join("export").exists(), "the exports stay out");
+        assert!(!kept.join(".git").exists(), "the history stays out");
+        let e = app.save_template("standard").unwrap_err();
+        assert!(e.contains("there already"), "{e}");
+        for bad in ["", "a/b", "..", "x:"] {
+            assert!(app.save_template(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(prefs::templates().unwrap(), [("Standard".to_owned(), kept.clone())]);
+
+        // New project shows the template by name, and picking it makes it the base project.
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        app.dialog = Some(Dialog::NewProject {
+            location: prefs::FolderField::typed(tmp.path().display().to_string()),
+            name: "Pump station".into(),
+            base: String::new(),
+            error: None,
+        });
+        // Windows CI twice found the list closed after one click (the cause is not known; the
+        // same frames open it on Linux and macOS), so click again while it is closed.
+        for _ in 0..3 {
+            click_button(&mut app, &ctx, "Pick a template…");
+            if ctx.memory(|m| m.any_popup_open()) {
+                break;
+            }
+        }
+        // Let the list's popup settle for a few frames before the click. Windows CI once found
+        // no "Standard" in it after the two frames `click_button` waits, so say what was
+        // painted if it is missing.
+        let mut painted = Vec::new();
+        for _ in 0..5 {
+            let out = app_frame_output(&mut app, &ctx, Vec::new(), false);
+            painted = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        assert!(
+            painted.iter().any(|t| t == "Standard"),
+            "the template list shows Standard (popup open: {}); painted: {painted:?}",
+            ctx.memory(|m| m.any_popup_open())
+        );
+        click_button(&mut app, &ctx, "Standard");
+        assert!(
+            matches!(&app.dialog, Some(Dialog::NewProject { base, .. }) if *base == kept.display().to_string()),
+            "the template is the base project"
+        );
+        click_button(&mut app, &ctx, "Create");
+        let new = tmp.path().join("Pump station");
+        let made = wc_core::store::load(&new).unwrap();
+        assert_eq!(made.meta.name, "Pump station");
+        assert_eq!(made.meta.title_block["project_title"], "Pump station");
+        assert_eq!(
+            std::fs::canonicalize(&app.open.as_ref().unwrap().dir).unwrap(),
+            std::fs::canonicalize(&new).unwrap(),
+            "the new project is open"
+        );
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = None);
+    }
+
+    /// The Save button of an open Save as template dialog refuses what the menu action refuses:
+    /// an archive started meanwhile, and a black-box form change not applied yet (which leaves
+    /// the project itself unchanged). Once the change is saved, the template is made with it.
+    #[test]
+    fn save_as_template_refuses_a_running_archive_and_a_black_box_draft() {
+        let (tmp, mut app, _ctx, id) = black_box_draft_app();
+        let templates = tmp.path().join("settings").join("templates");
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = Some(templates.clone()));
+        let e = app.save_template("Boxes").unwrap_err();
+        assert!(e.contains("unsaved changes"), "{e}");
+        assert!(!templates.exists(), "nothing is made");
+
+        let (_tx, done) = std::sync::mpsc::channel();
+        app.zipping = Some(Zipping {
+            work: ZipWork::Archive {
+                file: tmp.path().join("Plant.zip"),
+                note: String::new(),
+                unsaved: false,
+            },
+            done,
+            cancel: Default::default(),
+        });
+        assert_eq!(app.save_template("Boxes").unwrap_err(), ZIP_RUNNING);
+        app.zipping = None;
+
+        app.run(Action::Save);
+        assert!(!app.unsaved(), "the form's change is applied and saved");
+        app.save_template("Boxes").unwrap();
+        let page = app.ed.page;
+        assert_eq!(box_points_on_disk(&templates.join("Boxes"), page, &id), ["A"]);
+
+        // A templates folder that cannot be read says so, in the list and when saving.
+        let not_a_folder = tmp.path().join("not-a-folder");
+        std::fs::write(&not_a_folder, b"").unwrap();
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = Some(not_a_folder));
+        let e = prefs::templates().unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
+        let e = app.save_template("Other").unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
+        prefs::TEMPLATES_DIR.with(|d| *d.borrow_mut() = None);
     }
 
     /// Escape cancels the Open project, Save as, New project and Save as macro dialogs, as it
@@ -12633,6 +12938,64 @@ mod nudge_tests {
             matches!(app.dialog, Some(Dialog::ProjectPreview { .. })),
             "the preview of the other project stays open"
         );
+    }
+
+    /// Close project with unsaved changes while the project preview is open asks the save
+    /// question (#2118): the preview waits behind it and is shown again whatever the answer.
+    /// Cancel keeps the project open, Don't save closes it unsaved, Save saves and closes it.
+    #[test]
+    fn close_project_with_the_preview_open_asks_and_keeps_the_preview() {
+        for answer in ["Cancel", "Don't save", "Save"] {
+            let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+            theme::install_fonts(&ctx);
+            theme::apply(&ctx, app.prefs.theme);
+            app.open.as_mut().unwrap().save().unwrap();
+            let (_other_tmp, mut other) = state::tests::project();
+            other.save().unwrap();
+            let other_dir = prefs::absolute(&other.dir).unwrap();
+            app.project_manager = Some(Default::default());
+            app.preview_project(&other_dir);
+            assert!(matches!(app.dialog, Some(Dialog::ProjectPreview { .. })));
+            let page = app.ed.page;
+            let open = app.open.as_mut().unwrap();
+            open.place(page, "wc.coil", Point::new(100.0, 100.0)).unwrap();
+            assert!(app.unsaved(), "{answer}: a change not saved");
+            let dir = app.open.as_ref().unwrap().dir.clone();
+            let symbols = |d: &Path| wc_core::store::load(d).unwrap().pages[page].symbols.len();
+            let on_disk = symbols(&dir);
+
+            app.ask_close_project();
+            assert!(
+                matches!(app.dialog, Some(Dialog::Unsaved(Leave::CloseProject))),
+                "{answer}: the question is asked: {}",
+                app.ed.message
+            );
+            click_button_only(&mut app, &ctx, answer);
+            assert!(
+                matches!(&app.dialog, Some(Dialog::ProjectPreview { other, .. }) if other.dir == other_dir),
+                "{answer}: the preview is shown again in the frame of the answer"
+            );
+            if answer == "Cancel" {
+                // The preview is back before the next frame's keys: Delete and an arrow, each in
+                // its own frame, change nothing in the project behind it.
+                assert!(!app.ed.selection.is_empty(), "something is selected to delete or nudge");
+                let revision = app.open.as_ref().unwrap().revision();
+                for key in [Key::Delete, Key::ArrowRight] {
+                    let press = egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    };
+                    app_frame(&mut app, &ctx, vec![press], false);
+                    assert_eq!(app.open.as_ref().unwrap().revision(), revision, "{key:?} edits nothing");
+                }
+            }
+            assert_eq!(app.open.is_some(), answer == "Cancel", "{answer}: the project is open");
+            let saved = if answer == "Save" { on_disk + 1 } else { on_disk };
+            assert_eq!(symbols(&dir), saved, "{answer}: what is on disk");
+        }
     }
 
     /// Properties on the open project's own row is the open project's form.
@@ -15988,6 +16351,7 @@ mod menu_action_tests {
             closing: Closing::No,
             title: String::new(),
             after_open: None,
+            preview_behind: None,
             dock_gen: 0,
             editing: Default::default(),
         };

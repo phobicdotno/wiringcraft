@@ -143,6 +143,11 @@ folder, such as a `macros` folder that is a link, is left out). Then:
   (such as `../library`), and `new` stops with an error. Absolute folders and git sources are
   fine there. Start from a local copy of it, or point those sources at absolute folders or git.
 
+In the app, **File > Save as template** keeps the open project (as last saved) as a base project
+in the settings folder's `templates` folder, without its review comments, history and exports,
+and with its `{name}` and `{date}` placeholders left in. **New project** lists those templates by
+name under **Templates**; picking one starts the new project from it.
+
 ## Page template and title block
 
 The page template is the frame and title block that every page of a project is drawn on, in the

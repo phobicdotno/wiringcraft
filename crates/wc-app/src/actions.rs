@@ -20,6 +20,7 @@ pub enum Action {
     Translations,
     Save,
     SaveAs,
+    SaveAsTemplate,
     /// File > Recent projects: a list of the projects opened lately to pick one from.
     OpenRecent,
     /// File > Project manager: a table of the recent projects and of every project in the
@@ -217,6 +218,7 @@ impl Action {
         Action::Translations,
         Action::Save,
         Action::SaveAs,
+        Action::SaveAsTemplate,
         Action::OpenRecent,
         Action::ProjectManager,
         Action::CloseProject,
@@ -408,6 +410,12 @@ impl Action {
                 "Save the project as a copy in a new folder and go on working in the copy",
                 Icon::Save,
                 "Ctrl+Shift+S",
+            ),
+            Action::SaveAsTemplate => i(
+                "Save as template",
+                "Keep the saved project as a template that New project can start from (without its comments, history and exports)",
+                Icon::Save,
+                "",
             ),
             Action::OpenRecent => i(
                 "Recent projects",
@@ -1117,6 +1125,7 @@ pub const RIBBON: &[(&str, &[RibbonGroup])] = &[
                     Action::ProjectManager,
                     Action::Save,
                     Action::SaveAs,
+                    Action::SaveAsTemplate,
                     Action::CloseProject,
                 ],
             ),
