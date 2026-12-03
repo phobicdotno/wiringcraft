@@ -1099,55 +1099,164 @@ fn image_corners(e: &Entity) -> Option<Vec<(f64, f64)>> {
 }
 
 /// How many steps [`covers_a_placed_symbol`] may take over a whole drawing: one per symbol
-/// looked at and one per outline edge tested. A drawing of many symbols and many masks would
+/// looked at, one per outline edge tested, and one per block copy, block member and outline
+/// point looked into (see [`mask_outlines`]). A drawing of many symbols and many masks would
 /// otherwise test every symbol against every mask; once this runs out, later masks are not
 /// checked, the warning counts only the masks found before, and the import says the check
 /// stopped.
 const MASK_COVER_WORK: usize = 10_000_000;
 
-/// Whether a WIPEOUT covers the insertion point of a symbol placed before it in the file
+/// Whether a mask covers the insertion point of a symbol placed before it in the file
 /// (#2085). A placed symbol is drawn over all graphics on the canvas and in the exports, so
 /// such a mask, which hides the symbol in the source drawing, ends up below it: the import says
-/// so. The insertion point stands for the symbol, whose drawing is not known here. The outline
-/// is mirrored as it is drawn when the WIPEOUT's extrusion points down (code 230 = -1). `work`
-/// is the steps left (see [`MASK_COVER_WORK`]); `None` when they run out before the answer is
-/// known, so the check is incomplete.
-fn covers_a_placed_symbol(e: &Entity, placed: &[(f64, f64)], work: &mut usize) -> Option<bool> {
+/// so. The insertion point stands for the symbol, whose drawing is not known here. The mask is
+/// a WIPEOUT, or an INSERT or DIMENSION of a block holding one (#2107), each WIPEOUT placed as
+/// the block reference draws it (see [`mask_outlines`]). An outline is mirrored as it is drawn
+/// when the WIPEOUT's extrusion points down (code 230 = -1). `work` is the steps left (see
+/// [`MASK_COVER_WORK`]); `None` when they run out before the answer is known, so the check is
+/// incomplete. `masks` remembers which blocks hold a mask (see [`holds_a_mask`]).
+fn covers_a_placed_symbol(
+    d: &Drawing,
+    e: &Entity,
+    placed: &[(f64, f64)],
+    work: &mut usize,
+    masks: &mut BTreeMap<(String, usize), bool>,
+) -> Option<bool> {
     if placed.is_empty() {
         return Some(false);
     }
-    let Some(mut outline) = wipeout_outline(e).filter(|o| o.len() >= 3) else {
-        return Some(false);
+    // Each outline is tested as it is placed, so a huge array keeps no more than one.
+    let mut covers = |outline: &[(f64, f64)], work: &mut usize| -> Option<bool> {
+        let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for &(x, y) in outline {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+        }
+        for &(x, y) in placed {
+            *work = work.checked_sub(1)?;
+            if !((lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y)) {
+                continue;
+            }
+            *work = work.checked_sub(outline.len())?;
+            if inside((x, y), outline) {
+                return Some(true);
+            }
+        }
+        Some(false)
     };
-    if e.f_or(230, 1.0) < 0.0 {
-        for p in &mut outline {
-            p.0 = -p.0;
-        }
+    mask_outlines(d, e, &Xf::ID, 0, work, masks, &mut covers)
+}
+
+/// What [`mask_outlines`] hands each outline to, with the steps left: `Some(true)` stops.
+type OutlineCheck<'a> = dyn FnMut(&[(f64, f64)], &mut usize) -> Option<bool> + 'a;
+
+/// Each outline of the masks `e` draws, in the file's coordinates under the placement `xf`,
+/// handed to `visit` as it is placed: a WIPEOUT's clip boundary, or those of the WIPEOUTs in
+/// the block an INSERT (one per array copy) or DIMENSION places (#2107). Invisible entities
+/// (code 60 = 1) draw none, nor does a block nested deeper than the drawing goes. Each block
+/// copy and each block member looked into, and each outline point placed, takes a step of
+/// `work`; `None` when it runs out. An outline whose points are not numbers once placed is
+/// left out. `Some(true)` as soon as `visit` answers true, and nothing more is placed.
+fn mask_outlines(
+    d: &Drawing,
+    e: &Entity,
+    xf: &Xf,
+    depth: usize,
+    work: &mut usize,
+    masks: &mut BTreeMap<(String, usize), bool>,
+    visit: &mut OutlineCheck<'_>,
+) -> Option<bool> {
+    if e.f(60) as i64 == 1 {
+        return Some(false);
     }
-    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
-    for &(x, y) in &outline {
-        lo = (lo.0.min(x), lo.1.min(y));
-        hi = (hi.0.max(x), hi.1.max(y));
-    }
-    for &(x, y) in placed {
-        *work = work.checked_sub(1)?;
-        if !((lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y)) {
-            continue;
+    match e.kind.as_str() {
+        "WIPEOUT" => {
+            let flip = e.f_or(230, 1.0) < 0.0;
+            let Some(outline) = wipeout_outline(e).filter(|o| o.len() >= 3) else {
+                return Some(false);
+            };
+            *work = work.checked_sub(outline.len())?;
+            let placed: Vec<(f64, f64)> = outline
+                .into_iter()
+                .map(|(x, y)| xf.apply(if flip { -x } else { x }, y))
+                .collect();
+            if placed.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+                return visit(&placed, work);
+            }
         }
-        *work = work.checked_sub(outline.len())?;
-        if inside((x, y), &outline) {
-            return Some(true);
+        "INSERT" | "DIMENSION" => {
+            if depth >= MAX_NESTING || !holds_a_mask(d, e, depth, masks) {
+                return Some(false);
+            }
+            let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
+                return Some(false);
+            };
+            let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
+            // As [`shapes`] places each copy of an array; a DIMENSION places its block once.
+            let array = (e.kind == "INSERT").then(|| ArrayCells::of(e));
+            let (ix, iy, sx, sy, rot) = (e.f(10), e.f(20), e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50));
+            for cell in 0..array.as_ref().map_or(1, ArrayCells::len) {
+                *work = work.checked_sub(1)?;
+                let copy = match &array {
+                    Some(a) => base.then(&Xf::insert(a.at(cell, (ix, iy)), sx, sy, rot)).then(xf),
+                    None => base.then(xf),
+                };
+                for i in inner {
+                    *work = work.checked_sub(1)?;
+                    if holds_a_mask(d, i, depth + 1, masks)
+                        && mask_outlines(d, i, &copy, depth + 1, work, masks, visit)?
+                    {
+                        return Some(true);
+                    }
+                }
+            }
         }
+        _ => {}
     }
     Some(false)
 }
 
-/// Whether an entity other than a WIPEOUT hides what is drawn under it: a fill (SOLID, TRACE,
-/// HATCH), a picture (IMAGE), or an INSERT or DIMENSION of a block holding one or a WIPEOUT. Each block is
+/// Whether `e` draws a mask: a visible WIPEOUT, or an INSERT or DIMENSION of a block holding
+/// one within the nesting [`shapes`] draws (#2107). Each block is looked into once per depth it
+/// is reached at (`seen`), since one reached deeper may hold a mask only past the nesting
+/// limit; a block within itself holds none it has not shown already.
+fn holds_a_mask(d: &Drawing, e: &Entity, depth: usize, seen: &mut BTreeMap<(String, usize), bool>) -> bool {
+    if e.f(60) as i64 == 1 {
+        return false;
+    }
+    match e.kind.as_str() {
+        "WIPEOUT" => true,
+        "INSERT" | "DIMENSION" => {
+            let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
+                return false;
+            };
+            let key = (name.clone(), depth);
+            if let Some(&known) = seen.get(&key) {
+                return known;
+            }
+            if depth >= MAX_NESTING {
+                return false;
+            }
+            seen.insert(key.clone(), false);
+            let holds = inner.iter().any(|i| holds_a_mask(d, i, depth + 1, seen));
+            seen.insert(key, holds);
+            holds
+        }
+        _ => false,
+    }
+}
+
+/// Whether an entity hides what is drawn under it other than by a top-level mask: a fill
+/// (SOLID, TRACE, HATCH), a picture (IMAGE), or an INSERT or DIMENSION of a block holding one
+/// or a mask. Top-level WIPEOUTs are checked by their outlines instead (#2107). Each block is
 /// looked into once (`seen`); a block nested too deep, or within itself, is taken to hide (#2101).
 fn hides_under(d: &Drawing, e: &Entity, depth: usize, seen: &mut BTreeMap<String, bool>) -> bool {
     match e.kind.as_str() {
         "SOLID" | "TRACE" | "HATCH" | "IMAGE" => true,
+        // A mask in a block is checked by its outline for the symbols placed before it, but
+        // only by insertion point: one followed by any symbol keeps the masks before it under
+        // the symbols, as a fill does (#2107 review).
+        "WIPEOUT" => depth > 0,
         // A dimension is drawn by its block too (its arrow heads are often SOLIDs).
         "INSERT" | "DIMENSION" => {
             let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
@@ -1163,7 +1272,7 @@ fn hides_under(d: &Drawing, e: &Entity, depth: usize, seen: &mut BTreeMap<String
             seen.insert(name.clone(), true);
             let hides = inner
                 .iter()
-                .any(|i| i.f(60) as i64 != 1 && (i.kind == "WIPEOUT" || hides_under(d, i, depth + 1, seen)));
+                .any(|i| i.f(60) as i64 != 1 && hides_under(d, i, depth + 1, seen));
             seen.insert(name.clone(), hides);
             hides
         }
@@ -2778,13 +2887,15 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     // Their masks are drawn over the symbols (#2101).
     let mut placed: Vec<(f64, f64)> = Vec::new();
     let mut masks_over: Vec<usize> = Vec::new();
-    // Every WIPEOUT checked, with how many symbols were placed before it, and the last one past
-    // the check's limit: what goes over the symbols must not hide a symbol placed after it.
+    // Every mask checked (a WIPEOUT, or a block reference drawing one: #2107), with how many
+    // symbols were placed before it, and the last one past the check's limit: what goes over
+    // the symbols must not hide a symbol placed after it.
     let mut wipeouts: Vec<(usize, usize)> = Vec::new();
     let mut last_unchecked: Option<usize> = None;
     // Every other entity that hides what is under it, with how many symbols were placed before.
     let mut opaque: Vec<(usize, usize)> = Vec::new();
     let mut hiding_blocks: BTreeMap<String, bool> = BTreeMap::new();
+    let mut mask_blocks: BTreeMap<(String, usize), bool> = BTreeMap::new();
     let mut mask_work = MASK_COVER_WORK;
     let mut cover_stopped = false;
     // Attributes follow their INSERT in the entity list.
@@ -2882,9 +2993,9 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                 }
             }
             None => {
-                if e.kind == "WIPEOUT" && e.f(60) as i64 != 1 {
+                if holds_a_mask(d, e, 0, &mut mask_blocks) {
                     if !cover_stopped {
-                        match covers_a_placed_symbol(e, &placed, &mut mask_work) {
+                        match covers_a_placed_symbol(d, e, &placed, &mut mask_work, &mut mask_blocks) {
                             Some(true) => masks_over.push(plain.len()),
                             Some(false) => {}
                             None => cover_stopped = true,
@@ -2895,7 +3006,9 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                     } else {
                         wipeouts.push((plain.len(), placed.len()));
                     }
-                } else if e.f(60) as i64 != 1 && hides_under(d, e, 0, &mut hiding_blocks) {
+                }
+                // A block can hold a fill besides its masks.
+                if e.f(60) as i64 != 1 && hides_under(d, e, 0, &mut hiding_blocks) {
                     opaque.push((plain.len(), placed.len()));
                 }
                 plain.push(e.clone());
@@ -2927,7 +3040,13 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
             .take_while(|&&(k, _)| k >= first && stop.is_none_or(|b| k > b))
         {
             let Some(e) = plain.get(k) else { continue };
-            match covers_a_placed_symbol(e, placed.get(n..).unwrap_or_default(), &mut mask_work) {
+            match covers_a_placed_symbol(
+                d,
+                e,
+                placed.get(n..).unwrap_or_default(),
+                &mut mask_work,
+                &mut mask_blocks,
+            ) {
                 Some(false) => continue,
                 Some(true) => {}
                 None => cover_stopped = true,
@@ -3712,24 +3831,230 @@ mod tests {
         let Some(e) = d.entities.first() else {
             unreachable!("no entity read")
         };
-        // One step for the symbol and four for the edges.
-        let mut work = 4;
+        // Four steps to place the outline's points, one for the symbol and four for the edges.
+        let mut work = 8;
         assert_eq!(
-            covers_a_placed_symbol(e, &[(20.0, 25.0)], &mut work),
+            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
             None,
-            "5 steps, 4 left"
+            "9 steps, 8 left"
         );
         // A check that takes exactly the steps left is complete.
-        let mut work = 5;
-        assert_eq!(covers_a_placed_symbol(e, &[(20.0, 25.0)], &mut work), Some(true));
+        let mut work = 9;
+        assert_eq!(
+            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
+            Some(true)
+        );
         assert_eq!(work, 0);
         // Symbols outside the mask's box cost a step each, too (#2100 review).
         let far = vec![(500.0, 500.0); 10];
-        let mut work = 10;
-        assert_eq!(covers_a_placed_symbol(e, &far, &mut work), Some(false));
+        let mut work = 14;
+        assert_eq!(
+            covers_a_placed_symbol(&d, e, &far, &mut work, &mut BTreeMap::new()),
+            Some(false)
+        );
         assert_eq!(work, 0);
-        let mut work = 9;
-        assert_eq!(covers_a_placed_symbol(e, &far, &mut work), None);
+        let mut work = 13;
+        assert_eq!(
+            covers_a_placed_symbol(&d, e, &far, &mut work, &mut BTreeMap::new()),
+            None
+        );
+        Ok(())
+    }
+
+    /// A mask inside a block drawn after a symbol it covers is checked like a WIPEOUT of its
+    /// own, where the block reference places it (#2107): marked to be drawn over the symbols, or
+    /// kept under and warned about when a symbol placed after it lies under it too. A block mask
+    /// placed before the symbol, or beside it, is not.
+    #[test]
+    fn a_mask_in_a_block_is_checked_where_it_is_placed() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
+        let insert = "0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n";
+        // In the block, a 30 x 15 mask from (110, 20) to (140, 35); the block placed 100 to the
+        // left puts it from (10, 20) to (40, 35), over the symbol's insertion point (20, 25).
+        let wipeout = "0\nWIPEOUT\n10\n110\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        let blocks = format!(
+            "0\nBLOCK\n2\nM\n10\n0\n20\n0\n{wipeout}0\nENDBLK\n\
+             0\nBLOCK\n2\nOUTER\n10\n0\n20\n0\n0\nINSERT\n2\nM\n10\n0\n20\n0\n0\nENDBLK\n"
+        );
+        let mask = "0\nINSERT\n2\nM\n10\n-100\n20\n0\n";
+        let unplaced = "0\nINSERT\n2\nM\n10\n0\n20\n0\n";
+        let nested = "0\nINSERT\n2\nOUTER\n10\n-100\n20\n0\n";
+        let said = |p: &ImportedPage| p.warnings.iter().filter(|w| w.contains("WIPEOUT")).count();
+        let masks = |p: &ImportedPage| {
+            p.graphics
+                .iter()
+                .filter_map(|g| match g {
+                    Shape::Mask { over, .. } => Some(*over),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for (name, ents, want, warned) in [
+            ("after", format!("{insert}{mask}"), vec![true], 0),
+            ("nested after", format!("{insert}{nested}"), vec![true], 0),
+            ("before", format!("{mask}{insert}"), vec![false], 0),
+            ("beside", format!("{insert}{unplaced}"), vec![false], 0),
+            (
+                "a symbol after it under it",
+                format!("{insert}{mask}{insert}"),
+                vec![false],
+                1,
+            ),
+            (
+                "a symbol after it, under a later block mask",
+                format!("{insert}{mask}{insert}{mask}"),
+                vec![false, true],
+                1,
+            ),
+            // A block mask is checked against later symbols only by their insertion point, so
+            // one drawn after a mask over the symbols and before any later symbol keeps the
+            // masks before it under the symbols, as a fill does (#2107 review).
+            (
+                "a block mask beside, then a symbol elsewhere",
+                format!("{insert}{mask}{unplaced}0\nINSERT\n2\nWC.COIL\n10\n500\n20\n500\n"),
+                vec![false, false],
+                1,
+            ),
+        ] {
+            let p = page(&dxf(&ents, &blocks), 1.0, &known)?;
+            assert_eq!(masks(&p), want, "{name}: {p:?}");
+            assert_eq!(said(&p), warned, "{name}: {:?}", p.warnings);
+        }
+
+        // A mask in a huge array of copies takes the check's work, which stops and says so
+        // instead of placing every copy.
+        let array = "0\nINSERT\n2\nM\n10\n5000\n20\n0\n70\n100000\n71\n100000\n44\n1\n45\n1\n";
+        let d = parse(&dxf(&format!("{insert}{array}"), &blocks))?;
+        let Some(e) = d.entities.get(1) else {
+            unreachable!("no array read")
+        };
+        let mut work = 1_000;
+        assert_eq!(
+            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
+            None
+        );
+        Ok(())
+    }
+
+    /// A block's mask is checked where each placement puts it (#2107 review): a block base
+    /// point, a scale, a turn, a copy of an array other than the first, and a DIMENSION's block.
+    #[test]
+    fn a_block_mask_is_checked_under_each_placement() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
+        // In block M, a 30 x 15 mask from (110, 20) to (140, 35); block B is M with its base
+        // point at (100, 0).
+        let wipeout = "0\nWIPEOUT\n10\n110\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        let blocks = format!(
+            "0\nBLOCK\n2\nM\n10\n0\n20\n0\n{wipeout}0\nENDBLK\n0\nBLOCK\n2\nB\n10\n100\n20\n0\n{wipeout}0\nENDBLK\n"
+        );
+        for (name, ent, at, covered) in [
+            ("base point", "0\nINSERT\n2\nB\n10\n0\n20\n0\n", (20.0, 25.0), true),
+            (
+                "base point, not where unmoved",
+                "0\nINSERT\n2\nB\n10\n0\n20\n0\n",
+                (120.0, 25.0),
+                false,
+            ),
+            // Twice the size: (220, 40) to (280, 70), moved 200 left.
+            (
+                "scaled",
+                "0\nINSERT\n2\nM\n10\n-200\n20\n0\n41\n2\n42\n2\n",
+                (50.0, 50.0),
+                true,
+            ),
+            (
+                "scaled, not at the unscaled place",
+                "0\nINSERT\n2\nM\n10\n-200\n20\n0\n41\n2\n42\n2\n",
+                (-75.0, 25.0),
+                false,
+            ),
+            // A quarter turn: (-35, 110) to (-20, 140).
+            (
+                "turned",
+                "0\nINSERT\n2\nM\n10\n0\n20\n0\n50\n90\n",
+                (-25.0, 125.0),
+                true,
+            ),
+            (
+                "turned, not unturned",
+                "0\nINSERT\n2\nM\n10\n0\n20\n0\n50\n90\n",
+                (120.0, 25.0),
+                false,
+            ),
+            // Three copies 450 apart from -1000: the third is 100 to the left.
+            (
+                "third copy of an array",
+                "0\nINSERT\n2\nM\n10\n-1000\n20\n0\n70\n3\n44\n450\n",
+                (20.0, 25.0),
+                true,
+            ),
+            (
+                "no third copy",
+                "0\nINSERT\n2\nM\n10\n-1000\n20\n0\n70\n2\n44\n450\n",
+                (20.0, 25.0),
+                false,
+            ),
+            (
+                "dimension block",
+                "0\nDIMENSION\n2\nM\n10\n0\n20\n0\n",
+                (120.0, 25.0),
+                true,
+            ),
+        ] {
+            let d = parse(&dxf(ent, &blocks))?;
+            let Some(e) = d.entities.first() else {
+                unreachable!("{name}: nothing read")
+            };
+            let mut work = MASK_COVER_WORK;
+            assert_eq!(
+                covers_a_placed_symbol(&d, e, &[at], &mut work, &mut BTreeMap::new()),
+                Some(covered),
+                "{name}"
+            );
+            // On the page: a symbol placed there, then the block. Its mask is drawn over the
+            // symbols when it covers the symbol, else under them; nothing is warned about.
+            let symbol = format!("0\nINSERT\n2\nWC.COIL\n10\n{}\n20\n{}\n", at.0, at.1);
+            let p = page(&dxf(&format!("{symbol}{ent}"), &blocks), 1.0, &known)?;
+            let over: Vec<bool> = p
+                .graphics
+                .iter()
+                .filter_map(|g| match g {
+                    Shape::Mask { over, .. } => Some(*over),
+                    _ => None,
+                })
+                .collect();
+            assert!(!over.is_empty(), "{name}: the mask is drawn: {p:?}");
+            assert!(over.iter().all(|&o| o == covered), "{name}: {over:?}");
+            assert!(
+                p.warnings.iter().all(|w| !w.contains("WIPEOUT")),
+                "{name}: {:?}",
+                p.warnings
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether a block holds a mask is known per depth it is reached at: a block first reached
+    /// so deep that its mask is past the nesting limit still holds one when reached from the
+    /// top (#2107 review).
+    #[test]
+    fn a_block_reached_deep_first_still_holds_its_mask_from_the_top() -> Result<()> {
+        let blocks = "0\nBLOCK\n2\nM\n10\n0\n20\n0\n0\nWIPEOUT\n10\n0\n20\n0\n11\n1\n21\n0\n12\n0\n22\n1\n\
+            13\n1\n23\n1\n71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n0\nENDBLK\n\
+            0\nBLOCK\n2\nP\n10\n0\n20\n0\n0\nINSERT\n2\nM\n10\n0\n20\n0\n0\nENDBLK\n";
+        let d = parse(&dxf("0\nINSERT\n2\nP\n10\n0\n20\n0\n", blocks))?;
+        let Some(e) = d.entities.first() else {
+            unreachable!("nothing read")
+        };
+        let mut seen = BTreeMap::new();
+        assert!(
+            !holds_a_mask(&d, e, MAX_NESTING - 1, &mut seen),
+            "M is past the limit there"
+        );
+        assert!(holds_a_mask(&d, e, 0, &mut seen), "from the top, M is within it");
         Ok(())
     }
 
