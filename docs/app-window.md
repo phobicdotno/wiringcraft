@@ -42,7 +42,8 @@ That is the built-in layout. Each side panel can be moved and hidden, see
 The side panels are Pages, Panels, Devices, Symbols, Properties and Comments. Each one is shown
 or hidden from View > Dockable panels (on the ribbon: the View tab's Dockable panels group),
 next to Layers and Assistant. The small **⋯** menu on a panel's heading moves it to the other
-side of the window (**Move to the left side** / **Move to the right side**) or hides it.
+side of the window (**Move to the left side** / **Move to the right side**), floats it in a
+window of its own (**Float in own window**) or hides it.
 
 - The panels on one side stack in one column, always in the order Pages, Panels, Devices,
   Symbols, Properties, Comments. A side with no panel shown has no column, and the canvas takes
@@ -66,10 +67,27 @@ side of the window (**Move to the left side** / **Move to the right side**) or h
   layout group; View > Dockable panels) keep the layout as you have it, bring the kept one
   back, or go back to the built-in layout above.
 
-Everything here is kept in the [preferences](preferences.md#panel-layout). Panels that float in
-a window of their own outside the main window are not offered yet: the panels work on the open
-project held by the main window, and a second native window that shares it is possible but a
-larger change than docking.
+### Floating panels
+
+**Float in own window** takes a panel out of its column and shows it in a window of its own,
+which can go anywhere, a second monitor included. It works on the same open project as the
+main window, so a pick there shows in the floating Properties at once.
+
+- The floating window's **⋯** menu has **Dock left** and **Dock right**, which put the panel
+  back in the main window on that side. Closing the floating window docks it again on the side
+  it had. Hiding it from View > Dockable panels hides the window; shown again, it floats again.
+- The window opens where it was and at the size it had last time (320 by 520 points the first
+  time). The place and size are kept a second after you stop moving or sizing it. Some systems
+  (Wayland, for one) do not tell an app where its windows are; there the system places it.
+- Where the system cannot open a second window, the panel floats in a small window inside the
+  main one instead.
+- With no project open, floating panels show nowhere, as the docked ones. Panels and Comments
+  open their window only when they have something to show, as their columns do, and every
+  floating window closes while an import runs, back when it is done.
+- A value typed in a floating window is entered before a save, close or exit, as one typed in
+  the main window is. The keyboard shortcuts (Ctrl+S and the others) work in the main window.
+
+Everything here is kept in the [preferences](preferences.md#panel-layout).
 
 ## The toolbar
 
