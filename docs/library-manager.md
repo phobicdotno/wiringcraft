@@ -12,9 +12,9 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has six: **Library sources**, **Symbols**,
-**Manufacturer parts**, **Macros**, **Wire terminations** and **Terminal types**. Title blocks,
-cable types and the classification tree follow as their own tabs (issue #2035).
+The window has a tab per kind of item. Today it has seven: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros**, **Wire terminations**, **Terminal types** and
+**Classification**. Title blocks and cable types follow as their own tabs (issue #2035).
 
 ## Library sources
 
@@ -190,6 +190,33 @@ spaces around a name do not count.
 - **Remove from list** takes the picked type off the list. The terminals that have it keep it.
 
 Each change is one undo step of the project.
+
+## Classification
+
+The project's category tree, to file symbols and parts under. A category is a path of names
+joined by `/`: `Motors/AC motors` is **AC motors** one level below **Motors**. The list is kept
+in `project.toml` (`classification`) and saved with the project.
+
+A symbol keeps its category as text (Set category on the Symbols tab), and a part as its
+`Category` property, else its symbol's (as the Manufacturer parts tab groups them), so a
+category the list does not have still works. The tab shows the tree in name order: the listed
+categories, the ones the project's symbols and parts (those it takes, not those an earlier
+source hides) are filed under, marked **not listed**, and every level above them. Each row says
+how many symbols and parts are filed right under it; its tooltip is the whole path. Pick a row
+to work on it; letter case and spaces around a level do not count.
+
+- **Add to list** adds the path typed. A path already listed is refused.
+- **Rename** gives the picked category the path typed: in the list, together with every listed
+  category below it (`Motors/AC motors` follows `Motors` renamed to `Drives` as
+  `Drives/AC motors`), and on the **project's own** symbol and part copies filed under it or
+  below it. A library source's symbols and parts keep theirs: change them in their library. A
+  path another listed category has is refused. Typing a path with a `/` moves the category
+  below another one.
+- **Remove from list** takes the picked category off the list. The categories below it, and
+  the symbols and parts filed under it, keep theirs.
+
+Each change is one undo step of the project, a rename with every copy it changed. As for Set
+category, a copy's new category reaches its file with the project's next save.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.
