@@ -6,6 +6,8 @@
 //! `Category` property (else its symbol's), so a category the list does not have still works;
 //! the tab shows it as used but not listed.
 
+use std::collections::BTreeMap;
+
 use crate::project::Project;
 
 /// What joins the levels of a category path.
@@ -85,31 +87,20 @@ pub enum Use {
 /// many symbols and parts use it) and every level above them, as a tree in name order (letter
 /// case not counting), each parent before the categories below it.
 pub fn rows<'a>(p: &Project, used: impl IntoIterator<Item = (&'a str, Use)>) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
-    fn entry<'r>(rows: &'r mut Vec<Row>, path: &str) -> &'r mut Row {
-        let k = key(path);
-        let at = match rows.iter().position(|r| key(&r.path) == k) {
-            Some(at) => at,
-            None => {
-                rows.push(Row {
-                    path: path.to_owned(),
-                    depth: path.matches(SEPARATOR).count(),
-                    listed: false,
-                    symbols: 0,
-                    parts: 0,
-                });
-                rows.len() - 1
-            }
-        };
-        let Some(r) = rows.get_mut(at) else {
-            unreachable!("just found or pushed")
-        };
-        r
+    let mut tree: BTreeMap<String, Row> = BTreeMap::new();
+    fn entry<'r>(tree: &'r mut BTreeMap<String, Row>, path: &str) -> &'r mut Row {
+        tree.entry(key(path)).or_insert_with(|| Row {
+            path: path.to_owned(),
+            depth: path.matches(SEPARATOR).count(),
+            listed: false,
+            symbols: 0,
+            parts: 0,
+        })
     }
     for c in &p.meta.classification {
         let c = normalize(c);
         if !c.is_empty() {
-            entry(&mut rows, &c).listed = true;
+            entry(&mut tree, &c).listed = true;
         }
     }
     for (c, u) in used {
@@ -117,21 +108,22 @@ pub fn rows<'a>(p: &Project, used: impl IntoIterator<Item = (&'a str, Use)>) -> 
         if c.is_empty() {
             continue;
         }
-        let r = entry(&mut rows, &c);
+        let r = entry(&mut tree, &c);
         match u {
             Use::Symbol => r.symbols += 1,
             Use::Part => r.parts += 1,
         }
     }
     // Every level above a category is in the tree too.
-    let paths: Vec<String> = rows.iter().map(|r| r.path.clone()).collect();
+    let paths: Vec<String> = tree.values().map(|r| r.path.clone()).collect();
     for path in paths {
         let levels: Vec<&str> = path.split(SEPARATOR).collect();
         for n in 1..levels.len() {
             let parent = levels.get(..n).map(|l| l.join("/")).unwrap_or_default();
-            entry(&mut rows, &parent);
+            entry(&mut tree, &parent);
         }
     }
+    let mut rows: Vec<Row> = tree.into_values().collect();
     rows.sort_by_key(|r| r.path.split(SEPARATOR).map(str::to_lowercase).collect::<Vec<_>>());
     rows
 }
@@ -166,11 +158,14 @@ pub fn rename(p: &mut Project, old: &str, new: &str) -> Result<(), String> {
     if new.is_empty() {
         return Err("give the category a name".into());
     }
+    // The new path itself, also when `old` is only used, not listed, and every listed one
+    // that moves with it.
     let moved: Vec<String> = p
         .meta
         .classification
         .iter()
         .filter_map(|c| renamed(c, old, &new))
+        .chain(std::iter::once(new.clone()))
         .collect();
     let taken = p
         .meta
@@ -258,6 +253,9 @@ mod tests {
         assert_eq!(p.meta.classification, ["Drives/AC motors", "Relays", "Drives"]);
         assert!(rename(&mut p, "Drives", "relays").is_err(), "taken");
         assert!(rename(&mut p, "Drives", " ").is_err());
+        // A category only items use is not renamed into a listed one either.
+        assert!(rename(&mut p, "Sensors", "relays").is_err(), "taken");
+        rename(&mut p, "Sensors", "Relays/Sensors")?;
         // Only the letter case changes: allowed.
         rename(&mut p, "Drives", "DRIVES")?;
         assert_eq!(p.meta.classification, ["DRIVES/AC motors", "Relays", "DRIVES"]);

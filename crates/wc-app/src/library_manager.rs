@@ -2035,6 +2035,7 @@ impl LibraryManager {
         self.message = match open.rename_category(&old, &new) {
             Ok((symbols, parts)) => {
                 self.picked_category = Some(new.clone());
+                self.follow_category_rename(&old, &new);
                 format!(
                     "Renamed {old} to {new} ({symbols} symbol cop{}, {parts} part cop{} of the project; a library source's items keep theirs).",
                     if symbols == 1 { "y" } else { "ies" },
@@ -2043,6 +2044,31 @@ impl LibraryManager {
             }
             Err(e) => format!("Not renamed: {e}"),
         };
+    }
+
+    /// Keep the Symbols tab's Category field and the part form's `Category` property on a
+    /// renamed category, so a later Set category or Save changes does not put the old one
+    /// back. Other edits typed in the form stay.
+    fn follow_category_rename(&mut self, old: &str, new: &str) {
+        use wc_core::classification::renamed;
+        if let Some(c) = renamed(&self.category, old, new) {
+            self.category = c;
+        }
+        let Ok(mut props) = parse_properties(&self.part_form.properties) else {
+            return;
+        };
+        let mut changed = false;
+        for (k, v) in props.iter_mut() {
+            if k.eq_ignore_ascii_case("category")
+                && let Some(c) = renamed(v, old, new)
+            {
+                *v = c;
+                changed = true;
+            }
+        }
+        if changed {
+            self.part_form.properties = properties_text(&props);
+        }
     }
 
     /// Take the picked category off the list.
@@ -3342,6 +3368,13 @@ mod tests {
         };
         assert_eq!(symbol(&o).as_deref(), Some("Panel/Switchgear/Coils"));
         assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"));
+        assert!(
+            m.part_form.properties.contains("Panel/Switchgear"),
+            "the open part form follows: {}",
+            m.part_form.properties
+        );
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"), "{}", m.message);
         assert_eq!(
             o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
             o.symbols.get("wc.coil").map(|s| s.hash())
