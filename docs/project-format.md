@@ -65,6 +65,7 @@ location = "/home/user/wiringcraft/library"
 | `rules_off` | library rules this project turns off, as `source:number` or `source:name` | `rules off` |
 | `[[rack]]` | PLC racks and the cards in their slots (`[[rack.card]]`) | `rack` |
 | `[[network]]` | fieldbus networks: their devices, addresses and cables ([docs](networks.md)) | |
+| `terminations` | wire termination types, the end treatments a wire end's field offers ([docs](library-manager.md#wire-terminations)) | |
 
 Examples from a scratch project:
 

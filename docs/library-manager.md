@@ -12,8 +12,8 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has four: **Library sources**, **Symbols**,
-**Manufacturer parts** and **Macros**. Title blocks, cable types, wire termination types,
+The window has a tab per kind of item. Today it has five: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros** and **Wire terminations**. Title blocks, cable types,
 terminal types and the classification tree follow as their own tabs (issue #2035).
 
 ## Library sources
@@ -149,6 +149,25 @@ renamed and its placeholders edited.
 Unlike symbols and parts, macro files are written at once: each change is one undo step that
 puts the files back as they were (Redo does it again). Undo of Move to library brings the
 project's file back; the library's copy stays.
+
+## Wire terminations
+
+The project's wire termination types: the end treatments (`ferrule 1.5 mm² 8 mm`, `ring lug
+M5`) that a wire's **From end** and **To end** fields in the Properties panel offer on their
+**▾** button, so the same text is picked each time instead of typed. The list is kept in
+`project.toml` (`terminations`) and saved with the project.
+
+A wire end keeps its treatment as text, so one the list does not have still works. The tab
+lists the project's types in their order, then those only wire ends or the wire values by
+potential use, marked **not listed**. Each row says how many wire ends and rows by potential
+use it. Pick a row to work on it; letter case and spaces around a name do not count.
+
+- **Add to list** adds the name typed at the end of the list. A name already listed is refused.
+- **Rename** gives the picked type the name typed, in the list and on every wire end and row by
+  potential that uses it. A name another listed type has is refused.
+- **Remove from list** takes the picked type off the list. The wire ends that use it keep it.
+
+Each change is one undo step of the project.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.
