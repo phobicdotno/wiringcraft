@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One dockable panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pane {
     Pages,
     Panels,

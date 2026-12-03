@@ -481,6 +481,9 @@ struct App {
     /// When a floating panel's window last moved or was resized without the preferences
     /// being saved since (#2135): saved once it has rested a second, not on every step of a drag.
     float_unsaved: Option<f64>,
+    /// The panels whose floating window moved or was resized since the preferences were last
+    /// saved: only theirs is written on exit.
+    float_moved: std::collections::BTreeSet<dock::Pane>,
     /// Each floating panel's window as it was opened: the same each frame, so the window is
     /// not sent back to a place or size it is being dragged away from.
     float_opened: std::collections::HashMap<dock::Pane, egui::ViewportBuilder>,
@@ -1468,6 +1471,7 @@ impl App {
             preview_behind: None,
             dock_gen: 0,
             float_unsaved: None,
+            float_moved: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
@@ -8904,7 +8908,7 @@ impl eframe::App for App {
         prefs::Prefs::save_window(self.prefs.window);
         // A floating window moved or sized in the last second before closing.
         if self.float_unsaved.take().is_some() {
-            prefs::Prefs::save_float_windows(&self.prefs.dock);
+            prefs::Prefs::save_float_windows(&self.prefs.dock, &self.float_moved);
         }
     }
 
@@ -9773,6 +9777,7 @@ impl App {
                 closed.push(pane);
             } else if self.prefs.dock.pane_mut(pane).keep_float_window(at, size) {
                 self.float_unsaved = Some(ctx.input(|i| i.time));
+                self.float_moved.insert(pane);
             }
         }
         self.float_typing = typing;
@@ -9784,6 +9789,7 @@ impl App {
             let rested = ctx.input(|i| i.time) - since;
             if rested >= 1.0 {
                 self.float_unsaved = None;
+                self.float_moved.clear();
                 self.prefs.save();
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(1.0 - rested));
@@ -11982,6 +11988,7 @@ mod nudge_tests {
             preview_behind: None,
             dock_gen: 0,
             float_unsaved: None,
+            float_moved: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
@@ -16764,6 +16771,7 @@ mod menu_action_tests {
             preview_behind: None,
             dock_gen: 0,
             float_unsaved: None,
+            float_moved: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),

@@ -4518,6 +4518,7 @@ mod tests {
             preview_behind: None,
             dock_gen: 0,
             float_unsaved: None,
+            float_moved: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
