@@ -566,6 +566,7 @@ pub fn check_with_unreadable(
     }
 
     cable_cores(i, &wire_net, &mut out);
+    cable_type_cores(i, &mut out);
 
     // Shorts: one net carrying two potential names (for example L1 and L2), also when only
     // wires and junctions join them.
@@ -1382,6 +1383,85 @@ fn cable_cores(i: &Inputs<'_>, wire_net: &WireNets, out: &mut Vec<Finding>) {
             Severity::Warning,
             format!("cable core {cable}:{core} is on {} connections", nets.len()),
         ));
+    }
+}
+
+/// Core names checked against the cable's type: when a cable device's part is a cable type
+/// ([`wc_core::cable_type::is_cable`]) with cores, a wire naming a core the type does not have
+/// is warned about (once per core, on the first wire naming it), and so is a cable whose wires
+/// name more cores than the type has (once). Names match ignoring case and the spaces around
+/// them. Overview and graphic pages repeat or sketch wiring and do not count; a wire naming
+/// only its cable (no core) names no conductor.
+fn cable_type_cores(i: &Inputs<'_>, out: &mut Vec<Finding>) {
+    use wc_core::cable_type::{CableType, is_cable};
+    let p = i.project;
+    // Per cable: its type's cores, then each core named on its wires (by upper-case name), with
+    // the name as first drawn and its first wire, in drawing order.
+    type Named<'p> = Vec<(String, &'p str, &'p Page, &'p str)>;
+    let mut cables: BTreeMap<&DeviceTag, (CableType, Named)> = BTreeMap::new();
+    for page in p.pages.iter().filter(|pg| !pg.overview && !pg.graphic) {
+        for w in &page.wires {
+            let Some(c) = &w.cable else { continue };
+            let core = c.core.trim();
+            if core.is_empty() {
+                continue;
+            }
+            if !cables.contains_key(&c.cable) {
+                let Some(part) = p
+                    .devices
+                    .get(&c.cable)
+                    .and_then(|d| d.part.as_ref())
+                    .and_then(|id| i.parts.get(id))
+                    .filter(|part| is_cable(part))
+                else {
+                    continue;
+                };
+                let ty = CableType::of(part);
+                if ty.cores.is_empty() {
+                    continue;
+                }
+                cables.insert(&c.cable, (ty, Vec::new()));
+            }
+            let Some((_, named)) = cables.get_mut(&c.cable) else {
+                continue;
+            };
+            let key = core.to_uppercase();
+            if !named.iter().any(|(k, ..)| *k == key) {
+                named.push((key, core, page, w.id.as_str()));
+            }
+        }
+    }
+    for (cable, (ty, named)) in &cables {
+        // Folded as the names on the wires are, so `ø` matches a core `Ø` too.
+        let has = |name: &str| {
+            let name = name.to_uppercase();
+            ty.cores.iter().any(|c| c.name.trim().to_uppercase() == name)
+        };
+        let list = || ty.cores.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+        for (_, core, page, wire) in named.iter().filter(|(_, core, ..)| !has(core)) {
+            out.push(at(
+                page,
+                wire,
+                Severity::Warning,
+                format!(
+                    "cable core {cable}:{core} is not a core of its cable type (cores {})",
+                    list()
+                ),
+            ));
+        }
+        // Named on the first wire past the type's core count.
+        if let Some((_, _, page, wire)) = named.get(ty.cores.len()) {
+            out.push(at(
+                page,
+                wire,
+                Severity::Warning,
+                format!(
+                    "cable {cable} has {} cores named on its wires, its cable type has {}",
+                    named.len(),
+                    ty.cores.len()
+                ),
+            ));
+        }
     }
 }
 
