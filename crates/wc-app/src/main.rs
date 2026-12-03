@@ -2575,11 +2575,13 @@ impl App {
         if matches!(self.dialog, Some(Dialog::ProjectPreview { .. })) {
             self.preview_behind = self.dialog.take();
         }
-        if self
-            .dialog
-            .as_ref()
-            .is_some_and(|d| !matches!(d, Dialog::Message(_) | Dialog::Unsaved(_) | Dialog::OpenPath(..)))
-        {
+        if self.dialog.as_ref().is_some_and(|d| {
+            // "Printing…" holds no work: the print's answer goes to the status line then.
+            !matches!(
+                d,
+                Dialog::Message(_) | Dialog::Unsaved(_) | Dialog::OpenPath(..) | Dialog::Printing
+            )
+        }) {
             self.ed.message =
                 format!("{what}: the open project has unsaved changes. Finish or close the open dialog first.");
             return;
@@ -6675,9 +6677,13 @@ impl App {
     }
 
     /// File > Print setup: open it at once and ask `lookup` (the system, in the app) for the
-    /// printers on a worker thread; the list fills in when it answers (#2128).
+    /// printers on a worker thread; the list fills in when it answers (#2128). A lookup still
+    /// running from an earlier open is kept and fills this one: a stalled one is not joined by
+    /// another worker on each reopen.
     fn open_print_setup(&mut self, lookup: impl FnOnce() -> Result<Vec<String>, String> + Send + 'static) {
-        self.printer_lookup = Some(print::Pending::start(lookup));
+        if self.printer_lookup.is_none() {
+            self.printer_lookup = Some(print::Pending::start(lookup));
+        }
         self.dialog = Some(Dialog::PrintSetup {
             printer: self.prefs.print_setup.printer.clone(),
             found: Vec::new(),
@@ -14186,6 +14192,43 @@ mod nudge_tests {
             (&["Office".to_owned(), "Plotter".to_owned()][..], &None, false)
         );
         assert!(painted(&mut app, &ctx, "Plotter"), "the printers are offered");
+
+        // Reopening Print setup while a lookup stalls keeps that lookup: no second worker.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        app.open_print_setup(move || {
+            let _ = wait.recv();
+            Ok(vec!["Stalled".to_owned()])
+        });
+        app.dialog = None;
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = started.clone();
+        app.open_print_setup(move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        });
+        assert!(release.send(()).is_ok());
+        let answered = (0..500).any(|_| {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+            let done = app.printer_lookup.is_none();
+            if !done {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done
+        });
+        assert!(answered, "the first lookup answered the reopened dialog");
+        assert!(
+            !started.load(std::sync::atomic::Ordering::SeqCst),
+            "no second lookup ran"
+        );
+        assert!(matches!(
+            app.dialog.as_ref(),
+            Some(Dialog::PrintSetup { found, looking: false, .. }) if found == &["Stalled".to_owned()]
+        ));
+
+        // "Printing…" holds no work: the question about unsaved changes takes its place.
+        app.dialog = Some(Dialog::Printing);
+        app.ask_unsaved(Leave::Close);
+        assert!(matches!(app.dialog, Some(Dialog::Unsaved(Leave::Close))));
     }
 
     /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and

@@ -301,6 +301,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_says_when_its_worker_stopped_without_an_answer() {
+        let pending = Pending::<u32>::start(|| std::panic::resume_unwind(Box::new("the worker gives up")));
+        let answer = (0..500).find_map(|_| {
+            let r = pending.poll();
+            if r.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r
+        });
+        assert_eq!(answer, Some(Err("the worker stopped without an answer".to_owned())));
+        let done = Pending::start(|| 7_u32);
+        let answer = (0..500).find_map(|_| {
+            let r = done.poll();
+            if r.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r
+        });
+        assert_eq!(answer, Some(Ok(7)));
+    }
+
+    #[test]
     fn page_setup_chooses_the_sheet_its_turn_and_the_scale() {
         assert_eq!(PageSetup::default().paper(), None, "as drawn: each page's own size");
         let a4 = PageSetup {
