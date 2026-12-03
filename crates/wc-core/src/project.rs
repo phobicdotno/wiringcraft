@@ -108,6 +108,10 @@ pub struct ProjectMeta {
     /// none free.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rail_reserve: Option<f64>,
+    /// The project's wire termination types: end treatments to pick a wire end's from
+    /// ([`crate::termination`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminations: Vec<String>,
 }
 
 impl ProjectMeta {
@@ -958,6 +962,7 @@ impl ProjectMeta {
             potential_specs: Vec::new(),
             duct_depth: None,
             rail_reserve: None,
+            terminations: Vec::new(),
         }
     }
 

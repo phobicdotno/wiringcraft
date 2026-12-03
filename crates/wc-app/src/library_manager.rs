@@ -35,6 +35,7 @@ pub enum Tab {
     Symbols,
     Parts,
     Macros,
+    Terminations,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -524,6 +525,42 @@ impl Syncs {
 }
 
 /// What the macros tab changes, shown on it.
+/// What the wire terminations tab is for, shown on it.
+pub const TERMINATIONS_NOTE: &str = "The project's wire termination types: the end treatments a wire end's From end and To end fields offer to pick from. A wire end keeps its treatment as text, so one the list does not have still works; it shows here as not listed. Rename changes it on every wire end and in the wire values by potential too.";
+
+/// Add termination type `name` to the project's list, as one undo step.
+pub fn add_termination(open: &mut Open, name: &str) -> Result<(), String> {
+    let mut p = open.project.clone();
+    wc_core::termination::add(&mut p, name)?;
+    open.checkpoint();
+    open.project = p;
+    Ok(())
+}
+
+/// Take termination type `name` off the project's list, as one undo step; its wire ends keep
+/// it. Returns whether it was listed.
+pub fn remove_termination(open: &mut Open, name: &str) -> bool {
+    let mut p = open.project.clone();
+    if !wc_core::termination::remove(&mut p, name) {
+        return false;
+    }
+    open.checkpoint();
+    open.project = p;
+    true
+}
+
+/// Rename termination type `old` to `new` in the list, on every wire end and in the wire values
+/// by potential, as one undo step. Returns how many wire ends changed.
+pub fn rename_termination(open: &mut Open, old: &str, new: &str) -> Result<usize, String> {
+    let mut p = open.project.clone();
+    let ends = wc_core::termination::rename(&mut p, old, new)?;
+    if p != open.project {
+        open.checkpoint();
+        open.project = p;
+    }
+    Ok(ends)
+}
+
 pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
 
 /// The macros listed for `query`, grouped by where they are (the project first, then each
@@ -608,6 +645,9 @@ pub struct LibraryManager {
     /// The macro picked in the list, by its file, and the name typed for it.
     pub picked_macro: Option<PathBuf>,
     pub macro_name: String,
+    /// The termination type picked in the list, and the name typed for a new or renamed one.
+    pub picked_termination: Option<String>,
+    pub termination_name: String,
 }
 
 impl LibraryManager {
@@ -668,6 +708,7 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Symbols, "Symbols");
                     ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
                     ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
+                    ui.selectable_value(&mut self.tab, Tab::Terminations, "Wire terminations");
                 });
                 ui.separator();
                 match self.tab {
@@ -675,6 +716,7 @@ impl LibraryManager {
                     Tab::Symbols => out = self.symbols_tab(ui, open),
                     Tab::Parts => out = self.parts_tab(ui, open),
                     Tab::Macros => self.macros_tab(ui, open),
+                    Tab::Terminations => self.terminations_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -1455,6 +1497,145 @@ impl LibraryManager {
         self.message = match result {
             Ok(m) => m,
             Err(e) => e,
+        };
+    }
+}
+
+impl LibraryManager {
+    fn terminations_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(TERMINATIONS_NOTE).color(theme.faint));
+        let rows = wc_core::termination::rows(&open.project);
+        if rows.is_empty() {
+            ui.label(RichText::new("No termination types yet: add one below.").color(theme.faint));
+        }
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("library manager terminations")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for r in &rows {
+                    let mut text = r.name.clone();
+                    let mut used = Vec::new();
+                    if r.ends > 0 {
+                        used.push(format!("{} wire end{}", r.ends, if r.ends == 1 { "" } else { "s" }));
+                    }
+                    if r.potentials > 0 {
+                        used.push(format!("{} by potential", r.potentials));
+                    }
+                    if !used.is_empty() {
+                        text.push_str(&format!("  ({})", used.join(", ")));
+                    }
+                    if !r.listed {
+                        text.push_str("  not listed");
+                    }
+                    let on = self
+                        .picked_termination
+                        .as_deref()
+                        .is_some_and(|p| wc_core::termination::same(p, &r.name));
+                    if ui.selectable_label(on, text).clicked() {
+                        picked = Some(r.name.clone());
+                    }
+                }
+            });
+        if let Some(name) = picked {
+            self.termination_name = name.clone();
+            self.picked_termination = Some(name);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.termination_name)
+                    .hint_text("e.g. ferrule 1.5 mm² 8 mm")
+                    .desired_width(260.0),
+            );
+        });
+        let picked = self.picked_termination.clone();
+        let listed = picked.as_deref().is_some_and(|p| {
+            open.project
+                .meta
+                .terminations
+                .iter()
+                .any(|t| wc_core::termination::same(t, p))
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .button("Add to list")
+                .on_hover_text("Add the name typed to the project's list")
+                .clicked()
+            {
+                self.add_termination(open);
+            }
+            if ui
+                .add_enabled(picked.is_some(), egui::Button::new("Rename"))
+                .on_hover_text("Give the picked type the name typed, on every wire end that uses it too")
+                .clicked()
+            {
+                self.rename_termination(open);
+            }
+            if ui
+                .add_enabled(listed, egui::Button::new("Remove from list"))
+                .on_hover_text("Take the picked type off the list; the wire ends that use it keep it")
+                .clicked()
+            {
+                self.remove_termination(open);
+            }
+        });
+    }
+
+    /// Add the name typed to the project's list of termination types.
+    pub fn add_termination(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let name = self.termination_name.trim().to_owned();
+        self.message = match add_termination(open, &name) {
+            Ok(()) => {
+                self.picked_termination = Some(name.clone());
+                format!("Added {name}.")
+            }
+            Err(e) => format!("Not added: {e}"),
+        };
+    }
+
+    /// Give the picked termination type the name typed.
+    pub fn rename_termination(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(old) = self.picked_termination.clone() else {
+            return;
+        };
+        let new = self.termination_name.trim().to_owned();
+        self.message = match rename_termination(open, &old, &new) {
+            Ok(ends) => {
+                self.picked_termination = Some(new.clone());
+                format!(
+                    "Renamed {old} to {new} ({ends} wire end{}).",
+                    if ends == 1 { "" } else { "s" }
+                )
+            }
+            Err(e) => format!("Not renamed: {e}"),
+        };
+    }
+
+    /// Take the picked termination type off the list.
+    pub fn remove_termination(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(name) = self.picked_termination.clone() else {
+            return;
+        };
+        self.message = if remove_termination(open, &name) {
+            format!("Removed {name} from the list; the wire ends that use it keep it.")
+        } else {
+            format!("{name} is not listed.")
         };
     }
 }
@@ -2470,6 +2651,74 @@ mod tests {
             lib.part(CONTACTOR).map(|(p, _)| p.description).ok().as_deref(),
             Some("changed")
         );
+        Ok(())
+    }
+
+    /// The Wire terminations tab lists the project's termination types and those only wire ends
+    /// use; Add, Rename (on every wire end too) and Remove are each one undo step, kept in
+    /// project.toml, and refused in a shared session (#2035).
+    #[test]
+    fn termination_types_are_listed_added_renamed_and_removed_as_undo_steps() -> Result<(), String> {
+        use wc_core::project::{Endpoint, Wire};
+        let (_tmp, mut o) = crate::state::tests::project();
+        let at = |x| Endpoint::Point {
+            at: wc_core::Point::new(x, 0.0),
+        };
+        o.project.pages[0].wires.push(Wire {
+            id: "wt".into(),
+            from: at(0.0),
+            to: at(10.0),
+            via: Vec::new(),
+            number: None,
+            potential: None,
+            cable: None,
+            route: Default::default(),
+            spec: wc_core::WireSpec {
+                from_end: Some("ring lug M5".into()),
+                ..Default::default()
+            },
+        });
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::Terminations;
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(
+            shown.iter().any(|t| t == "ring lug M5  (1 wire end)  not listed"),
+            "{shown:?}"
+        );
+        let steps = o.undo_steps();
+        m.termination_name = "ferrule 1.5 mm²".into();
+        m.add_termination(&mut o);
+        assert_eq!(o.project.meta.terminations, ["ferrule 1.5 mm²"], "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1);
+        m.add_termination(&mut o);
+        assert!(m.message.contains("listed already"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1, "a refused add is no undo step");
+
+        m.picked_termination = Some("ring lug M5".into());
+        m.termination_name = "ring lug M6".into();
+        m.rename_termination(&mut o);
+        assert_eq!(m.message, "Renamed ring lug M5 to ring lug M6 (1 wire end).");
+        let end = |o: &Open| o.project.pages[0].wires.last().and_then(|w| w.spec.from_end.clone());
+        assert_eq!(end(&o).as_deref(), Some("ring lug M6"));
+
+        m.picked_termination = Some("ferrule 1.5 mm²".into());
+        m.remove_termination(&mut o);
+        assert!(o.project.meta.terminations.is_empty(), "{}", m.message);
+        o.undo();
+        assert_eq!(o.project.meta.terminations, ["ferrule 1.5 mm²"]);
+        o.undo();
+        assert_eq!(end(&o).as_deref(), Some("ring lug M5"), "the rename is one step");
+        o.save()?;
+        let saved = wc_core::store::load(&o.dir).map_err(|e| e.to_string())?;
+        assert_eq!(saved.meta.terminations, ["ferrule 1.5 mm²"]);
+
+        m.shared = true;
+        m.termination_name = "ring lug M8".into();
+        m.add_termination(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert_eq!(o.project.meta.terminations, ["ferrule 1.5 mm²"]);
         Ok(())
     }
 }

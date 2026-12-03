@@ -149,14 +149,40 @@ fn forget_spec_unless_wires(ed: &Editor, ps: &mut PanelState) {
 /// in changes nothing, so tabbing through a field the wires differ in keeps their own values.
 fn spec_rows(ui: &mut egui::Ui, open: &mut Open, page: usize, ids: &[String], ps: &mut PanelState) {
     load_spec(open, page, ids, ps);
+    // The project's termination types, offered on the end treatment fields (#2035).
+    let terminations = open.project.meta.terminations.clone();
     for (part, f) in SpecPart::ALL.into_iter().zip(&mut ps.spec) {
         ui.label(part.label());
         let hint = if f.mixed { "several values" } else { part.hint() };
-        let r = ui.add(egui::TextEdit::singleline(&mut f.buffer).hint_text(hint));
+        let ends = matches!(part, SpecPart::FromEnd | SpecPart::ToEnd) && !terminations.is_empty();
+        let (r, pick) = ui
+            .horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut f.buffer).hint_text(hint));
+                let mut pick = None;
+                if ends {
+                    ui.menu_button("▾", |ui| {
+                        for t in &terminations {
+                            if ui.button(t).clicked() {
+                                pick = Some(t.clone());
+                                ui.close_menu();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Pick one of the project's termination types (Library manager)");
+                }
+                (r, pick)
+            })
+            .inner;
         if r.changed() {
             f.dirty = true;
         }
-        if committed(&r) && f.dirty {
+        let picked = pick.is_some();
+        if let Some(t) = pick {
+            f.buffer = t;
+            f.dirty = true;
+        }
+        if (committed(&r) || picked) && f.dirty {
             f.dirty = false;
             let value = wc_core::WireSpec::value(&f.buffer);
             open.set_wire_spec(page, ids, part, value.clone());
@@ -3974,6 +4000,77 @@ mod tests {
             "{texts:?}"
         );
         assert!(row("Wire type").is_some(), "{texts:?}");
+    }
+
+    /// The From end and To end fields offer the project's termination types; one picked is set
+    /// on the wire at once (#2035).
+    #[test]
+    fn a_wire_end_takes_a_termination_type_picked_from_the_list() {
+        use wc_core::geom::Point;
+        let (_tmp, mut o) = crate::state::tests::project();
+        let at = |x: f64| wc_core::Endpoint::Point {
+            at: Point::new(x, 10.0),
+        };
+        o.add_wire(0, at(10.0), at(20.0), Vec::new());
+        o.project.meta.terminations = vec!["ring lug M5".into(), "ferrule 1.5 mm²".into()];
+        let ids: Vec<String> = o.project.pages[0].wires.iter().map(|w| w.id.clone()).collect();
+        let mut ed = Editor::default();
+        ed.selection = ids.iter().map(|id| Selection::Wire(id.clone())).collect();
+        let mut ps = PanelState::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut frame = |o: &mut Open, ps: &mut PanelState, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| properties(ui, o, &mut ed, ps));
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let _ = frame(&mut o, &mut ps, Vec::new());
+        let texts = frame(&mut o, &mut ps, Vec::new());
+        let arrows: Vec<egui::Pos2> = texts.iter().filter(|(t, _)| t == "▾").map(|(_, p)| *p).collect();
+        assert_eq!(arrows.len(), 2, "one on From end and one on To end: {texts:?}");
+        let _ = frame(&mut o, &mut ps, click(arrows[0]));
+        let mut texts = frame(&mut o, &mut ps, Vec::new());
+        if !texts.iter().any(|(t, _)| t == "ferrule 1.5 mm²") {
+            texts = frame(&mut o, &mut ps, Vec::new());
+        }
+        let item = texts
+            .iter()
+            .find(|(t, _)| t == "ferrule 1.5 mm²")
+            .map(|(_, p)| *p)
+            .unwrap_or_else(|| unreachable!("the menu lists the types: {texts:?}"));
+        let _ = frame(&mut o, &mut ps, click(item));
+        let w = &o.project.pages[0].wires[0];
+        assert_eq!(w.spec.from_end.as_deref(), Some("ferrule 1.5 mm²"));
+        assert_eq!(w.spec.to_end, None);
+        assert_eq!(ps.spec[3].buffer, "ferrule 1.5 mm²");
     }
 
     #[test]
