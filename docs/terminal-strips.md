@@ -58,6 +58,12 @@ A `Level` value that is not a whole number from 1 up is ignored: the terminal co
 single-level, and printing the terminal plan (`report terminals` or `pdf --report terminals`)
 warns about it.
 
+## Terminal types
+
+A terminal's type (feed-through, PE, fuse, disconnect, ...) is a `Terminal type` property on its
+device, like `Level`. The project can keep a list of types to pick from in the Properties panel;
+see [library-manager.md](library-manager.md#terminal-types).
+
 ## Jumpers
 
 A jumper (bridge) joins two or more terminals of one strip. Jumpered terminals are one
@@ -96,6 +102,7 @@ this:
    - **Page**: the page the terminal is drawn on, or `spare`.
    - **Jumpered with**: the other terminals of its jumper.
    - **Level**: its level on a multi-level terminal, empty for a single-level terminal.
+   - **Type**: its terminal type (see [Terminal types](#terminal-types)), empty when it has none.
 
 The columns, sorting and grouping of the report can be changed with a report layout
 (`wiringcraft-cli report-layout`).
@@ -132,8 +139,8 @@ wiringcraft-cli report terminals
 
 ```text
 Terminal plan
-Strip  Terminal  Upper (pin 1)  Lower (pin 2)  Potential  Page   Jumpered with  Level
------  --------  -------------  -------------  ---------  -----  -------------  -----
+Strip  Terminal  Upper (pin 1)  Lower (pin 2)  Potential  Page   Jumpered with  Level  Type
+-----  --------  -------------  -------------  ---------  -----  -------------  -----  ----
 -X1    12                                                 2
 -X1    1                        -P1:X1         N1         2      2
 -X1    2                                                  2      1

@@ -2900,6 +2900,50 @@ fn only_a_terminal_on_an_overview_page_counts_as_drawn_for_a_jumper() {
     assert!(!warned(&p), "an overview terminal counts");
 }
 
+/// The Type column shows each terminal's Terminal type property, from its own device or, for a
+/// terminal tagged with only its strip, from that tag; spares and terminals without one show
+/// nothing (#2160).
+#[test]
+fn the_terminal_plan_shows_each_terminal_s_type() {
+    let (mut p, s, parts) = fixture();
+    p.pages[0].symbols.push(place("t3", "term", 130.0, Some("-X1.3")));
+    p.pages[0].symbols.push(place("t9", "term", 140.0, Some("-X9")));
+    for (tag, ty) in [("-X1.3", " PE "), ("-X9", "fuse")] {
+        p.devices
+            .entry(DeviceTag::parse(tag).unwrap())
+            .or_default()
+            .properties
+            .insert(TERMINAL_TYPE_PROPERTY.into(), ty.into());
+    }
+    p.meta.strips.push(wc_core::project::StripLayout {
+        strip: DeviceTag::parse("-X1").unwrap(),
+        order: Vec::new(),
+        spares: vec!["S1".into()],
+    });
+    let i = Inputs {
+        project: &p,
+        symbols: &s,
+        parts: &parts,
+    };
+    let plan = terminal_plan(&i);
+    assert_eq!(plan.columns.last().map(String::as_str), Some("Type"));
+    let types: Vec<(&str, &str, &str)> = plan
+        .rows
+        .iter()
+        .map(|r| (r[0].as_str(), r[1].as_str(), r[8].as_str()))
+        .collect();
+    assert!(types.contains(&("-X1", "3", "PE")), "{types:?}");
+    assert!(types.contains(&("-X9", "1", "fuse")), "{types:?}");
+    assert!(types.contains(&("-X1", "S1", "")), "{types:?}");
+    assert!(
+        types
+            .iter()
+            .filter(|(s, n, _)| *s == "-X1" && *n != "3")
+            .all(|(_, _, t)| t.is_empty()),
+        "{types:?}"
+    );
+}
+
 #[test]
 fn a_two_level_terminal_shows_its_levels_and_shares_one_marker() {
     let (mut p, s, parts) = fixture();
@@ -2922,7 +2966,7 @@ fn a_two_level_terminal_shows_its_levels_and_shares_one_marker() {
         parts: &parts,
     };
     let plan = terminal_plan(&i);
-    assert_eq!(plan.columns.last().map(String::as_str), Some("Level"));
+    assert_eq!(plan.columns.get(7).map(String::as_str), Some("Level"));
     let levels: Vec<(&str, &str)> = plan
         .rows
         .iter()
