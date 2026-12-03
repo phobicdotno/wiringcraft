@@ -2054,21 +2054,21 @@ impl LibraryManager {
         if let Some(c) = renamed(&self.category, old, new) {
             self.category = c;
         }
-        let Ok(mut props) = parse_properties(&self.part_form.properties) else {
-            return;
-        };
-        let mut changed = false;
-        for (k, v) in props.iter_mut() {
-            if k.eq_ignore_ascii_case("category")
-                && let Some(c) = renamed(v, old, new)
-            {
-                *v = c;
-                changed = true;
+        // Line by line, so a draft that does not parse yet (a line still being typed) keeps
+        // every other line as typed and still gets the new category.
+        let mut text = String::new();
+        for line in self.part_form.properties.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let end = line.get(body.len()..).unwrap_or_default();
+            match body.split_once('=') {
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("category") => match renamed(v, old, new) {
+                    Some(c) => text.push_str(&format!("{} = {c}{end}", k.trim_end())),
+                    None => text.push_str(line),
+                },
+                _ => text.push_str(line),
             }
         }
-        if changed {
-            self.part_form.properties = properties_text(&props);
-        }
+        self.part_form.properties = text;
     }
 
     /// Take the picked category off the list.
@@ -3375,6 +3375,11 @@ mod tests {
         );
         m.apply_part(&mut o, PartChange::Save);
         assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"), "{}", m.message);
+        // A draft that does not parse yet still follows, and keeps its other lines.
+        m.part_form.properties = "Voltage\ncategory = Panel/Switchgear\n".into();
+        m.follow_category_rename("panel", "Cabinet");
+        assert_eq!(m.part_form.properties, "Voltage\ncategory = Cabinet/Switchgear\n");
+        m.part_form.properties = "category = Panel/Switchgear\n".into();
         assert_eq!(
             o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
             o.symbols.get("wc.coil").map(|s| s.hash())
