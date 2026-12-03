@@ -58,6 +58,8 @@ pub struct PanelState {
     part_error: Option<String>,
     accessory_search: String,
     new_key: String,
+    /// The project version the device property rows were last read for (see [`sync_props`]).
+    props_for: Option<u64>,
     new_value: String,
     /// Edit buffers for the device's own properties, by key.
     props: Vec<(String, String)>,
@@ -2177,6 +2179,7 @@ fn device_section(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: 
 
     accessories_section(ui, open, ps, tag, t);
 
+    sync_props(open, ps, tag);
     terminal_type_row(ui, open, ps, tag, t);
 
     subsection(ui, "Device properties");
@@ -2216,6 +2219,24 @@ fn device_section(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: 
             .color(t.muted)
             .small(),
     );
+}
+
+/// Read the device property rows again when the project changed since they were read: a change
+/// made elsewhere (a terminal type renamed in the Library manager, Undo) then shows at once, and
+/// a row left with the old value cannot write it back when its field loses focus (#2159
+/// review). The project only changes when a field commits, so nothing half typed is lost.
+fn sync_props(open: &Open, ps: &mut PanelState, tag: &DeviceTag) {
+    let now = open.revision();
+    if ps.props_for == Some(now) {
+        return;
+    }
+    ps.props_for = Some(now);
+    ps.props = open
+        .project
+        .devices
+        .get(tag)
+        .map(|d| d.properties.clone().into_iter().collect())
+        .unwrap_or_default();
 }
 
 /// Whether a device is a terminal: one of its placed symbols is a terminal symbol, or, for a
@@ -3354,6 +3375,12 @@ mod tests {
         assert_eq!(ty.as_deref(), Some("PE"));
         assert_eq!(o.undo_steps(), steps + 1);
         assert_eq!(ps.props, [(PROPERTY.to_owned(), "PE".to_owned())]);
+
+        // Renamed in the Library manager, the property row reads the new name, so leaving its
+        // field cannot write the old one back.
+        crate::library_manager::rename_terminal_type(&mut o, "PE", "PE 4 mm²")?;
+        sync_props(&o, &mut ps, &x1);
+        assert_eq!(ps.props, [(PROPERTY.to_owned(), "PE 4 mm²".to_owned())]);
 
         // A device that is no terminal, and a project without types, show no row.
         let k1 = DeviceTag::parse("-K1")?;

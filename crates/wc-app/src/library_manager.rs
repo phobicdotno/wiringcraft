@@ -528,37 +528,37 @@ impl Syncs {
 /// What the wire terminations tab is for, shown on it.
 pub const TERMINATIONS_NOTE: &str = "The project's wire termination types: the end treatments a wire end's From end and To end fields offer to pick from. A wire end keeps its treatment as text, so one the list does not have still works; it shows here as not listed. Rename changes it on every wire end and in the wire values by potential too.";
 
+/// Run `edit` on a copy of the project and, when it succeeds and changed anything, make the copy
+/// the project as one undo step. An error or a change of nothing leaves the project and its undo
+/// history as they were.
+fn edit_project<R>(
+    open: &mut Open,
+    edit: impl FnOnce(&mut wc_core::Project) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut p = open.project.clone();
+    let r = edit(&mut p)?;
+    if p != open.project {
+        open.checkpoint();
+        open.project = p;
+    }
+    Ok(r)
+}
+
 /// Add termination type `name` to the project's list, as one undo step.
 pub fn add_termination(open: &mut Open, name: &str) -> Result<(), String> {
-    let mut p = open.project.clone();
-    wc_core::termination::add(&mut p, name)?;
-    open.checkpoint();
-    open.project = p;
-    Ok(())
+    edit_project(open, |p| wc_core::termination::add(p, name))
 }
 
 /// Take termination type `name` off the project's list, as one undo step; its wire ends keep
 /// it. Returns whether it was listed.
 pub fn remove_termination(open: &mut Open, name: &str) -> bool {
-    let mut p = open.project.clone();
-    if !wc_core::termination::remove(&mut p, name) {
-        return false;
-    }
-    open.checkpoint();
-    open.project = p;
-    true
+    edit_project(open, |p| Ok(wc_core::termination::remove(p, name))).unwrap_or(false)
 }
 
 /// Rename termination type `old` to `new` in the list, on every wire end and in the wire values
 /// by potential, as one undo step. Returns how many wire ends changed.
 pub fn rename_termination(open: &mut Open, old: &str, new: &str) -> Result<usize, String> {
-    let mut p = open.project.clone();
-    let ends = wc_core::termination::rename(&mut p, old, new)?;
-    if p != open.project {
-        open.checkpoint();
-        open.project = p;
-    }
-    Ok(ends)
+    edit_project(open, |p| wc_core::termination::rename(p, old, new))
 }
 
 /// What the terminal types tab is for, shown on it.
@@ -566,35 +566,19 @@ pub const TERMINAL_TYPES_NOTE: &str = "The project's terminal types: the kinds o
 
 /// Add terminal type `name` to the project's list, as one undo step.
 pub fn add_terminal_type(open: &mut Open, name: &str) -> Result<(), String> {
-    let mut p = open.project.clone();
-    wc_core::terminal_type::add(&mut p, name)?;
-    open.checkpoint();
-    open.project = p;
-    Ok(())
+    edit_project(open, |p| wc_core::terminal_type::add(p, name))
 }
 
 /// Take terminal type `name` off the project's list, as one undo step; its terminals keep it.
 /// Returns whether it was listed.
 pub fn remove_terminal_type(open: &mut Open, name: &str) -> bool {
-    let mut p = open.project.clone();
-    if !wc_core::terminal_type::remove(&mut p, name) {
-        return false;
-    }
-    open.checkpoint();
-    open.project = p;
-    true
+    edit_project(open, |p| Ok(wc_core::terminal_type::remove(p, name))).unwrap_or(false)
 }
 
 /// Rename terminal type `old` to `new` in the list and on every terminal that has it, as one
 /// undo step. Returns how many terminals changed.
 pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usize, String> {
-    let mut p = open.project.clone();
-    let terminals = wc_core::terminal_type::rename(&mut p, old, new)?;
-    if p != open.project {
-        open.checkpoint();
-        open.project = p;
-    }
-    Ok(terminals)
+    edit_project(open, |p| wc_core::terminal_type::rename(p, old, new))
 }
 
 /// What the macros tab changes, shown on it.
