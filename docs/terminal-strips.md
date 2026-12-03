@@ -102,6 +102,7 @@ this:
    - **Page**: the page the terminal is drawn on, or `spare`.
    - **Jumpered with**: the other terminals of its jumper.
    - **Level**: its level on a multi-level terminal, empty for a single-level terminal.
+   - **Type**: its terminal type (see [Terminal types](#terminal-types)), empty when it has none.
 
 The columns, sorting and grouping of the report can be changed with a report layout
 (`wiringcraft-cli report-layout`).
@@ -138,8 +139,8 @@ wiringcraft-cli report terminals
 
 ```text
 Terminal plan
-Strip  Terminal  Upper (pin 1)  Lower (pin 2)  Potential  Page   Jumpered with  Level
------  --------  -------------  -------------  ---------  -----  -------------  -----
+Strip  Terminal  Upper (pin 1)  Lower (pin 2)  Potential  Page   Jumpered with  Level  Type
+-----  --------  -------------  -------------  ---------  -----  -------------  -----  ----
 -X1    12                                                 2
 -X1    1                        -P1:X1         N1         2      2
 -X1    2                                                  2      1

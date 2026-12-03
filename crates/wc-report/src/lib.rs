@@ -1729,6 +1729,30 @@ pub fn net_list(i: &Inputs<'_>) -> Table {
 /// `-X1.2` (level 2) are one two-level terminal.
 pub const LEVEL_PROPERTY: &str = "Level";
 
+/// The device property that holds a terminal's type (feed-through, PE, fuse, ...), picked in
+/// the app from the project's terminal types (#2035). Shown in the terminal plan's Type column.
+pub const TERMINAL_TYPE_PROPERTY: &str = "Terminal type";
+
+/// The type of terminal `number` of `strip`: the [`TERMINAL_TYPE_PROPERTY`] of its device
+/// (`-X1.3`), else of `own`, the tag the terminal is drawn with (a terminal tagged with only its
+/// strip keeps its properties on that tag). Empty when neither has one.
+pub fn terminal_type(project: &wc_core::Project, strip: &str, number: &str, own: Option<&DeviceTag>) -> String {
+    let of = |tag: &DeviceTag| {
+        project
+            .devices
+            .get(tag)?
+            .properties
+            .get(TERMINAL_TYPE_PROPERTY)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    DeviceTag::parse(&format!("{strip}.{number}"))
+        .ok()
+        .and_then(|t| of(&t))
+        .or_else(|| own.and_then(of))
+        .unwrap_or_default()
+}
+
 /// A [`LEVEL_PROPERTY`] value as a level, or why it is not one.
 pub fn parse_level(value: &str) -> Result<u32, String> {
     match value.trim().parse::<u32>() {
@@ -1819,9 +1843,10 @@ pub const SPARE_PAGE: &str = "spare";
 
 /// Terminal plan: for every terminal strip, each terminal with what connects to its two sides.
 ///
-/// The last column is the terminal's level on a multi-level terminal (see [`LEVEL_PROPERTY`]):
+/// The Level column is the terminal's level on a multi-level terminal (see [`LEVEL_PROPERTY`]):
 /// empty for a single-level terminal, and `1` for the bottom level of a block even when only the
-/// levels above it say so.
+/// levels above it say so. The last column, Type, is the terminal's type
+/// ([`TERMINAL_TYPE_PROPERTY`]), empty when it has none.
 ///
 /// A terminal is a symbol with the terminal role. Its strip and number come from the tag:
 /// `-X1.3` is terminal 3 of strip `-X1`. Terminals tagged with just the strip (`-X1`) are
@@ -1859,6 +1884,7 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
             "Page",
             "Jumpered with",
             "Level",
+            "Type",
         ],
     );
     // The potential column sees jumpers; the Upper and Lower columns show what is wired to that
@@ -1890,6 +1916,8 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
         jumpered: String,
         /// Its symbol, when the project has no copy of it: what it connects is not known.
         missing: Option<String>,
+        /// The tag it is drawn with.
+        tag: Option<DeviceTag>,
     }
     let mut terms: Vec<Term> = Vec::new();
     // The numbers jumpers refer to: a terminal tagged with only its strip gets the next one.
@@ -1943,6 +1971,7 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
                     .unwrap_or_default(),
                 x: s.at.x,
                 missing: sym.is_none().then(|| s.symbol.clone()),
+                tag: s.tag.clone(),
             });
         }
     }
@@ -2063,6 +2092,8 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
                     SPARE_PAGE.to_owned(),
                     jumpered,
                     level,
+                    // A spare is not drawn, so it has no type, even when a device has its tag.
+                    String::new(),
                 ]);
                 continue;
             };
@@ -2078,6 +2109,7 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
             if let Some(symbol) = &term.missing {
                 upper = format!("(symbol {symbol} missing)");
             }
+            let kind = terminal_type(i.project, &strip, &number, term.tag.as_ref());
             t.push_linked(
                 vec![
                     strip.clone(),
@@ -2088,6 +2120,7 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
                     term.page.clone(),
                     term.jumpered.clone(),
                     level,
+                    kind,
                 ],
                 &term.page_id,
             );
