@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
 
 use serde::{Deserialize, Serialize};
 
@@ -266,9 +267,60 @@ pub fn run(mut cmd: Command) -> Result<(), String> {
     }
 }
 
+/// Work that waits on the system (the print command, the printer lookup) run on a worker
+/// thread, so a stalled print server or a slow PowerShell start does not freeze the window
+/// (#2128). The window polls it each frame.
+pub struct Pending<T> {
+    done: mpsc::Receiver<T>,
+}
+
+impl<T: Send + 'static> Pending<T> {
+    /// Start `work` on a worker thread.
+    pub fn start(work: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            // The window may have stopped waiting (it closed): nobody to tell then.
+            let _ = tx.send(work());
+        });
+        Self { done }
+    }
+
+    /// The work's result once it has ended: `Some(Err(..))` when the worker stopped without
+    /// one (it panicked); `None` while it still runs.
+    pub fn poll(&self) -> Option<Result<T, String>> {
+        match self.done.try_recv() {
+            Ok(t) => Some(Ok(t)),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("the worker stopped without an answer".into())),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_says_when_its_worker_stopped_without_an_answer() {
+        let pending = Pending::<u32>::start(|| std::panic::resume_unwind(Box::new("the worker gives up")));
+        let answer = (0..500).find_map(|_| {
+            let r = pending.poll();
+            if r.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r
+        });
+        assert_eq!(answer, Some(Err("the worker stopped without an answer".to_owned())));
+        let done = Pending::start(|| 7_u32);
+        let answer = (0..500).find_map(|_| {
+            let r = done.poll();
+            if r.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r
+        });
+        assert_eq!(answer, Some(Ok(7)));
+    }
 
     #[test]
     fn page_setup_chooses_the_sheet_its_turn_and_the_scale() {
