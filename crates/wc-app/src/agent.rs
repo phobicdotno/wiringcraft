@@ -4522,6 +4522,7 @@ mod tests {
             float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
+            float_keys: Vec::new(),
             editing: Default::default(),
         };
         (tmp, app)
