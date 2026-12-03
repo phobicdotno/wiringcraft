@@ -8254,6 +8254,17 @@ fn float_window_shortcuts(vctx: &egui::Context, dialog_open: bool) -> Vec<Action
     out
 }
 
+/// A floating panel's own window's shortcuts ([`float_window_shortcuts`]), then, when `enter`, its
+/// typed value entered. In that order: entering takes the keyboard from the field, and a Delete
+/// pressed in it would then read as the app's Delete (#2157 review).
+fn float_window_keys(vctx: &egui::Context, dialog_open: bool, enter: bool) -> Vec<Action> {
+    let keys = float_window_shortcuts(vctx, dialog_open);
+    if enter {
+        enter_typed_value(vctx);
+    }
+    keys
+}
+
 /// Whether a text field has the keyboard. `wants_keyboard_input` is not enough: it is true for
 /// any focused widget, such as a button reached with Tab, and that must not take Ctrl+A or undo
 /// from the app. Only a text field keeps an edit state under its id.
@@ -9796,14 +9807,9 @@ impl App {
                         .show(vctx, |ui| draw(ui));
                     return (!keep, None, None);
                 }
-                // Before the panel is drawn, as the main window reads its keys before its panels,
-                // and before a typed value is entered: that takes the keyboard from its field,
-                // and a Delete pressed in it would then read as the app's (#2157 review).
+                // Before the panel is drawn, as the main window reads its keys before its panels.
                 // The embedded window above shares the main window's input, read there already.
-                keys.extend(float_window_shortcuts(vctx, dialog_open));
-                if enter {
-                    enter_typed_value(vctx);
-                }
+                keys.extend(float_window_keys(vctx, dialog_open, enter));
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::new()
@@ -11050,6 +11056,23 @@ mod renderer_tests {
             frame(Key::G, none, true, false).is_empty(),
             "a typed letter is not a tool"
         );
+        // A Delete pressed while the field's value is being entered (a save waits for it) is
+        // still the field's: the keys are read before the field gives up the keyboard.
+        let _ = frame(Key::F24, none, true, false);
+        let raw = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Delete,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: none,
+            }],
+            ..Default::default()
+        };
+        let mut got = vec![Action::Save];
+        let _ = ctx.run(raw, |ctx| got = float_window_keys(ctx, false, true));
+        assert!(got.is_empty(), "{got:?}");
+        assert!(!text_field_focused(&ctx), "the value was entered");
     }
 
     #[test]
