@@ -9789,14 +9789,17 @@ impl App {
                     )
                 })
             });
-            if self.float_place.remove(&pane) {
+            // Sent the restored place this frame: what the window reported was from before it,
+            // and is not kept over the restored values.
+            let placing = self.float_place.remove(&pane);
+            if placing {
                 for cmd in float_place_commands(&s, ctx.zoom_factor()) {
                     ctx.send_viewport_cmd_to(id, cmd);
                 }
             }
             if close {
                 closed.push(pane);
-            } else if self.prefs.dock.pane_mut(pane).keep_float_window(at, size) {
+            } else if !placing && self.prefs.dock.pane_mut(pane).keep_float_window(at, size) {
                 self.float_unsaved = Some(ctx.input(|i| i.time));
                 self.float_moved.insert(pane);
             }
