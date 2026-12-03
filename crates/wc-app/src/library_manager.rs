@@ -37,6 +37,7 @@ pub enum Tab {
     Macros,
     Terminations,
     TerminalTypes,
+    TitleBlocks,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -583,6 +584,36 @@ pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usi
     edit_project(open, |p| wc_core::terminal_type::rename(p, old, new))
 }
 
+/// What the title blocks tab is for, shown on it.
+pub const TITLE_BLOCKS_NOTE: &str = "The project's saved title blocks: page templates (the frame's columns and the title block's boxes) kept under a name. Every page is drawn with the one in use; Use for project makes the picked one that, and Save current as or Update from current keeps the one in use (Project > Page template edits it). Choosing one per page follows (#2035).";
+
+/// Save the project's page template in use as title block `name`, as one undo step.
+pub fn save_title_block(open: &mut Open, name: &str) -> Result<(), String> {
+    edit_project(open, |p| wc_core::title_blocks::save_current(p, name))
+}
+
+/// Replace saved title block `name` with the page template in use, as one undo step. Returns
+/// whether it was saved (an unchanged one is no step).
+pub fn update_title_block(open: &mut Open, name: &str) -> bool {
+    edit_project(open, |p| Ok(wc_core::title_blocks::update(p, name))).unwrap_or(false)
+}
+
+/// Draw every page with saved title block `name`, as one undo step.
+pub fn use_title_block(open: &mut Open, name: &str) -> Result<(), String> {
+    edit_project(open, |p| wc_core::title_blocks::apply(p, name))
+}
+
+/// Give saved title block `old` the name `new`, as one undo step.
+pub fn rename_title_block(open: &mut Open, old: &str, new: &str) -> Result<(), String> {
+    edit_project(open, |p| wc_core::title_blocks::rename(p, old, new))
+}
+
+/// Delete saved title block `name`, as one undo step; the template in use stays. Returns
+/// whether it was saved.
+pub fn remove_title_block(open: &mut Open, name: &str) -> bool {
+    edit_project(open, |p| Ok(wc_core::title_blocks::remove(p, name))).unwrap_or(false)
+}
+
 /// What the macros tab changes, shown on it.
 pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
 
@@ -680,6 +711,9 @@ pub struct LibraryManager {
     /// The terminal types listed, and the project version they were read for.
     terminal_type_rows: Vec<wc_core::terminal_type::Row>,
     terminal_type_rows_for: Option<u64>,
+    /// The saved title block picked in the list, and the name typed for a new or renamed one.
+    pub picked_title_block: Option<String>,
+    pub title_block_name: String,
 }
 
 impl LibraryManager {
@@ -762,6 +796,7 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
                     ui.selectable_value(&mut self.tab, Tab::Terminations, "Wire terminations");
                     ui.selectable_value(&mut self.tab, Tab::TerminalTypes, "Terminal types");
+                    ui.selectable_value(&mut self.tab, Tab::TitleBlocks, "Title blocks");
                 });
                 ui.separator();
                 match self.tab {
@@ -771,6 +806,7 @@ impl LibraryManager {
                     Tab::Macros => self.macros_tab(ui, open),
                     Tab::Terminations => self.terminations_tab(ui, open),
                     Tab::TerminalTypes => self.terminal_types_tab(ui, open),
+                    Tab::TitleBlocks => self.title_blocks_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -1854,6 +1890,193 @@ impl LibraryManager {
         } else {
             format!("{name} is not listed.")
         };
+    }
+}
+
+impl LibraryManager {
+    fn title_blocks_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(TITLE_BLOCKS_NOTE).color(theme.faint));
+        let rows = wc_core::title_blocks::rows(&open.project);
+        // A pick that no longer exists (taken back by Undo, say) is dropped.
+        if self
+            .picked_title_block
+            .as_deref()
+            .is_some_and(|p| !rows.iter().any(|r| wc_core::title_blocks::same(p, &r.name)))
+        {
+            self.picked_title_block = None;
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new("No saved title blocks yet: save the one in use below.").color(theme.faint));
+        }
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("library manager title blocks")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for r in &rows {
+                    let s = if r.boxes == 1 { "" } else { "es" };
+                    let mut text = format!("{}  ({} columns, {} box{s})", r.name, r.columns, r.boxes);
+                    if r.in_use {
+                        text.push_str("  in use");
+                    }
+                    let on = self
+                        .picked_title_block
+                        .as_deref()
+                        .is_some_and(|p| wc_core::title_blocks::same(p, &r.name));
+                    if ui.selectable_label(on, text).clicked() {
+                        picked = Some(r.name.clone());
+                    }
+                }
+            });
+        if let Some(name) = picked {
+            self.title_block_name = name.clone();
+            self.picked_title_block = Some(name);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.title_block_name)
+                    .hint_text("e.g. A3 landscape")
+                    .desired_width(260.0),
+            );
+        });
+        let picked = self.picked_title_block.is_some();
+        ui.horizontal(|ui| {
+            if ui
+                .button("Save current as")
+                .on_hover_text("Save the page template in use under the name typed")
+                .clicked()
+            {
+                self.save_title_block(open);
+            }
+            if ui
+                .add_enabled(picked, egui::Button::new("Use for project"))
+                .on_hover_text("Draw every page with the picked title block")
+                .clicked()
+            {
+                self.use_title_block(open);
+            }
+            if ui
+                .add_enabled(picked, egui::Button::new("Update from current"))
+                .on_hover_text("Replace the picked title block with the page template in use")
+                .clicked()
+            {
+                self.update_title_block(open);
+            }
+            if ui
+                .add_enabled(picked, egui::Button::new("Rename"))
+                .on_hover_text("Give the picked title block the name typed")
+                .clicked()
+            {
+                self.rename_title_block(open);
+            }
+            if ui
+                .add_enabled(picked, egui::Button::new("Delete"))
+                .on_hover_text("Delete the picked title block; the page template in use stays")
+                .clicked()
+            {
+                self.remove_title_block(open);
+            }
+        });
+    }
+
+    /// The picked saved title block, or `None` with a message when there is none or Undo took
+    /// it back.
+    fn picked_saved_title_block(&mut self, open: &Open, verb: &str) -> Option<String> {
+        let name = self.picked_title_block.clone()?;
+        let saved = open
+            .project
+            .meta
+            .saved_title_blocks
+            .iter()
+            .any(|s| wc_core::title_blocks::same(&s.name, &name));
+        if saved {
+            Some(name)
+        } else {
+            self.picked_title_block = None;
+            self.message = format!("Not {verb}: {name} is no longer saved.");
+            None
+        }
+    }
+
+    /// Save the page template in use under the name typed.
+    pub fn save_title_block(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let name = self.title_block_name.trim().to_owned();
+        self.message = match save_title_block(open, &name) {
+            Ok(()) => {
+                self.picked_title_block = Some(name.clone());
+                format!("Saved the page template in use as {name}.")
+            }
+            Err(e) => format!("Not saved: {e}"),
+        };
+    }
+
+    /// Draw every page with the picked saved title block.
+    pub fn use_title_block(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(name) = self.picked_saved_title_block(open, "used") else {
+            return;
+        };
+        self.message = match use_title_block(open, &name) {
+            Ok(()) => format!("Every page is drawn with {name} now."),
+            Err(e) => format!("Not used: {e}"),
+        };
+    }
+
+    /// Replace the picked saved title block with the page template in use.
+    pub fn update_title_block(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(name) = self.picked_saved_title_block(open, "updated") else {
+            return;
+        };
+        update_title_block(open, &name);
+        self.message = format!("{name} now holds the page template in use.");
+    }
+
+    /// Give the picked saved title block the name typed.
+    pub fn rename_title_block(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(old) = self.picked_saved_title_block(open, "renamed") else {
+            return;
+        };
+        let new = self.title_block_name.trim().to_owned();
+        self.message = match rename_title_block(open, &old, &new) {
+            Ok(()) => {
+                self.picked_title_block = Some(new.clone());
+                format!("Renamed {old} to {new}.")
+            }
+            Err(e) => format!("Not renamed: {e}"),
+        };
+    }
+
+    /// Delete the picked saved title block.
+    pub fn remove_title_block(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(name) = self.picked_saved_title_block(open, "deleted") else {
+            return;
+        };
+        remove_title_block(open, &name);
+        self.picked_title_block = None;
+        self.message = format!("Deleted {name}; the page template in use stays.");
     }
 }
 
@@ -3029,6 +3252,86 @@ mod tests {
         m.add_terminal_type(&mut o);
         assert_eq!(m.message, SHARED_NOTE);
         assert_eq!(o.project.meta.terminal_types, ["PE"]);
+        Ok(())
+    }
+
+    /// The Title blocks tab saves the page template in use under a name, puts a saved one in
+    /// use, updates, renames and deletes them, each one undo step, kept in project.toml, and
+    /// refused in a shared session (#2035).
+    #[test]
+    fn title_blocks_are_saved_used_renamed_and_deleted_as_undo_steps() -> Result<(), String> {
+        use wc_core::template::PageTemplate;
+        let (_tmp, mut o) = crate::state::tests::project();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::TitleBlocks;
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(
+            shown.iter().any(|t| t.starts_with("No saved title blocks yet")),
+            "{shown:?}"
+        );
+        let standard = o.project.meta.template.clone();
+        let steps = o.undo_steps();
+        m.title_block_name = "Standard".into();
+        m.save_title_block(&mut o);
+        assert_eq!(m.message, "Saved the page template in use as Standard.");
+        assert_eq!(o.undo_steps(), steps + 1);
+        m.save_title_block(&mut o);
+        assert!(m.message.contains("saved already"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1, "a refused save is no undo step");
+        let shown = texts(&ctx, &mut m, &mut o);
+        let boxes = standard.boxes.len();
+        let row = format!("Standard  ({} columns, {boxes} boxes)  in use", standard.columns);
+        assert!(shown.contains(&row), "{shown:?}");
+
+        let wide = PageTemplate {
+            columns: 8,
+            ..standard.clone()
+        };
+        o.checkpoint();
+        o.project.meta.template = wide.clone();
+        m.title_block_name = "Eight columns".into();
+        m.save_title_block(&mut o);
+        m.picked_title_block = Some("standard".into());
+        m.use_title_block(&mut o);
+        assert_eq!(m.message, "Every page is drawn with standard now.");
+        assert_eq!(o.project.meta.template, standard);
+        o.undo();
+        assert_eq!(o.project.meta.template, wide, "using one is one undo step");
+
+        m.picked_title_block = Some("Standard".into());
+        m.title_block_name = "Plain".into();
+        m.rename_title_block(&mut o);
+        assert_eq!(m.message, "Renamed Standard to Plain.");
+        m.update_title_block(&mut o);
+        assert_eq!(o.project.meta.saved_title_blocks[0].template, wide);
+        o.undo();
+        assert_eq!(o.project.meta.saved_title_blocks[0].template, standard);
+
+        m.picked_title_block = Some("Eight columns".into());
+        m.remove_title_block(&mut o);
+        assert_eq!(o.project.meta.saved_title_blocks.len(), 1, "{}", m.message);
+        assert_eq!(o.project.meta.template, wide, "deleting keeps the template in use");
+
+        // A pick that is gone (deleted, or taken back by Undo) is not used as if it were there.
+        let steps = o.undo_steps();
+        m.picked_title_block = Some("Eight columns".into());
+        m.use_title_block(&mut o);
+        assert_eq!(m.message, "Not used: Eight columns is no longer saved.");
+        assert_eq!(m.picked_title_block, None);
+        assert_eq!(o.undo_steps(), steps);
+
+        o.save()?;
+        let saved = wc_core::store::load(&o.dir).map_err(|e| e.to_string())?;
+        assert_eq!(saved.meta.saved_title_blocks, o.project.meta.saved_title_blocks);
+        assert_eq!(saved.meta.saved_title_blocks.len(), 1);
+
+        m.shared = true;
+        m.title_block_name = "Shared".into();
+        m.save_title_block(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert_eq!(o.project.meta.saved_title_blocks.len(), 1);
         Ok(())
     }
 
