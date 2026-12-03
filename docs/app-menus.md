@@ -58,7 +58,7 @@ shown highlighted. Hover over an item to see a longer note on what it does.
 - **Project properties**: edit the project's name, title-block fields, locations and revisions, and choose the reports Export PDF prints (every report that has rows unless a choice is made).
 - **Translations**: translate the project's texts into other languages (`translations.toml`).
 - ---
-- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first. Ctrl+Q (Cmd+Q on macOS) does the same. On macOS the app has no system application menu, so Cmd+Q is not taken by that menu's Quit, which would end the app without asking; quitting from the Dock still ends it without the question.
+- **Exit**: close WiringCraft, as the window's close button does; unsaved changes are asked about first. Ctrl+Q (Cmd+Q on macOS) does the same. On macOS the app has no system application menu, so Cmd+Q is not taken by that menu's Quit, which would end the app without asking. Quit from the Dock, logging out and shutting down ask the same question: the app calls off macOS's terminate and closes its window instead, so Cancel keeps it open (a logout or shutdown is then called off too and can be started again).
 
 ### Edit
 
