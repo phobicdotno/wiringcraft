@@ -134,5 +134,6 @@ warning page 2: -M2 has no cable (check rule 1 "motor-cable")
 
 ## Not there yet
 
-- The cores of a cable type are not checked against the core names used on the wires, and
-  nothing lists a cable's unused cores.
+- Nothing lists a cable's unused cores. (`check` warns about a core name its cable type does
+  not have, and about more cores named than the type has: see
+  [check-reference.md](check-reference.md).)
