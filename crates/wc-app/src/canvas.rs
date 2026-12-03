@@ -328,13 +328,16 @@ enum Drag {
         shift: Point,
     },
     /// The bottom-right corner of the one selected picture `index` (a free drawing) dragged
-    /// from `from`: `start` is its box when the drag began (top-left, bottom-right) and `now`
-    /// the box it gets when let go (#2131).
+    /// from `from`: `start` is its box when the drag began (top-left, bottom-right), `now`
+    /// the box it gets when let go, and `step` the history count when the drag began: any
+    /// other count on release (an undo, say) means `index` may be another drawing now, so
+    /// nothing is sized (#2131).
     PictureSize {
         index: usize,
         from: Point,
         start: (Point, Point),
         now: (Point, Point),
+        step: u64,
     },
 }
 
@@ -1677,7 +1680,7 @@ pub fn show(
         return;
     }
     match ed.tool {
-        Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, tol, snap_step, held),
+        Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, &shown, tol, snap_step, held),
         Tool::Place => place_tool(&painter, &resp, open, ed, &xf, &t),
         Tool::Wire => wire_tool(&painter, &resp, open, ed, &page, &xf, &shown, &t, snap_step),
         Tool::Text => {
@@ -2004,6 +2007,7 @@ fn select_tool(
     ed: &mut Editor,
     page: &Page,
     xf: &Xf,
+    shown: &Xf,
     tol: f64,
     snap_step: f64,
     held: bool,
@@ -2128,15 +2132,18 @@ fn select_tool(
                 }
             }
             // As a black box's corner: also in the frame the button is let go.
+            // Read in the view the user saw (`shown`): a zoom in the release frame must not move
+            // where the corner lands.
             Some(Drag::PictureSize {
                 index,
                 from,
                 start,
                 now,
+                step,
             }) if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() => {
                 if let Some(cur) = primary_release_pos(&resp.ctx)
                     .or(resp.interact_pointer_pos())
-                    .map(|p| xf.mm(p))
+                    .map(|p| shown.mm(p))
                 {
                     let free = resp.ctx.input(|i| i.modifiers.shift);
                     let sized = picture_dragged(start, Point::new(cur.x - from.x, cur.y - from.y), free);
@@ -2146,6 +2153,7 @@ fn select_tool(
                             from,
                             start,
                             now: sized,
+                            step,
                         });
                     }
                 }
@@ -2285,7 +2293,13 @@ fn picture_dragged((a, b): (Point, Point), d: Point, free: bool) -> (Point, Poin
         (w.max(PICTURE_MIN_SIDE), h.max(PICTURE_MIN_SIDE))
     } else {
         let least = (PICTURE_MIN_SIDE / w0).max(PICTURE_MIN_SIDE / h0);
-        let k = (w / w0).max(h / h0).max(least);
+        // The side moved further relative to its size leads, inwards as well as outwards.
+        let k = if (d.x / w0).abs() >= (d.y / h0).abs() {
+            w / w0
+        } else {
+            h / h0
+        };
+        let k = k.max(least);
         (w0 * k, h0 * k)
     };
     (a, Point::new(a.x + w, a.y + h))
@@ -2358,6 +2372,7 @@ fn drag_start(
             from: at,
             start: (a, b),
             now: (a, b),
+            step: open.history_count(),
         };
     }
     let logo = wc_pdf::cover_logo_box(&open.project, page);
@@ -2642,8 +2657,15 @@ fn drag_released(open: &mut Open, ed: &mut Editor, alt: bool) {
     {
         box_sized(open, ed, &id, size, shift);
     }
-    if let Some(Drag::PictureSize { index, start, now, .. }) = ed.drag.clone()
+    if let Some(Drag::PictureSize {
+        index,
+        start,
+        now,
+        step,
+        ..
+    }) = ed.drag.clone()
         && now != start
+        && open.history_count() == step
     {
         picture_sized(open, ed, index, now);
     }
@@ -4164,8 +4186,9 @@ mod tests {
         };
         let steps = open.undo_steps();
         let mut t = 2.0;
-        // One drag over a few frames, with or without Shift held throughout.
-        let mut drag = |o: &mut Open, ed: &mut Editor, from: egui::Pos2, to: egui::Pos2, shift: bool| {
+        // One drag over a few frames, with or without Shift held throughout; with `zoom`, the
+        // release comes with a move back to `from` and a zoom in the same frame.
+        let mut drag = |o: &mut Open, ed: &mut Editor, from: egui::Pos2, to: egui::Pos2, shift: bool, zoom: bool| {
             let modifiers = if shift {
                 egui::Modifiers::SHIFT
             } else {
@@ -4198,12 +4221,24 @@ mod tests {
                     vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))],
                 );
             }
-            frame(o, ed, vec![button(to, false)]);
+            if zoom {
+                frame(
+                    o,
+                    ed,
+                    vec![
+                        button(to, false),
+                        egui::Event::PointerMoved(from),
+                        egui::Event::Zoom(2.0),
+                    ],
+                );
+            } else {
+                frame(o, ed, vec![button(to, false)]);
+            }
             frame(o, ed, vec![]);
         };
 
         // Kept proportions: dragged 15 mm right and 4 mm down, the width leads (30 to 45 mm).
-        drag(&mut open, &mut ed, at(70.0, 60.0), at(85.0, 64.0), false);
+        drag(&mut open, &mut ed, at(70.0, 60.0), at(85.0, 64.0), false, false);
         assert_eq!(
             boxed(&open),
             (Point::new(40.0, 40.0), Point::new(85.0, 70.0)),
@@ -4215,7 +4250,7 @@ mod tests {
         assert_eq!(ed.selection, vec![Selection::Graphic(index)], "still selected");
 
         // Shift frees them.
-        drag(&mut open, &mut ed, at(85.0, 70.0), at(75.0, 80.0), true);
+        drag(&mut open, &mut ed, at(85.0, 70.0), at(75.0, 80.0), true, false);
         assert_eq!(boxed(&open), (Point::new(40.0, 40.0), Point::new(75.0, 80.0)));
         assert_eq!(open.undo_steps(), steps + 2);
 
@@ -4227,6 +4262,14 @@ mod tests {
         );
         assert_eq!(a, Point::new(40.0, 40.0));
         assert!((b.y - 41.0).abs() < 1e-9 && (b.x - 41.5).abs() < 1e-9, "{b:?}");
+        // Dragged mostly inwards along one side: the side moved further, relative to its size,
+        // leads the shrink too (30 x 20 mm, 15 mm left and 2 mm up, to 15 x 10 mm).
+        let (a, b) = picture_dragged(
+            (Point::new(40.0, 40.0), Point::new(70.0, 60.0)),
+            Point::new(-15.0, -2.0),
+            false,
+        );
+        assert_eq!((a, b), (Point::new(40.0, 40.0), Point::new(55.0, 50.0)));
 
         // Undo takes back one drag at a time.
         assert!(open.undo());
@@ -4234,10 +4277,34 @@ mod tests {
         assert!(open.undo());
         assert_eq!(boxed(&open), (Point::new(40.0, 40.0), Point::new(70.0, 60.0)));
 
+        // A change to the history during the drag (an undo, say) leaves the pictures alone on
+        // release: the index may name another drawing by then.
+        let before = open.project.pages[0].clone();
+        ed.drag = Some(Drag::PictureSize {
+            index,
+            from: Point::new(70.0, 60.0),
+            start: (Point::new(40.0, 40.0), Point::new(70.0, 60.0)),
+            now: (Point::new(40.0, 40.0), Point::new(90.0, 80.0)),
+            step: open.history_count().wrapping_sub(1),
+        });
+        drag_released(&mut open, &mut ed, false);
+        assert_eq!(open.project.pages[0], before, "not sized");
+
+        // Released, then moved back and zoomed in the same frame: sized to where it was let go
+        // in the view the user saw.
+        drag(&mut open, &mut ed, at(70.0, 60.0), at(85.0, 64.0), false, true);
+        assert_eq!(
+            boxed(&open),
+            (Point::new(40.0, 40.0), Point::new(85.0, 70.0)),
+            "{}",
+            ed.message
+        );
+        assert!(open.undo());
+
         // On a page someone else holds the corner does nothing.
         let page = open.project.pages[0].clone();
         ed.held_by.insert(page.id.clone(), "Ola".into());
-        drag(&mut open, &mut ed, at(70.0, 60.0), at(90.0, 90.0), false);
+        drag(&mut open, &mut ed, at(70.0, 60.0), at(90.0, 90.0), false, false);
         assert_eq!(open.project.pages[0], page, "not sized");
         let d = drag_start(&open, &mut ed, &page, Point::new(70.0, 60.0), 1.0, 2.5, false, true);
         assert!(matches!(d, Drag::Box { .. }));
