@@ -8392,8 +8392,9 @@ impl PrintJob {
     }
 }
 
-/// The PDF of [`print_pdf`] spooled and its print command made, or what to tell the person
-/// when that failed.
+/// File > Print made ready: the PDF of all pages and the reports (`current`: only the page
+/// with that id) on the sheet of `setup`, written to a spool file, and its print command made
+/// for `printer`; or what to tell the person when that failed.
 fn print_job(
     open: &Open,
     current: Option<String>,
