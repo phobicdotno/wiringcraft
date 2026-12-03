@@ -2908,7 +2908,7 @@ fn the_terminal_plan_shows_each_terminal_s_type() {
     let (mut p, s, parts) = fixture();
     p.pages[0].symbols.push(place("t3", "term", 130.0, Some("-X1.3")));
     p.pages[0].symbols.push(place("t9", "term", 140.0, Some("-X9")));
-    for (tag, ty) in [("-X1.3", " PE "), ("-X9", "fuse")] {
+    for (tag, ty) in [("-X1.3", " PE "), ("-X9", "fuse"), ("-X1.S1", "PE")] {
         p.devices
             .entry(DeviceTag::parse(tag).unwrap())
             .or_default()

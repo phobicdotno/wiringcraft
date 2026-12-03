@@ -426,7 +426,8 @@ pub(crate) fn rail_levels(
 
 /// The type of each terminal on `rail` as the terminal plan's Type column shows it
 /// ([`wc_report::terminal_type`]): its device's Terminal type property, or that of the tag it is
-/// drawn with (a terminal tagged with only its strip). Terminals without one are left out.
+/// drawn with (a terminal tagged with only its strip). Terminals without one, and spares (not
+/// drawn, as in the plan), are left out.
 pub(crate) fn rail_types(
     open: &Open,
     strip: &DeviceTag,
@@ -441,6 +442,7 @@ pub(crate) fn rail_types(
     };
     let name = strip.to_string();
     rail.iter()
+        .filter(|(_, spare)| !spare)
         .map(|(n, _)| (n.clone(), wc_report::terminal_type(&open.project, &name, n, own(n))))
         .filter(|(_, t)| !t.is_empty())
         .collect()
@@ -749,6 +751,7 @@ mod tests {
             s.tag = Some(DeviceTag::parse(tag)?);
         }
         set_level(&mut o, &x1, "2", "2")?;
+        o.set_device_property(&DeviceTag::parse("-X1.2")?, wc_report::TERMINAL_TYPE_PROPERTY, "PE");
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let mut ed = StripEditor::for_project(&o);
@@ -771,6 +774,9 @@ mod tests {
         let shown = texts(&mut ed, &mut o);
         assert!(shown.iter().any(|t| t == "1 (inferred)"), "{shown:?}");
         assert!(shown.iter().any(|t| t == "2"), "{shown:?}");
+        // The Type column shows the terminal's type (#2161 review).
+        assert!(shown.iter().any(|t| t == "Type"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "PE"), "{shown:?}");
         // Moving it on the rail does not change that.
         o.move_terminal(&x1, "2", 0)?;
         let shown = texts(&mut ed, &mut o);

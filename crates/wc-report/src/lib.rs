@@ -2083,7 +2083,6 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
                     })
                     .unwrap_or_default();
                 spare_rows.insert(t.rows.len());
-                let kind = terminal_type(i.project, &strip, &number, None);
                 t.rows.push(vec![
                     strip.clone(),
                     number,
@@ -2093,7 +2092,8 @@ pub(crate) fn terminal_plan_with_spares(i: &Inputs<'_>) -> (Table, BTreeSet<usiz
                     SPARE_PAGE.to_owned(),
                     jumpered,
                     level,
-                    kind,
+                    // A spare is not drawn, so it has no type, even when a device has its tag.
+                    String::new(),
                 ]);
                 continue;
             };
