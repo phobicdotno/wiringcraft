@@ -45,6 +45,9 @@ trash = "5"
 # (main.rs `quit_through_exit`). The same winit eframe uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30", default-features = false }
+# macOS: answer `applicationShouldTerminate:` on winit's app delegate, so Dock > Quit asks about
+# unsaved changes (main.rs `ask_before_terminate`).
+objc2 = "0.6"
 
 [dev-dependencies]
 tempfile.workspace = true
