@@ -111,6 +111,7 @@ layout view too.
 | Click a comment bubble | Open the comment in the properties panel (not while Zoom to area or Pan is on) |
 | Drag a corner of a selected black box | Resize it |
 | Drag the project logo | Move it; drag its bottom-right corner to resize it |
+| Drag a selected picture's bottom-right corner | Size it, keeping its proportions; hold Shift to size width and height freely. One undo step per drag |
 
 ## Drawing tools
 

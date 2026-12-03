@@ -228,7 +228,12 @@ enum Dialog {
         found: Vec<String>,
         /// Why the system could not list its printers, when it could not.
         error: Option<String>,
+        /// The printers are still being asked for ([`App::printer_lookup`]).
+        looking: bool,
     },
+    /// File > Print sent: the print command runs on a worker thread ([`App::printing`]); its
+    /// result replaces this once it ends (#2128).
+    Printing,
     /// Project check findings.
     Check(Vec<wc_report::Finding>),
     /// The project's check rules, edited as rows; `loaded` is how the project had them when
@@ -418,6 +423,7 @@ fn bound_to_project(d: &Dialog) -> bool {
             | Dialog::NewProject { .. }
             | Dialog::Message(_)
             | Dialog::Fetching(_)
+            | Dialog::Printing
             | Dialog::Report { .. }
             | Dialog::ProjectPreview { .. }
     )
@@ -484,6 +490,12 @@ struct App {
     fetch: Option<BaseFetch>,
     /// File > Import running on a worker thread ([`App::poll_import`]).
     importing: Option<Importing>,
+    /// File > Print's command running on a worker thread, giving the message to show
+    /// ([`App::poll_print`], #2128).
+    printing: Option<print::Pending<String>>,
+    /// Print setup asking the system for its printers on a worker thread
+    /// ([`App::poll_printer_lookup`], #2128).
+    printer_lookup: Option<print::Pending<Result<Vec<String>, String>>>,
     /// File > Archive project or Unarchive running on a worker thread ([`App::poll_zip`]).
     zipping: Option<Zipping>,
     /// The folder Unarchive and open unpacked, opened once nothing holds the open project
@@ -1425,6 +1437,8 @@ impl App {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            printing: None,
+            printer_lookup: None,
             zipping: None,
             unarchived: None,
             after_typed: Vec::new(),
@@ -2516,6 +2530,7 @@ impl App {
                     | Dialog::OpenPath(..)
                     | Dialog::Report { .. }
                     | Dialog::Fetching(_)
+                    | Dialog::Printing
                     | Dialog::ProjectPreview { .. }
             )
         })
@@ -2560,11 +2575,13 @@ impl App {
         if matches!(self.dialog, Some(Dialog::ProjectPreview { .. })) {
             self.preview_behind = self.dialog.take();
         }
-        if self
-            .dialog
-            .as_ref()
-            .is_some_and(|d| !matches!(d, Dialog::Message(_) | Dialog::Unsaved(_) | Dialog::OpenPath(..)))
-        {
+        if self.dialog.as_ref().is_some_and(|d| {
+            // "Printing…" holds no work: the print's answer goes to the status line then.
+            !matches!(
+                d,
+                Dialog::Message(_) | Dialog::Unsaved(_) | Dialog::OpenPath(..) | Dialog::Printing
+            )
+        }) {
             self.ed.message =
                 format!("{what}: the open project has unsaved changes. Finish or close the open dialog first.");
             return;
@@ -2968,17 +2985,7 @@ impl App {
                 });
             }
             Action::PageSetup => self.dialog = Some(Dialog::PageSetup(self.prefs.page_setup)),
-            Action::PrintSetup => {
-                let (found, error) = match print::printers() {
-                    Ok(found) => (found, None),
-                    Err(why) => (Vec::new(), Some(why)),
-                };
-                self.dialog = Some(Dialog::PrintSetup {
-                    printer: self.prefs.print_setup.printer.clone(),
-                    found,
-                    error,
-                });
-            }
+            Action::PrintSetup => self.open_print_setup(print::printers),
             Action::Layers => self.set_layers_open(!self.show_layers),
             Action::ToggleAutoWire => {
                 self.prefs.auto_wire = !self.prefs.auto_wire;
@@ -3989,6 +3996,7 @@ impl App {
             Dialog::Print { .. } => "Print",
             Dialog::PageSetup(_) => "Page setup",
             Dialog::PrintSetup { .. } => "Print setup",
+            Dialog::Printing => "Print",
             Dialog::Rules { .. } => "Check rules",
             Dialog::Commit(..) => "Record a version",
             Dialog::NewBranch(..) => "New branch",
@@ -4783,10 +4791,20 @@ impl App {
                         }
                     });
                 }
-                Dialog::PrintSetup { printer, found, error } => {
+                Dialog::PrintSetup {
+                    printer,
+                    found,
+                    error,
+                    looking,
+                } => {
                     ui.label("Printer (empty for the system's default printer)");
                     ui.add(egui::TextEdit::singleline(printer).desired_width(280.0));
-                    if let Some(why) = error {
+                    if *looking {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Looking for printers…");
+                        });
+                    } else if let Some(why) = error {
                         ui.label(
                             RichText::new(format!("The printers could not be listed ({why}); a name can still be typed."))
                                 .color(theme::Theme::of(ui.ctx()).muted),
@@ -4819,6 +4837,19 @@ impl App {
                             keep = false;
                         }
                     });
+                }
+                Dialog::Printing => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Printing…");
+                    });
+                    ui.label(
+                        RichText::new("The print command's answer is shown once it ends.")
+                            .color(theme::Theme::of(ui.ctx()).muted),
+                    );
+                    if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        keep = false;
+                    }
                 }
                 Dialog::PdfLanguage { langs, first, second } => {
                     egui::Grid::new("pdflang").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
@@ -6598,12 +6629,90 @@ impl App {
     /// Print all pages and the reports, or (`current`) the page shown, with this user's Page
     /// setup and Print setup, and say how it went (#2075).
     fn print(&mut self, current: bool) {
+        self.print_with(current, print::run);
+    }
+
+    /// [`App::print`], handing the command to `send` on a worker thread (#2128): the window
+    /// shows "Printing…" and keeps drawing until [`App::poll_print`] takes the answer in.
+    fn print_with(
+        &mut self,
+        current: bool,
+        send: impl FnOnce(std::process::Command) -> Result<(), String> + Send + 'static,
+    ) {
         let Some(open) = self.open.as_ref() else { return };
+        if self.printing.is_some() {
+            self.dialog = Some(Dialog::Message(
+                "Not printed: the print sent before is still with the print command. Try again once it has answered."
+                    .into(),
+            ));
+            return;
+        }
         let page = current
             .then(|| open.project.pages.get(self.ed.page).map(|p| p.id.clone()))
             .flatten();
-        let m = print_pdf(open, page, &self.prefs.page_setup, &self.prefs.print_setup, print::run);
-        self.dialog = Some(Dialog::Message(m));
+        match print_job(open, page, &self.prefs.page_setup, &self.prefs.print_setup) {
+            Ok(job) => {
+                self.printing = Some(print::Pending::start(move || job.send(send)));
+                self.dialog = Some(Dialog::Printing);
+            }
+            Err(m) => self.dialog = Some(Dialog::Message(m)),
+        }
+    }
+
+    /// The print command that runs: show its answer once it has ended (in place of
+    /// "Printing…", or on the status line when another dialog was opened since), else ask for
+    /// the next frame to look again.
+    fn poll_print(&mut self, ctx: &egui::Context) {
+        let Some(running) = self.printing.as_ref() else { return };
+        let Some(r) = running.poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        };
+        self.printing = None;
+        let m = r.unwrap_or_else(|why| format!("Print failed: {why}"));
+        match self.dialog {
+            None | Some(Dialog::Printing) => self.dialog = Some(Dialog::Message(m)),
+            Some(_) => self.ed.message = m,
+        }
+    }
+
+    /// File > Print setup: open it at once and ask `lookup` (the system, in the app) for the
+    /// printers on a worker thread; the list fills in when it answers (#2128). A lookup still
+    /// running from an earlier open is kept and fills this one: a stalled one is not joined by
+    /// another worker on each reopen.
+    fn open_print_setup(&mut self, lookup: impl FnOnce() -> Result<Vec<String>, String> + Send + 'static) {
+        if self.printer_lookup.is_none() {
+            self.printer_lookup = Some(print::Pending::start(lookup));
+        }
+        self.dialog = Some(Dialog::PrintSetup {
+            printer: self.prefs.print_setup.printer.clone(),
+            found: Vec::new(),
+            error: None,
+            looking: true,
+        });
+    }
+
+    /// The printer lookup that runs: fill Print setup's list once it has answered, else ask
+    /// for the next frame to look again.
+    fn poll_printer_lookup(&mut self, ctx: &egui::Context) {
+        let Some(running) = self.printer_lookup.as_ref() else {
+            return;
+        };
+        let Some(r) = running.poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        };
+        self.printer_lookup = None;
+        if let Some(Dialog::PrintSetup {
+            found, error, looking, ..
+        }) = self.dialog.as_mut()
+        {
+            *looking = false;
+            match r.and_then(|r| r) {
+                Ok(f) => *found = f,
+                Err(why) => *error = Some(why),
+            }
+        }
     }
 
     /// Open the check rules dialog on the project's rules.
@@ -8269,8 +8378,10 @@ fn pdf_document(
 }
 
 /// File > Print (#2075): the PDF of all pages and the reports (`current`: only the page with
-/// that id), on the sheet of `setup`, written to a spool file and handed to `send` (the system
-/// print command in the app, a stand-in in tests). Returns what to tell the person.
+/// that id), on the sheet of `setup`, written to a spool file and handed to `send` (a stand-in
+/// in tests; the app sends it on a worker thread, [`App::print_with`]). Returns what to tell
+/// the person.
+#[cfg(test)]
 fn print_pdf(
     open: &Open,
     current: Option<String>,
@@ -8278,26 +8389,55 @@ fn print_pdf(
     printer: &print::PrintSetup,
     send: impl FnOnce(std::process::Command) -> Result<(), String>,
 ) -> String {
-    let pages: Vec<String> = current.into_iter().collect();
-    let (bytes, n, warnings) = match pdf_document(open, &[], pages, setup.paper()) {
-        Ok(made) => made,
-        Err(why) => return format!("Print failed: {why}"),
-    };
-    let file = print::spool_file(&open.project.meta.name);
-    if let Err(e) = print::write_spool(&file, &bytes) {
-        return format!("Print failed: cannot write {}: {e}", file.display());
+    match print_job(open, current, setup, printer) {
+        Ok(job) => job.send(send),
+        Err(m) => m,
     }
-    match send(print::command(&file, &printer.printer, setup.sheet)) {
-        Ok(()) => {
-            let mut m = format!("Sent {n} pages to {} ({}).", printer.shown(), setup.summary());
-            if !warnings.is_empty() {
-                m.push_str("\n\nWarnings:\n");
-                m.push_str(&warnings.join("\n"));
-            }
-            m
+}
+
+/// A print made ready on the window thread: its PDF written to the spool file, the command
+/// that prints it, and what to say once the command took it. Sending it may wait on the
+/// system, so the app does that on a worker thread (#2128).
+struct PrintJob {
+    command: std::process::Command,
+    file: PathBuf,
+    sent: String,
+}
+
+impl PrintJob {
+    /// Hand the command to `send` and say how it went: the PDF is kept when it was refused.
+    fn send(self, send: impl FnOnce(std::process::Command) -> Result<(), String>) -> String {
+        match send(self.command) {
+            Ok(()) => self.sent,
+            Err(why) => format!("Print failed: {why}\nThe PDF is kept at {}.", self.file.display()),
         }
-        Err(why) => format!("Print failed: {why}\nThe PDF is kept at {}.", file.display()),
     }
+}
+
+/// File > Print made ready: the PDF of all pages and the reports (`current`: only the page
+/// with that id) on the sheet of `setup`, written to a spool file, and its print command made
+/// for `printer`; or what to tell the person when that failed.
+fn print_job(
+    open: &Open,
+    current: Option<String>,
+    setup: &print::PageSetup,
+    printer: &print::PrintSetup,
+) -> Result<PrintJob, String> {
+    let pages: Vec<String> = current.into_iter().collect();
+    let (bytes, n, warnings) =
+        pdf_document(open, &[], pages, setup.paper()).map_err(|why| format!("Print failed: {why}"))?;
+    let file = print::spool_file(&open.project.meta.name);
+    print::write_spool(&file, &bytes).map_err(|e| format!("Print failed: cannot write {}: {e}", file.display()))?;
+    let mut sent = format!("Sent {n} pages to {} ({}).", printer.shown(), setup.summary());
+    if !warnings.is_empty() {
+        sent.push_str("\n\nWarnings:\n");
+        sent.push_str(&warnings.join("\n"));
+    }
+    Ok(PrintJob {
+        command: print::command(&file, &printer.printer, setup.sheet),
+        file,
+        sent,
+    })
 }
 
 /// Devices and connections as AutomationML in `export/<project>.aml`.
@@ -8823,6 +8963,8 @@ impl eframe::App for App {
         }
         self.poll_import(ctx);
         self.poll_zip(ctx);
+        self.poll_print(ctx);
+        self.poll_printer_lookup(ctx);
         self.log_messages();
         // In the frame the field gives up the keyboard (for the assistant's open, a close or a
         // save) its value is entered only by the panels, after the assistant's tools ran: an
@@ -11685,6 +11827,8 @@ mod nudge_tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            printing: None,
+            printer_lookup: None,
             zipping: None,
             unarchived: None,
             after_typed: Vec::new(),
@@ -13968,6 +14112,123 @@ mod nudge_tests {
         } else {
             unreachable!("no kept file named: {m}")
         }
+    }
+
+    /// File > Print and Print setup wait on the system off the window thread (#2128): while
+    /// a stand-in command blocks, frames keep drawing and say "Printing…" or "Looking for
+    /// printers…"; once it ends, its answer is shown.
+    #[test]
+    fn print_and_printer_lookup_keep_the_window_drawing() {
+        let (_tmp, mut app, ctx) = app(Point::new(55.0, 60.0), false);
+        theme::install_fonts(&ctx);
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        app.print_with(false, move |_| {
+            let _ = wait.recv();
+            Err("printer offline".into())
+        });
+        assert!(matches!(app.dialog, Some(Dialog::Printing)));
+        for _ in 0..2 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        assert!(
+            painted(&mut app, &ctx, "Printing…"),
+            "the frame drew while the command blocks"
+        );
+        assert!(app.printing.is_some() && matches!(app.dialog, Some(Dialog::Printing)));
+        // A second print while the first one waits is refused, the first one kept.
+        app.print_with(false, |_| Ok(()));
+        assert!(matches!(&app.dialog, Some(Dialog::Message(m)) if m.starts_with("Not printed")));
+        app.dialog = Some(Dialog::Printing);
+        assert!(release.send(()).is_ok());
+        let ended = (0..500).any(|_| {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+            let ended = !matches!(app.dialog, Some(Dialog::Printing));
+            if !ended {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            ended
+        });
+        assert!(ended && app.printing.is_none(), "the answer came in");
+        let Some(Dialog::Message(m)) = app.dialog.take() else {
+            unreachable!("the print's answer is shown")
+        };
+        assert!(m.starts_with("Print failed: printer offline"), "{m}");
+        if let Some(kept) = m.split("The PDF is kept at ").nth(1) {
+            let _ = std::fs::remove_file(kept.trim_end_matches('.'));
+        }
+
+        // Print setup opens at once and fills its list when the system answers.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        app.open_print_setup(move || {
+            let _ = wait.recv();
+            Ok(vec!["Office".to_owned(), "Plotter".to_owned()])
+        });
+        for _ in 0..2 {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+        }
+        assert!(
+            painted(&mut app, &ctx, "Looking for printers…"),
+            "the frame drew while the lookup blocks"
+        );
+        assert!(matches!(app.dialog, Some(Dialog::PrintSetup { looking: true, .. })));
+        assert!(release.send(()).is_ok());
+        let answered = (0..500).any(|_| {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+            let done = app.printer_lookup.is_none();
+            if !done {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done
+        });
+        assert!(answered, "the lookup answered");
+        let Some(Dialog::PrintSetup {
+            found, error, looking, ..
+        }) = app.dialog.as_ref()
+        else {
+            unreachable!("Print setup stays open")
+        };
+        assert_eq!(
+            (found.as_slice(), error, *looking),
+            (&["Office".to_owned(), "Plotter".to_owned()][..], &None, false)
+        );
+        assert!(painted(&mut app, &ctx, "Plotter"), "the printers are offered");
+
+        // Reopening Print setup while a lookup stalls keeps that lookup: no second worker.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        app.open_print_setup(move || {
+            let _ = wait.recv();
+            Ok(vec!["Stalled".to_owned()])
+        });
+        app.dialog = None;
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = started.clone();
+        app.open_print_setup(move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        });
+        assert!(release.send(()).is_ok());
+        let answered = (0..500).any(|_| {
+            app_frame(&mut app, &ctx, Vec::new(), false);
+            let done = app.printer_lookup.is_none();
+            if !done {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done
+        });
+        assert!(answered, "the first lookup answered the reopened dialog");
+        assert!(
+            !started.load(std::sync::atomic::Ordering::SeqCst),
+            "no second lookup ran"
+        );
+        assert!(matches!(
+            app.dialog.as_ref(),
+            Some(Dialog::PrintSetup { found, looking: false, .. }) if found == &["Stalled".to_owned()]
+        ));
+
+        // "Printing…" holds no work: the question about unsaved changes takes its place.
+        app.dialog = Some(Dialog::Printing);
+        app.ask_unsaved(Leave::Close);
+        assert!(matches!(app.dialog, Some(Dialog::Unsaved(Leave::Close))));
     }
 
     /// View > Snap turns snapping off and on, and View > Parameters keeps the snap step and
@@ -16345,6 +16606,8 @@ mod menu_action_tests {
             check_follows_live: false,
             fetch: None,
             importing: None,
+            printing: None,
+            printer_lookup: None,
             zipping: None,
             unarchived: None,
             after_typed: Vec::new(),
