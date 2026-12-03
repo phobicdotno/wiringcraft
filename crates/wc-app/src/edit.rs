@@ -630,9 +630,10 @@ impl Open {
 
     /// Replace free drawing `index` on `page` with `new`, a shape of the same kind with other
     /// values (a circle's centre and radius, an arc's radius and angles, a polyline closed or
-    /// open), as one undo step: `Ok(true)`. `Ok(false)` when nothing changes. Refused with the
-    /// reason for another kind, a value that is not a number, a radius that is not above zero,
-    /// an arc with no sweep, or a polyline closed with fewer than three points. An arc angle
+    /// open, a picture's box), as one undo step: `Ok(true)`. `Ok(false)` when nothing changes.
+    /// Refused with the reason for another kind, a value that is not a number, a radius that is
+    /// not above zero, an arc with no sweep, a polyline closed with fewer than three points, or
+    /// a picture side changed to under [`crate::canvas::PICTURE_MIN_SIDE`]. An arc angle
     /// that is changed is kept between 0 and 360 degrees (one left as it was is kept as stored);
     /// an opened polyline is no longer filled (only a closed one can be).
     pub fn set_shape(&mut self, page: usize, index: usize, new: Shape) -> Result<bool, &'static str> {
@@ -711,6 +712,27 @@ impl Open {
                 let drawn = crate::canvas::arc_sweep(*start, *end);
                 if (moved.0 || moved.1) && (*start == *end || drawn.abs() <= 1e-9) {
                     return Err("The start and end angles must differ.");
+                }
+            }
+            (Shape::Picture { min, max, .. }, old) => {
+                if ![min.x, min.y, max.x, max.y].iter().all(|v| v.is_finite()) {
+                    return Err("Enter a number.");
+                }
+                // A side that changes is kept at 1 mm or more, as the canvas corner keeps it;
+                // one left as it was (a tiny imported picture) stays.
+                let side = |a: f64, b: f64| (b - a).abs();
+                let Shape::Picture { min: m0, max: m1, .. } = old else {
+                    return Err("The drawing is no longer of this kind.");
+                };
+                let (w, h) = (side(min.x, max.x), side(min.y, max.y));
+                let (w0, h0) = (side(m0.x, m1.x), side(m0.y, m1.y));
+                // A side that differs from the stored one only by rounding (moving a tiny
+                // picture far adds and takes off its position) is unchanged.
+                let changed = |now: f64, before: f64| (now - before).abs() > 1e-9;
+                if (changed(w, w0) && w < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
+                    || (changed(h, h0) && h < crate::canvas::PICTURE_MIN_SIDE - 1e-9)
+                {
+                    return Err("A picture side must be 1 mm or more.");
                 }
             }
             (Shape::Polyline { points, closed, filled }, _) => {

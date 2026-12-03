@@ -1680,7 +1680,13 @@ pub fn show(
         return;
     }
     match ed.tool {
-        Tool::Select => select_tool(&painter, &resp, open, ed, &page, &xf, &shown, tol, snap_step, held),
+        // Picked in the view the user saw, with the reach that view gives (#2149 review).
+        Tool::Select => {
+            let shown_tol = (6.0 / f64::from(shown.zoom)).max(0.8);
+            select_tool(
+                &painter, &resp, open, ed, &page, &xf, &shown, shown_tol, snap_step, held,
+            )
+        }
         Tool::Place => place_tool(&painter, &resp, open, ed, &xf, &t),
         Tool::Wire => wire_tool(&painter, &resp, open, ed, &page, &xf, &shown, &t, snap_step),
         Tool::Text => {
@@ -1999,6 +2005,9 @@ fn leave_unpickable_layer(ed: &mut Editor) {
     ed.message = why;
 }
 
+/// Every pointer position is read in the view the user saw (`shown`, before this frame's
+/// wheel zoom or pan): a zoom that comes in the same frame as a click, press, move or release
+/// must not move where it lands (#2147). Painting uses `xf`, the view drawn this frame.
 #[allow(clippy::too_many_arguments)]
 fn select_tool(
     painter: &egui::Painter,
@@ -2015,7 +2024,7 @@ fn select_tool(
     let t = theme::Theme::of(&resp.ctx);
     let shift = resp.ctx.input(|i| i.modifiers.shift || i.modifiers.command);
     if resp.clicked_by(egui::PointerButton::Primary)
-        && let Some(at) = resp.interact_pointer_pos().map(|p| xf.mm(p))
+        && let Some(at) = resp.interact_pointer_pos().map(|p| shown.mm(p))
     {
         match (pick(open, ed, page, at, tol), shift) {
             (Some(h), true) => {
@@ -2034,7 +2043,7 @@ fn select_tool(
     // part of) and offer the route styles for every selected wire and the usual edits for the
     // selected symbols, text and drawings.
     if resp.secondary_clicked()
-        && let Some(at) = resp.interact_pointer_pos().map(|p| xf.mm(p))
+        && let Some(at) = resp.interact_pointer_pos().map(|p| shown.mm(p))
     {
         let hit = pick(open, ed, page, at, tol);
         right_clicked(ed, hit);
@@ -2054,7 +2063,7 @@ fn select_tool(
             .ctx
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos())
-            .map(|p| xf.mm(p))
+            .map(|p| shown.mm(p))
     {
         ed.drag = Some(drag_start(open, ed, page, at, tol, snap_step, shift, held));
     }
@@ -2064,8 +2073,9 @@ fn select_tool(
     }
     if matches!(ed.drag, Some(Drag::Move { .. })) {
         // Not cloned like the other drags: a move carries the selection it began with.
+        // Not `ed.cursor`, which is read in the view after this frame's zoom.
         if resp.dragged_by(egui::PointerButton::Primary)
-            && let Some(cur) = ed.cursor
+            && let Some(cur) = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| shown.mm(p))
         {
             // Move by whole snap steps so pins stay on the grid.
             move_drag_to(open, ed, snap(cur, snap_step));
@@ -2081,7 +2091,7 @@ fn select_tool(
             }) if resp.dragged_by(egui::PointerButton::Primary) => {
                 // The raw pointer, like `from`: `ed.cursor` is snapped to the grid, and mixing the
                 // two would jump the logo on the first move.
-                if let Some(cur) = resp.interact_pointer_pos().map(|p| xf.mm(p)) {
+                if let Some(cur) = resp.interact_pointer_pos().map(|p| shown.mm(p)) {
                     let (a, b) = logo_dragged(start, size, Point::new(cur.x - from.x, cur.y - from.y));
                     let now = wc_pdf::cover_logo_box(&open.project, page);
                     if now != Some((a, b)) {
@@ -2113,7 +2123,7 @@ fn select_tool(
             }) if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_stopped() => {
                 if let Some(cur) = primary_release_pos(&resp.ctx)
                     .or(resp.interact_pointer_pos())
-                    .map(|p| xf.mm(p))
+                    .map(|p| shown.mm(p))
                     && let Some(s) = page.symbol(&id)
                 {
                     let d = Point::new(cur.x - from.x, cur.y - from.y);
@@ -2132,8 +2142,6 @@ fn select_tool(
                 }
             }
             // As a black box's corner: also in the frame the button is let go.
-            // Read in the view the user saw (`shown`): a zoom in the release frame must not move
-            // where the corner lands.
             Some(Drag::PictureSize {
                 index,
                 from,
@@ -2159,7 +2167,7 @@ fn select_tool(
                 }
             }
             Some(Drag::Box { from }) => {
-                if let Some(cur) = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| xf.mm(p)) {
+                if let Some(cur) = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| shown.mm(p)) {
                     let r = Rect::from_two_pos(xf.s(from), xf.s(cur));
                     painter.rect_filled(r, 0.0, t.selection.gamma_multiply(0.08));
                     painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, t.selection), egui::StrokeKind::Middle);
@@ -2281,7 +2289,7 @@ fn selected_picture(ed: &Editor, page: &Page) -> Option<(usize, (Point, Point))>
 }
 
 /// The smallest side a picture is sized to by its corner, in mm.
-const PICTURE_MIN_SIDE: f64 = 1.0;
+pub(crate) const PICTURE_MIN_SIDE: f64 = 1.0;
 
 /// A picture's box `(a, b)` (top-left, bottom-right) after its bottom-right corner is dragged
 /// by `d`: the top-left corner stays. Its proportions are kept (the side dragged further,
@@ -4569,6 +4577,74 @@ mod tests {
             unreachable!("still a black box")
         };
         assert_eq!((w, h), (40.0, 22.0), "{}", ed.message);
+
+        // A release that comes with a move back and a zoom in the same frame sizes the box at
+        // the release point the user saw, not where it lands in the zoomed view (#2147).
+        let view = ed.view;
+        let (corner, end) = (at(90.0, 62.0), at(100.0, 66.0));
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.5,
+            vec![egui::Event::PointerMoved(corner), button(corner, true)],
+        );
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.52,
+            vec![egui::Event::PointerMoved(at(95.0, 64.0))],
+        );
+        painted(&ctx, &mut open, &mut ed, 6.54, vec![egui::Event::PointerMoved(end)]);
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.56,
+            vec![
+                button(end, false),
+                egui::Event::PointerMoved(corner),
+                egui::Event::Zoom(2.0),
+            ],
+        );
+        let Some((w, h, _)) = wc_core::black_box_layout(&symbol(&open)) else {
+            unreachable!("still a black box")
+        };
+        assert_eq!((w, h), (50.0, 26.0), "{}", ed.message);
+        assert!((ed.view.zoom - view.zoom).abs() > 0.01, "the zoom came in");
+        ed.view = view;
+        assert!(open.undo());
+
+        // A drag that starts as the view zooms out picks with the reach of the view the user
+        // saw: 8 mm below the box is out of reach at this zoom, so it draws a selection box
+        // rather than moving the box (#2149 review).
+        let placed = open.project.pages[0].symbol(&id).map(|s| s.at);
+        ed.selection.clear();
+        let (press, to) = (at(60.0, 70.0), at(60.0, 50.0));
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.6,
+            vec![egui::Event::PointerMoved(press), button(press, true)],
+        );
+        painted(
+            &ctx,
+            &mut open,
+            &mut ed,
+            6.62,
+            vec![egui::Event::PointerMoved(to), egui::Event::Zoom(0.5)],
+        );
+        assert!(
+            matches!(ed.drag, Some(Drag::Box { .. })),
+            "a selection box, not a move: {:?}",
+            ed.drag
+        );
+        painted(&ctx, &mut open, &mut ed, 6.64, vec![button(to, false)]);
+        assert_eq!(open.project.pages[0].symbol(&id).map(|s| s.at), placed, "not moved");
+        ed.view = view;
+        ed.select_only(Selection::Symbol(id.clone()));
 
         // The box is deleted while its corner is held: another box that takes its place among
         // the page's items is not sized on release.
