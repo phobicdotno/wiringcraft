@@ -3839,6 +3839,7 @@ dependencies = [
  "eframe",
  "image",
  "log",
+ "objc2 0.6.5",
  "rfd",
  "rusqlite",
  "serde",

@@ -10607,6 +10607,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             STARTED.store(true, Ordering::SeqCst);
+            ask_before_terminate(&cc.egui_ctx);
             Ok(Box::new(App::new(cc, dir)))
         }),
     );
@@ -10629,6 +10630,85 @@ fn quit_through_exit() -> Option<eframe::EventLoopBuilderHook> {
         builder.with_default_menu(false);
     }))
 }
+
+/// On macOS, Quit from the Dock, logging out and shutting down ask the app to `terminate:`.
+/// winit's application delegate does not answer `applicationShouldTerminate:`, so AppKit ends
+/// the app at once, without the unsaved-changes question (#2063). This adds that answer to
+/// the delegate: the terminate is called off and the window is asked to close instead, which
+/// runs the same question as the close button and File > Exit. Saved, or not saved, the app
+/// then ends; Cancel keeps it open. A logout or shutdown is called off too, as macOS does for
+/// any app that cancels, and can be started again once the work is saved.
+#[cfg(target_os = "macos")]
+fn ask_before_terminate(ctx: &egui::Context) {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel};
+
+    /// `NSTerminateCancel` of `NSApplicationTerminateReply`.
+    const TERMINATE_CANCEL: usize = 0;
+
+    /// The window the terminate is turned into a close of.
+    static CONTEXT: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+    /// `-[delegate applicationShouldTerminate:]`.
+    unsafe extern "C-unwind" fn should_terminate(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> usize {
+        if let Some(ctx) = CONTEXT.get() {
+            terminate_as_close(ctx);
+        }
+        TERMINATE_CANCEL
+    }
+
+    if CONTEXT.set(ctx.clone()).is_err() {
+        return; // Added already.
+    }
+    // SAFETY: called on the main thread once winit has made NSApp and set its delegate (the
+    // app is built inside the running event loop). `sharedApplication` and `delegate` take no
+    // arguments and return objects; a missing delegate is checked for.
+    let delegate: *mut AnyObject = unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return;
+        }
+        msg_send![app, delegate]
+    };
+    // SAFETY: `delegate` is a live object, checked for null.
+    let Some(delegate) = (unsafe { delegate.as_ref() }) else {
+        return;
+    };
+    let class: *const AnyClass = delegate.class();
+    // SAFETY: `should_terminate` has the C signature of `applicationShouldTerminate:` (self,
+    // _cmd, the NSApplication sender; NSUInteger result), which "Q@:@" spells. class_addMethod
+    // adds it only when winit's delegate class has no such method, and never replaces one.
+    unsafe {
+        let imp = std::mem::transmute::<unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize, Imp>(
+            should_terminate,
+        );
+        objc2::ffi::class_addMethod(
+            class.cast_mut(),
+            sel!(applicationShouldTerminate:),
+            imp,
+            c"Q@:@".as_ptr(),
+        );
+    }
+}
+
+/// Turn a terminate (Dock > Quit, logout, shutdown) into a close of the main window, which asks
+/// about unsaved changes as its close button does. A minimized window is restored and brought
+/// to the front first, so the question shows instead of waiting unseen in the Dock (#2154
+/// review).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn terminate_as_close(ctx: &egui::Context) {
+    for cmd in [
+        egui::ViewportCommand::Minimized(false),
+        egui::ViewportCommand::Focus,
+        egui::ViewportCommand::Close,
+    ] {
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, cmd);
+    }
+}
+
+/// Only macOS asks the app before it terminates: nothing to add elsewhere.
+#[cfg(not(target_os = "macos"))]
+fn ask_before_terminate(_ctx: &egui::Context) {}
 
 /// The Project properties form for project `o`, as the open project's
 /// ([`Dialog::with_other`] makes it another project's).
@@ -17284,6 +17364,27 @@ mod menu_action_tests {
         assert!(!a.float_opened.contains_key(&dock::Pane::Comments));
         assert!(a.prefs.dock.comments.floating);
         Ok(())
+    }
+
+    /// A terminate from the Dock, a logout or a shutdown restores and focuses the main window
+    /// before asking it to close, so the unsaved-changes question is seen (#2154 review).
+    #[test]
+    fn a_terminate_restores_the_main_window_and_asks_it_to_close() {
+        let ctx = egui::Context::default();
+        let out = ctx.run(egui::RawInput::default(), terminate_as_close);
+        let commands = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.commands.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            commands,
+            [
+                egui::ViewportCommand::Minimized(false),
+                egui::ViewportCommand::Focus,
+                egui::ViewportCommand::Close,
+            ]
+        );
     }
 
     /// A save, close or exit waits a frame for a value typed in a floating panel's own window,
