@@ -3942,6 +3942,7 @@ mod tests {
     /// point, a scale, a turn, a copy of an array other than the first, and a DIMENSION's block.
     #[test]
     fn a_block_mask_is_checked_under_each_placement() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
         // In block M, a 30 x 15 mask from (110, 20) to (140, 35); block B is M with its base
         // point at (100, 0).
         let wipeout = "0\nWIPEOUT\n10\n110\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
@@ -4012,6 +4013,25 @@ mod tests {
                 covers_a_placed_symbol(&d, e, &[at], &mut work, &mut BTreeMap::new()),
                 Some(covered),
                 "{name}"
+            );
+            // On the page: a symbol placed there, then the block. Its mask is drawn over the
+            // symbols when it covers the symbol, else under them; nothing is warned about.
+            let symbol = format!("0\nINSERT\n2\nWC.COIL\n10\n{}\n20\n{}\n", at.0, at.1);
+            let p = page(&dxf(&format!("{symbol}{ent}"), &blocks), 1.0, &known)?;
+            let over: Vec<bool> = p
+                .graphics
+                .iter()
+                .filter_map(|g| match g {
+                    Shape::Mask { over, .. } => Some(*over),
+                    _ => None,
+                })
+                .collect();
+            assert!(!over.is_empty(), "{name}: the mask is drawn: {p:?}");
+            assert!(over.iter().all(|&o| o == covered), "{name}: {over:?}");
+            assert!(
+                p.warnings.iter().all(|w| !w.contains("WIPEOUT")),
+                "{name}: {:?}",
+                p.warnings
             );
         }
         Ok(())
