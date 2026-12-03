@@ -1076,12 +1076,12 @@ fn read_named_blocks(
     }
     if over_budget > 0 {
         warnings.push(format!(
-            "{over_budget} symbol block(s) are boxes because the drawings' entity limit was reached"
+            "{over_budget} symbol block(s) are boxes because the drawings' entity or point limit was reached"
         ));
     }
     if cut_short > 0 {
         warnings.push(format!(
-            "{cut_short} symbol block(s) are drawn only in part because the drawings' entity limit was reached"
+            "{cut_short} symbol block(s) are drawn only in part because the drawings' entity or point limit was reached"
         ));
     }
     not_drawn.remove(crate::dxf::OVER_LIMIT);

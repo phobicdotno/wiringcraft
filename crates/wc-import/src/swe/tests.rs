@@ -2418,7 +2418,7 @@ fn reaching_the_drawing_limit_is_reported_by_the_import() {
     assert_eq!((c.source, c.imported), (2, 0));
     assert_eq!(
         c.note,
-        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity limit was reached"
+        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity or point limit was reached"
     );
 }
 
@@ -2481,7 +2481,7 @@ fn an_empty_block_drawn_before_the_limit_is_not_counted_as_over_it() {
     assert_eq!((c.source, c.imported), (2, 0));
     assert_eq!(
         c.note,
-        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity limit was reached"
+        "1 drawn as boxes: 1 block(s) without a readable drawing in the archive; 1 drawn as boxes: the drawings' entity or point limit was reached"
     );
 }
 

@@ -1541,7 +1541,7 @@ fn local_pins(s: &SweSymbol) -> Vec<(String, Point)> {
         .collect()
 }
 
-/// Draw symbol `s` from its block, and tell whether the entity limit cut its drawing short.
+/// Draw symbol `s` from its block, and tell whether the entity or point limit cut its drawing short.
 fn draw_symbol(
     p: &SweProject,
     s: &SweSymbol,
@@ -2677,7 +2677,7 @@ pub fn build_with(
                 ),
                 (
                     over_budget_symbols,
-                    "drawn as boxes: the drawings' entity limit was reached",
+                    "drawn as boxes: the drawings' entity or point limit was reached",
                 ),
             ]),
         },
