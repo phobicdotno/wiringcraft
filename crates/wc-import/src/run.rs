@@ -564,11 +564,19 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
                 continue;
             };
             let path = unpacked.join(rel);
-            // One that cannot be written is said missing by the drawing that places it.
-            if let Some(parent) = path.parent()
-                && std::fs::create_dir_all(parent).is_ok()
-            {
-                let _ = std::fs::write(&path, data);
+            // One that cannot be written is said missing by the drawing that places it, and
+            // the reason is told here.
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, data));
+            if let Err(why) = written {
+                err!(
+                    log,
+                    "warning: {}: picture not unpacked: {}",
+                    escape_field(raw),
+                    escape_field(&why.to_string())
+                );
             }
         }
     }
@@ -579,22 +587,31 @@ pub fn archive(dir: &Path, file: &Path, first_page: usize, lib: Option<&Path>, l
             Kind::Dxf => "dxf",
             _ => "aml",
         };
-        // A DXF is staged in its own folder in the archive, among the pictures unpacked there
-        // (under a name no picture is unpacked under). `None` for a path that climbs out or a
-        // folder that cannot be made here: its pictures are then not looked for.
+        // A DXF's pictures are looked for in its own folder in the archive, among the pictures
+        // unpacked there. `None` for a path that climbs out or a folder that cannot be made
+        // here: its pictures are then not looked for.
         let beside = match kind {
             Kind::Dxf => archive_path(&raw)
                 .map(|rel| {
                     rel.parent()
                         .map_or_else(|| unpacked.clone(), |folder| unpacked.join(folder))
                 })
-                .filter(|folder| std::fs::create_dir_all(folder).is_ok()),
+                .filter(|folder| match std::fs::create_dir_all(folder) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        err!(
+                            log,
+                            "warning: {name}: pictures not looked for: {}",
+                            escape_field(&why.to_string())
+                        );
+                        false
+                    }
+                }),
             _ => None,
         };
-        let path = match &beside {
-            Some(folder) => folder.join(format!(".wiringcraft-staged-{i}.{ext}")),
-            None => tmp.join(format!("{i}.{ext}")),
-        };
+        // Staged at a private path, not among the pictures: a picture folder in the archive can
+        // have any name a staged drawing would take.
+        let path = tmp.join(format!("{i}.{ext}"));
         std::fs::write(&path, &data).map_err(e)?;
         out!(log, "{name}:");
         let r = match kind {
@@ -2706,6 +2723,48 @@ mod tests {
         );
         // Pictures are not pages of their own.
         assert_eq!(p.pages.len(), 1, "{}", log.text());
+    }
+
+    /// A picture folder in the archive named like a staged drawing does not stop the drawing
+    /// or the entries after it from coming in (#2145 review).
+    #[test]
+    fn a_picture_folder_named_like_a_staged_drawing_does_not_block_the_import() {
+        let t = tmp();
+        let dir = t.path().join("p");
+        assert!(store::save(&dir, &Project::new("t")).is_ok());
+        let png = b"\x89PNG\r\n\x1a\nlogo, not decoded here";
+        let text = "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n\
+            0\nIMAGE\n10\n10\n20\n20\n11\n0.5\n21\n0\n12\n0\n22\n0.5\n13\n20\n23\n10\n340\nA1\n\
+            0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n0\nIMAGEDEF\n5\nA1\n1\n.wiringcraft-staged-0.dxf\\logo.png\n\
+            0\nENDSEC\n0\nEOF\n";
+        let file = t.path().join("plant.zip");
+        let bytes = zip_of(&[
+            ("drawings/page.dxf", text.as_bytes()),
+            ("drawings/.wiringcraft-staged-0.dxf/logo.png", png),
+            ("drawings/0.dxf/logo.png", png),
+            ("b.aml", AML.as_bytes()),
+        ]);
+        assert!(std::fs::write(&file, bytes).is_ok());
+        let mut log = Log::default();
+        assert_eq!(archive(&dir, &file, 1, None, &mut log), Ok(()), "{}", log.text());
+        let p = match load(&dir) {
+            Ok(p) => p,
+            Err(why) => unreachable!("{why}"),
+        };
+        let Some(page) = p.page("dxf-1") else {
+            unreachable!("the drawing's page: {}", log.text())
+        };
+        let pictures: Vec<&str> = page
+            .graphics
+            .iter()
+            .filter_map(|g| match g {
+                wc_core::geom::Shape::Picture { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pictures, ["pictures/logo.png"], "{}", log.text());
+        // The entry after the drawing still comes in.
+        assert_eq!(p.pages.len(), 2, "{}", log.text());
     }
 
     #[test]
