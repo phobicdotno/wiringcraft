@@ -142,7 +142,7 @@ impl SweDrawings {
     pub(crate) fn symbol_graphics(
         &self,
         s: &SweSymbol,
-        budget: &mut usize,
+        budget: &mut dxf::Budget,
         skipped: &mut BTreeMap<String, usize>,
     ) -> Option<Vec<Shape>> {
         self.mapped(&s.block, placement(s), s.angle, budget, skipped)
@@ -154,7 +154,7 @@ impl SweDrawings {
     /// height (or one too large to keep), or the drawing is larger than `budget` still allows:
     /// a box round part of it would be too small. Used for cabinet layout footprints without a
     /// box size (#232); the entities read count against the import's `budget`.
-    pub(crate) fn placed_extents(&self, s: &SweSymbol, budget: &mut usize) -> Option<(Point, Point)> {
+    pub(crate) fn placed_extents(&self, s: &SweSymbol, budget: &mut dxf::Budget) -> Option<(Point, Point)> {
         let mut skipped = BTreeMap::new();
         let d = self.blocks.get(&block_key(&s.block))?;
         let (shapes, _) = dxf::draw_mapped(d, &d.entities, placement(s), s.angle, &mut skipped, budget);
@@ -193,7 +193,7 @@ impl SweDrawings {
     pub(crate) fn block_graphics(
         &self,
         name: &str,
-        budget: &mut usize,
+        budget: &mut dxf::Budget,
         skipped: &mut BTreeMap<String, usize>,
     ) -> Option<Vec<Shape>> {
         self.mapped(name, [1.0, 0.0, 0.0, 1.0], 0.0, budget, skipped)
@@ -205,7 +205,7 @@ impl SweDrawings {
         name: &str,
         m: [f64; 4],
         rot: f64,
-        budget: &mut usize,
+        budget: &mut dxf::Budget,
         skipped: &mut BTreeMap<String, usize>,
     ) -> Option<Vec<Shape>> {
         let d = self.blocks.get(&block_key(name))?;
@@ -223,7 +223,7 @@ impl SweDrawings {
         &self,
         id: i64,
         lines: &[&SweLine],
-        budget: &mut usize,
+        budget: &mut dxf::Budget,
         skipped: &mut BTreeMap<String, usize>,
     ) -> Vec<Shape> {
         let Some(d) = self.pages.get(&id) else {
