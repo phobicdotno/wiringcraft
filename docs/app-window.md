@@ -81,7 +81,11 @@ main window, so a pick there shows in the floating Properties at once.
   (Wayland, for one) do not tell an app where its windows are; there the system places it.
 - Where the system cannot open a second window, the panel floats in a small window inside the
   main one instead.
-- With no project open, floating panels show nowhere, as the docked ones.
+- With no project open, floating panels show nowhere, as the docked ones. Panels and Comments
+  open their window only when they have something to show, as their columns do, and every
+  floating window closes while an import runs, back when it is done.
+- A value typed in a floating window is entered before a save, close or exit, as one typed in
+  the main window is. The keyboard shortcuts (Ctrl+S and the others) work in the main window.
 
 Everything here is kept in the [preferences](preferences.md#panel-layout).
 

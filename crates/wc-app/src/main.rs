@@ -484,6 +484,9 @@ struct App {
     /// Each floating panel's window as it was opened: the same each frame, so the window is
     /// not sent back to a place or size it is being dragged away from.
     float_opened: std::collections::HashMap<dock::Pane, egui::ViewportBuilder>,
+    /// A field in a floating panel's own window had the keyboard last frame: a save, close or
+    /// exit waits for its value as for one in the main window (#2153 review).
+    float_typing: bool,
     /// The selection and the comment the Properties panel edits, as of the last frame: a new
     /// pick shows that panel again when it is hidden.
     editing: (Vec<Selection>, Option<String>),
@@ -812,6 +815,17 @@ struct DockPlan {
 fn dock_panel_id(what: &str, side: dock::Side, generation: u32, squeezed: bool) -> egui::Id {
     let id = egui::Id::new((what, side, generation));
     if squeezed { id.with("squeezed") } else { id }
+}
+
+/// Whether panel `p` has anything to show: Panels only once the project has a panel layout,
+/// Comments only while the page shown has review comments. One without is left out of its
+/// column, or opens no floating window.
+fn pane_has_content(p: dock::Pane, open: &Open, ed: &Editor) -> bool {
+    match p {
+        dock::Pane::Panels => !open.project.panels.is_empty(),
+        dock::Pane::Comments => panels::has_page_comments(open, ed),
+        _ => true,
+    }
 }
 
 /// The side panel a View > Dockable panels toggle shows or hides.
@@ -1455,6 +1469,7 @@ impl App {
             dock_gen: 0,
             float_unsaved: None,
             float_opened: Default::default(),
+            float_typing: false,
             editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
@@ -2512,7 +2527,7 @@ impl App {
             return;
         }
         let Some(open) = self.open.as_ref() else { return };
-        if ctx.memory(|m| m.focused()).is_some() {
+        if ctx.memory(|m| m.focused()).is_some() || self.float_typing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Closing::WaitsForTyped;
             ctx.request_repaint();
@@ -8113,7 +8128,7 @@ fn add_panel(open: &mut Open, ed: &mut Editor, make: impl FnOnce(String, usize) 
 /// field keeps the keyboard for this frame, so text typed in the same frame as Ctrl+S still
 /// reaches it. `App::update` takes them up in the next frame
 /// with [`enter_typed_value`] (#932).
-fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>) -> Vec<Action> {
+fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>, float_typing: bool) -> Vec<Action> {
     // Copy panel layout copies the layout as the project has it, so a value typed in its
     // fields is entered first.
     let Some(at) = actions.iter().position(|a| {
@@ -8125,7 +8140,8 @@ fn wait_for_typed_value(ctx: &egui::Context, actions: &mut Vec<Action>) -> Vec<A
     }) else {
         return Vec::new();
     };
-    if ctx.memory(|m| m.focused()).is_none() {
+    // `float_typing`: a field in a floating panel's own window has the keyboard.
+    if ctx.memory(|m| m.focused()).is_none() && !float_typing {
         return Vec::new();
     }
     ctx.request_repaint();
@@ -8886,6 +8902,10 @@ impl eframe::App for App {
     /// The window's size and maximized state are kept for the next start.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         prefs::Prefs::save_window(self.prefs.window);
+        // A floating window moved or sized in the last second before closing.
+        if self.float_unsaved.take().is_some() {
+            prefs::Prefs::save_float_windows(&self.prefs.dock);
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -8951,7 +8971,7 @@ impl eframe::App for App {
             enter_typed_value(ctx);
             self.after_typed.append(&mut actions);
         } else {
-            self.after_typed = wait_for_typed_value(ctx, &mut actions);
+            self.after_typed = wait_for_typed_value(ctx, &mut actions, self.float_typing);
         }
         for a in actions {
             self.run(a);
@@ -9592,11 +9612,7 @@ impl App {
                     .dock
                     .column(dock_side)
                     .into_iter()
-                    .filter(|p| match p {
-                        dock::Pane::Panels => !open.project.panels.is_empty(),
-                        dock::Pane::Comments => panels::has_page_comments(open, &self.ed),
-                        _ => true,
-                    })
+                    .filter(|p| pane_has_content(*p, open, &self.ed))
                     .collect();
                 if let (Some(width), false) = (self.prefs.dock.column_width(dock_side), columns[k].is_empty()) {
                     wants[k + 1] = Some(drawn(dock_panel_id("dock", dock_side, self.dock_gen, false), width));
@@ -9671,12 +9687,30 @@ impl App {
     /// system can open more than one, else in a window inside the main one. Closing one docks
     /// the panel again on its side, so it is never lost off screen.
     fn float_windows(&mut self, ctx: &egui::Context, page_actions: &mut Vec<Action>) {
+        self.float_typing = false;
+        // While an import runs the project is not edited: the floating windows close until it
+        // is done, as the other editor windows do (their panels stay floating).
+        if self.importing.is_some() {
+            return;
+        }
+        // A value typed in a floating panel is entered when one in the main window would be.
+        let enter =
+            self.closing == Closing::WaitsForTyped || !self.after_typed.is_empty() || self.assistant.enter_typed;
         let Some(open) = self.open.as_mut() else {
             return;
         };
         let t = theme::Theme::of(ctx);
         let mut closed = Vec::new();
-        let floating = self.prefs.dock.floating();
+        let mut typing = false;
+        // A panel with nothing to show (Panels without a panel layout, Comments on a page
+        // without any) stays floating but opens no window, as it opens no column.
+        let floating: Vec<dock::Pane> = self
+            .prefs
+            .dock
+            .floating()
+            .into_iter()
+            .filter(|p| pane_has_content(*p, open, &self.ed))
+            .collect();
         self.float_opened.retain(|p, _| floating.contains(p));
         for pane in floating {
             let s = *self.prefs.dock.pane(pane);
@@ -9708,6 +9742,9 @@ impl App {
                         .show(vctx, |ui| draw(ui));
                     return (!keep, None, None);
                 }
+                if enter {
+                    enter_typed_value(vctx);
+                }
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::new()
@@ -9715,6 +9752,7 @@ impl App {
                             .inner_margin(egui::Margin::symmetric(10, 8)),
                     )
                     .show(vctx, |ui| draw(ui));
+                typing |= vctx.memory(|m| m.focused()).is_some();
                 // Kept as the main window's size is: in the units the window opens at.
                 let zoom = vctx.zoom_factor();
                 vctx.input(|i| {
@@ -9737,6 +9775,7 @@ impl App {
                 self.float_unsaved = Some(ctx.input(|i| i.time));
             }
         }
+        self.float_typing = typing;
         for pane in closed {
             let side = self.prefs.dock.pane(pane).side;
             self.apply_dock_cmd(dock::DockCmd::MoveTo(pane, side));
@@ -9784,6 +9823,8 @@ impl App {
     /// Put panel layout `l` in place (Restore or Reset panel layout) and keep it.
     fn apply_panel_layout(&mut self, l: dock::PanelLayout) {
         self.prefs.dock = l.dock;
+        // A floating window already open moves to the layout's place and size.
+        self.float_opened.clear();
         self.prefs.show_assistant = l.assistant;
         // The columns open at the layout's widths, not the ones they had.
         self.dock_gen = self.dock_gen.wrapping_add(1);
@@ -11942,6 +11983,7 @@ mod nudge_tests {
             dock_gen: 0,
             float_unsaved: None,
             float_opened: Default::default(),
+            float_typing: false,
             editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
@@ -15118,11 +15160,11 @@ mod nudge_tests {
         let ctx = egui::Context::default();
         let mut actions = vec![Action::ZoomIn, Action::CopyPanel];
         assert!(
-            wait_for_typed_value(&ctx, &mut actions).is_empty(),
+            wait_for_typed_value(&ctx, &mut actions, false).is_empty(),
             "no field has the keyboard"
         );
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("location")));
-        let waits = wait_for_typed_value(&ctx, &mut actions);
+        let waits = wait_for_typed_value(&ctx, &mut actions, false);
         assert_eq!(waits, [Action::CopyPanel]);
         assert_eq!(actions, [Action::ZoomIn]);
     }
@@ -16723,6 +16765,7 @@ mod menu_action_tests {
             dock_gen: 0,
             float_unsaved: None,
             float_opened: Default::default(),
+            float_typing: false,
             editing: Default::default(),
         };
         (tmp, app, id)
@@ -17167,7 +17210,48 @@ mod menu_action_tests {
         let _ = frame(&mut a);
         let left = frame(&mut a).ok_or("not drawn docked again")?;
         assert!(left < 400.0, "docked on the left: {left}");
+        // Floating again; Restore panel layout puts an open window at the layout's place.
+        a.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Symbols));
+        let _ = frame(&mut a);
+        assert!(a.float_opened.contains_key(&dock::Pane::Symbols));
+        let mut l = a.prefs.panel_layout();
+        l.dock.symbols.keep_float_window(Some([70.0, 80.0]), None);
+        a.apply_panel_layout(l);
+        assert!(a.float_opened.is_empty(), "built again from the restored place");
+        // While an import runs, the floating window closes; the panel stays floating.
+        let (job, _running) = imports::Job::running("plan.edz", _tmp.path());
+        a.importing = Some(Importing {
+            job,
+            kind: imports::Kind::Eplan,
+            file: _tmp.path().join("plan.edz"),
+            lib: None,
+            target: None,
+            made: None,
+        });
+        assert_eq!(frame(&mut a), None, "nothing to edit while importing");
+        assert!(a.prefs.dock.symbols.floating);
+        a.importing = None;
+        assert!(frame(&mut a).is_some());
+        // Comments floating on a page without comments opens no window, and stays floating.
+        a.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Comments));
+        let _ = frame(&mut a);
+        assert!(!a.float_opened.contains_key(&dock::Pane::Comments));
+        assert!(a.prefs.dock.comments.floating);
         Ok(())
+    }
+
+    /// A save, close or exit waits a frame for a value typed in a floating panel's own window,
+    /// as for one in the main window (#2153 review).
+    #[test]
+    fn an_exit_waits_for_a_value_typed_in_a_floating_window() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let mut actions = vec![Action::Exit];
+            assert!(wait_for_typed_value(ctx, &mut actions, false).is_empty());
+            assert_eq!(actions, [Action::Exit]);
+            assert_eq!(wait_for_typed_value(ctx, &mut actions, true), [Action::Exit]);
+            assert!(actions.is_empty());
+        });
     }
 
     /// Save panel layout keeps the layout, Restore brings it back and Reset goes back to the

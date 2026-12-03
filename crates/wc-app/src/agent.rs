@@ -4519,6 +4519,7 @@ mod tests {
             dock_gen: 0,
             float_unsaved: None,
             float_opened: Default::default(),
+            float_typing: false,
             editing: Default::default(),
         };
         (tmp, app)
