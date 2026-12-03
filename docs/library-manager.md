@@ -191,7 +191,10 @@ The values are kept as the part's properties `Kind = Cable`, `Cores` (the count)
 (`1 BN, 2 BU, PE GNYE`; left out when the cores are just numbered without colours),
 `Core cross-section` and `Outer diameter`: the names `import swe-library` writes, so an imported
 cable type opens here as it is. **Save changes** keeps the part's symbol and every other
-property. **Create**, **Save changes** and **Delete** change the project's own copies only, as on
+property. A value changed since the cable type was picked (on the parts tab, or
+by Undo) is kept for each field left as it was, and a field changed in both places is refused.
+A stored `Cores` count that gives no cores (not a number, or above 500) is not saved over:
+type the cores first. **Create**, **Save changes** and **Delete** change the project's own copies only, as on
 the parts tab (Delete is refused while a device uses the part); a library source's cable type
 is changed in its library.
 
