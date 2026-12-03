@@ -670,7 +670,7 @@ pub fn remove_category(open: &mut Open, path: &str) -> bool {
 }
 
 /// What the title blocks tab is for, shown on it.
-pub const TITLE_BLOCKS_NOTE: &str = "The project's saved title blocks: page templates (the frame's columns and the title block's boxes) kept under a name. Every page is drawn with the one in use; Use for project makes the picked one that, and Save current as or Update from current keeps the one in use (Project > Page template edits it). Choosing one per page follows (#2035).";
+pub const TITLE_BLOCKS_NOTE: &str = "The project's saved title blocks: page templates (the frame's columns and the title block's boxes) kept under a name. Every page is drawn with the one in use; Use for project makes the picked one that, and Save current as or Update from current keeps the one in use (Project > Page template edits it). A page can be drawn with one of its own in Page properties.";
 
 /// Save the project's page template in use as title block `name`, as one undo step.
 pub fn save_title_block(open: &mut Open, name: &str) -> Result<(), String> {

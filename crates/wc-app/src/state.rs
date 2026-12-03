@@ -4729,6 +4729,34 @@ impl Open {
         Ok(self.index_of(&id))
     }
 
+    /// Draw page `page` with saved title block `name`, or with the project's page template
+    /// (`None`), as one undo step (#2166). A name that is not saved is refused.
+    pub fn set_page_template(&mut self, page: usize, name: Option<&str>) -> Result<(), String> {
+        let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+            None => None,
+            Some(n) => Some(
+                self.project
+                    .meta
+                    .saved_title_blocks
+                    .iter()
+                    .find(|s| wc_core::title_blocks::same(&s.name, n))
+                    .map(|s| s.name.trim().to_owned())
+                    .ok_or_else(|| format!("{n} is not a saved title block."))?,
+            ),
+        };
+        let Some(current) = self.project.pages.get(page) else {
+            return Err("No such page.".into());
+        };
+        if current.template == name {
+            return Ok(());
+        }
+        self.checkpoint();
+        if let Some(p) = self.project.pages.get_mut(page) {
+            p.template = name;
+        }
+        Ok(())
+    }
+
     /// Why `what` (symbols, wires, ...) cannot go on `page`: it is a graphic page, which holds
     /// drawings only.
     pub fn graphic_reason(&self, page: usize, what: &str) -> Option<String> {
@@ -12571,6 +12599,35 @@ pub(crate) mod tests {
         assert_eq!(o.project.pages.len(), 1);
         o.save().unwrap();
         assert_eq!(Open::load(&o.dir).unwrap().project.pages.len(), 1);
+    }
+
+    /// A page is put on a saved title block and back on the project's template, one undo step
+    /// each; a name that is not saved is refused (#2166).
+    #[test]
+    fn a_page_takes_a_saved_title_block_as_one_undo_step() {
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        o.project.meta.template.columns = 14;
+        wc_core::title_blocks::save_current(&mut o.project, "Wide").unwrap();
+        o.project.meta.template.columns = 10;
+        assert_eq!(
+            o.set_page_template(page, Some("A3")),
+            Err("A3 is not a saved title block.".into())
+        );
+        let mark = o.undo_mark();
+        o.set_page_template(page, Some(" wide ")).unwrap();
+        assert_eq!(o.undo_mark(), mark + 1);
+        assert_eq!(o.project.pages[page].template.as_deref(), Some("Wide"));
+        assert_eq!(o.project.template_for(&o.project.pages[page]).columns, 14);
+        o.set_page_template(page, Some("Wide")).unwrap();
+        assert_eq!(o.undo_mark(), mark + 1, "the same one again is no change");
+        o.save().unwrap();
+        let back = Open::load(&o.dir).unwrap();
+        assert_eq!(back.project.pages[page].template.as_deref(), Some("Wide"));
+        o.set_page_template(page, None).unwrap();
+        assert_eq!(o.project.pages[page].template, None);
+        assert!(o.undo());
+        assert_eq!(o.project.pages[page].template.as_deref(), Some("Wide"));
     }
 
     #[test]

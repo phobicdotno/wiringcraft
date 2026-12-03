@@ -386,7 +386,7 @@ pub fn frame_marks(project: &Project, page: &Page, index: usize, total: usize, d
     });
     // Column strip along the top.
     line((x0, y0 + HEADER), (x1, y0 + HEADER), Ink::Thin, &mut out);
-    let template = &project.meta.template;
+    let template = project.template_for(page);
     let columns = template.column_count();
     let col_w = (x1 - x0) / columns as f64;
     for c in 0..columns {
@@ -553,11 +553,10 @@ pub fn title_logo_box(project: &Project, page: &Page) -> Option<(Point, Point)> 
 pub fn title_logo_boxes(project: &Project, page: &Page) -> Vec<(Point, Point)> {
     let (w, h) = page.size.mm();
     let (x0, x1, y1) = (MARGIN, w - MARGIN, h - MARGIN);
-    let band = project.meta.template.band_height();
+    let template = project.template_for(page);
+    let band = template.band_height();
     let ty = y1 - band;
-    project
-        .meta
-        .template
+    template
         .boxes_on(x0, x1, band)
         .into_iter()
         .filter(|(b, _)| b.logo)
@@ -574,7 +573,7 @@ pub fn title_logo_boxes(project: &Project, page: &Page) -> Vec<(Point, Point)> {
 /// name.
 pub fn cover_logo_default(project: &Project, page: &Page) -> (Point, Point) {
     let (w, h) = page.size.mm();
-    let band = project.meta.template.band_height();
+    let band = project.template_for(page).band_height();
     let (x0, y0, x1, ty) = (MARGIN, MARGIN + HEADER, w - MARGIN, h - MARGIN - band);
     let cx = (x0 + x1) / 2.0;
     let name_y = cover_name_y(cover_rows(project, "").len(), default_cover_logo(project), y0, ty);
@@ -822,7 +821,7 @@ pub fn draw_page(
     frame(&mut pen, project, page, index, total, &options.date);
     if page.cover {
         let rows = cover_rows(project, &options.date);
-        let band = project.meta.template.band_height();
+        let band = project.template_for(page).band_height();
         if rows.iter().any(|(_, v)| !v.trim().is_empty())
             && cover_fits(
                 rows.len(),
@@ -1791,7 +1790,7 @@ pub fn draw_panel_page(
     // Drawing area inside the frame, above the title block, with room for the caption and for
     // the plate's dimensions above it and at its right.
     let (ax0, ay0) = (MARGIN + 10.0, MARGIN + HEADER + 10.0 + PLATE_DIMENSION);
-    let band = project.meta.template.band_height();
+    let band = project.template_for(page).band_height();
     let (ax1, ay1) = (w - MARGIN - 10.0 - PLATE_DIMENSION, h - MARGIN - band - 14.0);
     let (pw, ph) = (panel.width.max(1.0), panel.height.max(1.0));
     let fit = ((ax1 - ax0) / pw).min((ay1 - ay0) / ph);

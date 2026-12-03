@@ -189,6 +189,10 @@ enum Dialog {
         /// The fields as the dialog opened: only the ones changed since are saved, so a value
         /// changed meanwhile (by the assistant, or someone in a shared session) is kept.
         loaded: Vec<(String, String)>,
+        /// The saved title block the page is drawn with (`None`: the project's page template),
+        /// and as the dialog opened: an unchanged choice keeps the page's (#2166).
+        template: Option<String>,
+        template_loaded: Option<String>,
         error: Option<String>,
     },
     DeletePage(usize),
@@ -3556,6 +3560,8 @@ impl App {
                         kind_loaded: state::PageKind::of(p),
                         fields: own_fields(p),
                         loaded: own_fields(p),
+                        template: p.template.clone(),
+                        template_loaded: p.template.clone(),
                         error: None,
                     });
                 }
@@ -5459,8 +5465,15 @@ impl App {
                     kind_loaded,
                     fields,
                     loaded,
+                    template,
+                    template_loaded,
                     error,
                 } => {
+                    let saved_blocks: Vec<String> = self
+                        .open
+                        .as_ref()
+                        .map(|o| o.project.meta.saved_title_blocks.iter().map(|s| s.name.trim().to_owned()).collect())
+                        .unwrap_or_default();
                     let project_fields = self
                         .open
                         .as_ref()
@@ -5510,6 +5523,23 @@ impl App {
                                     "A line diagram shows devices again that schematic pages draw in detail; its symbols do not count as drawings in the project check. A graphic page holds drawings only: symbols and wires are refused on it. A report page is where the PDF prints that report, among the pages, instead of after them.",
                                 );
                             ui.end_row();
+                            if !saved_blocks.is_empty() || template.is_some() {
+                                ui.label("Title block");
+                                const PROJECT: &str = "The project's page template";
+                                egui::ComboBox::from_id_salt("pagetemplate")
+                                    .selected_text(template.as_deref().unwrap_or(PROJECT))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(template, None, PROJECT);
+                                        for name in &saved_blocks {
+                                            ui.selectable_value(template, Some(name.clone()), name.as_str());
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(
+                                        "The frame's columns and the title block's boxes this page is drawn with: the project's page template, or one of the title blocks saved in the Library manager. Cross-references on the page count its columns.",
+                                    );
+                                ui.end_row();
+                            }
                         });
                     ui.add_space(6.0);
                     ui.label(RichText::new("Title block on this page").strong()).on_hover_text(
@@ -5547,6 +5577,7 @@ impl App {
                                 *size,
                                 (*kind != *kind_loaded).then_some(*kind),
                                 &own,
+                                (*template != *template_loaded).then_some(template.as_deref()),
                             )
                             {
                                 Ok(i) => {
@@ -10254,6 +10285,8 @@ fn confirm_page_props(
     // `None`: the type was not changed in the dialog, and the page keeps the one it has now.
     kind: Option<state::PageKind>,
     fields: &std::collections::BTreeMap<String, String>,
+    // `None`: the title block choice was not changed; `Some(None)`: the project's template.
+    template: Option<Option<&str>>,
 ) -> Result<usize, String> {
     let (i, now) = o
         .project
@@ -10269,7 +10302,23 @@ fn confirm_page_props(
         ));
     }
     let kind = kind.unwrap_or(now);
-    o.set_page_props(i, number, title, size, kind, Some(fields))
+    let Some(template) = template else {
+        return o.set_page_props(i, number, title, size, kind, Some(fields));
+    };
+    // The page's properties and its title block are one undo step.
+    let mark = o.undo_mark();
+    let id = id.to_owned();
+    let result = o
+        .set_page_props(i, number, title, size, kind, Some(fields))
+        .and_then(|i| {
+            o.set_page_template(i, template)?;
+            Ok(i)
+        });
+    o.squash_undo(mark);
+    if result.is_err() && o.undo_mark() > mark {
+        o.undo();
+    }
+    result.map(|_| o.project.pages.iter().position(|p| p.id == id).unwrap_or(0))
 }
 
 /// The shown panel's id and its picked item with that item's place, kept before a shared-session

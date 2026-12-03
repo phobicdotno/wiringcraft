@@ -261,10 +261,19 @@ on it; letter case and spaces around a name do not count.
 - **Use for project** draws every page with the picked title block. A saved title block that
   cannot be used (a hand edit left a column count of 0, say) is refused with the reason.
 - **Update from current** replaces the picked title block with the page template in use.
-- **Rename** gives the picked title block the name typed. A name another one has is refused.
-- **Delete** deletes the picked title block. The page template in use stays as it is.
+- **Rename** gives the picked title block the name typed, on the pages drawn with it too. A
+  name another one has is refused.
+- **Delete** deletes the picked title block. The page template in use stays as it is, and pages
+  drawn with it go back to the project's.
 
-Each change is one undo step of the project. Choosing a title block per page follows (#2035).
+Each change is one undo step of the project.
+
+A page can also be drawn with a saved title block of its own: **Page properties**, **Title
+block** lists the saved ones (shown once one is saved). The page file keeps the name
+(`"template": "A3 customer"` in `pages/<id>.page.json`); the page's frame, title block and
+the columns its cross-references count then come from that one, on screen and in the PDF. A
+name that is not saved (any more), or one a hand edit left unusable, draws the page with the
+project's page template (#2166).
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

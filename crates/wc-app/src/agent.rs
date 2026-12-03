@@ -7575,6 +7575,7 @@ mod tests {
             schematic.size,
             Some(PageKind::Schematic),
             &Default::default(),
+            None,
         );
         assert!(refused.is_err_and(|e| e.contains("Ola")));
         assert_eq!(o.project.pages[0], schematic);
@@ -10746,8 +10747,53 @@ mod tests {
         // A page properties dialog opened before the mark, its type left as it was, keeps it.
         let size = page2(&a).size;
         let o = a.open.as_mut().unwrap();
-        crate::confirm_page_props(o, &a.ed, "p0002", "2", "Layout", size, None, &Default::default()).unwrap();
+        crate::confirm_page_props(o, &a.ed, "p0002", "2", "Layout", size, None, &Default::default(), None).unwrap();
         assert!(page2(&a).graphic, "an unchanged type keeps the page's mark");
+        // A new title and a saved title block in the dialog are one undo step (#2166).
+        let o = a.open.as_mut().unwrap();
+        wc_core::title_blocks::save_current(&mut o.project, "Wide").unwrap();
+        let mark = o.undo_mark();
+        crate::confirm_page_props(
+            o,
+            &a.ed,
+            "p0002",
+            "2",
+            "Plan",
+            size,
+            None,
+            &Default::default(),
+            Some(Some("Wide")),
+        )
+        .unwrap();
+        assert_eq!(
+            (page2(&a).title.as_str(), page2(&a).template.as_deref()),
+            ("Plan", Some("Wide"))
+        );
+        let o = a.open.as_mut().unwrap();
+        assert_eq!(o.undo_mark(), mark + 1);
+        // One not saved is refused, and the title typed with it is not kept.
+        let refused = crate::confirm_page_props(
+            o,
+            &a.ed,
+            "p0002",
+            "2",
+            "Other",
+            size,
+            None,
+            &Default::default(),
+            Some(Some("A3")),
+        );
+        assert!(refused.is_err_and(|e| e.contains("A3")));
+        assert_eq!(
+            (page2(&a).title.as_str(), page2(&a).template.as_deref()),
+            ("Plan", Some("Wide"))
+        );
+        let o = a.open.as_mut().unwrap();
+        assert!(o.undo());
+        assert_eq!(
+            (page2(&a).title.as_str(), page2(&a).template.as_deref()),
+            ("Layout", None)
+        );
     }
 
     #[test]
