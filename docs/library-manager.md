@@ -273,7 +273,8 @@ block** lists the saved ones (shown once one is saved). The page file keeps the 
 (`"template": "A3 customer"` in `pages/<id>.page.json`); the page's frame, title block and
 the columns its cross-references count then come from that one, on screen and in the PDF. A
 name that is not saved (any more), or one a hand edit left unusable, draws the page with the
-project's page template (#2166).
+project's page template (#2166). A report page prints its report sheets with the project's
+page template, which the report's rows are fitted to.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.
