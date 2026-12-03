@@ -484,6 +484,9 @@ struct App {
     /// The panels whose floating window moved or was resized since the preferences were last
     /// saved: only theirs is written on exit.
     float_moved: std::collections::BTreeSet<dock::Pane>,
+    /// Floating windows to move to their kept place and size once (a restored layout): the
+    /// window system keeps the builder a window opened with, so a changed one is not enough.
+    float_place: std::collections::BTreeSet<dock::Pane>,
     /// Each floating panel's window as it was opened: the same each frame, so the window is
     /// not sent back to a place or size it is being dragged away from.
     float_opened: std::collections::HashMap<dock::Pane, egui::ViewportBuilder>,
@@ -829,6 +832,18 @@ fn pane_has_content(p: dock::Pane, open: &Open, ed: &Editor) -> bool {
         dock::Pane::Comments => panels::has_page_comments(open, ed),
         _ => true,
     }
+}
+
+/// The commands that move a floating panel's open window to the place and size `s` keeps,
+/// which are in the units the window opens at (points times the app's `zoom`).
+fn float_place_commands(s: &dock::PaneState, zoom: f32) -> Vec<egui::ViewportCommand> {
+    let mut out = vec![egui::ViewportCommand::InnerSize(
+        egui::vec2(s.float_size[0], s.float_size[1]) / zoom,
+    )];
+    if let Some([x, y]) = s.float_at {
+        out.push(egui::ViewportCommand::OuterPosition(egui::pos2(x, y) / zoom));
+    }
+    out
 }
 
 /// The side panel a View > Dockable panels toggle shows or hides.
@@ -1472,6 +1487,7 @@ impl App {
             dock_gen: 0,
             float_unsaved: None,
             float_moved: Default::default(),
+            float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
@@ -9773,6 +9789,11 @@ impl App {
                     )
                 })
             });
+            if self.float_place.remove(&pane) {
+                for cmd in float_place_commands(&s, ctx.zoom_factor()) {
+                    ctx.send_viewport_cmd_to(id, cmd);
+                }
+            }
             if close {
                 closed.push(pane);
             } else if self.prefs.dock.pane_mut(pane).keep_float_window(at, size) {
@@ -9831,6 +9852,7 @@ impl App {
         self.prefs.dock = l.dock;
         // A floating window already open moves to the layout's place and size.
         self.float_opened.clear();
+        self.float_place = self.prefs.dock.floating().into_iter().collect();
         self.prefs.show_assistant = l.assistant;
         // The columns open at the layout's widths, not the ones they had.
         self.dock_gen = self.dock_gen.wrapping_add(1);
@@ -11989,6 +12011,7 @@ mod nudge_tests {
             dock_gen: 0,
             float_unsaved: None,
             float_moved: Default::default(),
+            float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
@@ -16772,6 +16795,7 @@ mod menu_action_tests {
             dock_gen: 0,
             float_unsaved: None,
             float_moved: Default::default(),
+            float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
             editing: Default::default(),
@@ -17226,6 +17250,17 @@ mod menu_action_tests {
         l.dock.symbols.keep_float_window(Some([70.0, 80.0]), None);
         a.apply_panel_layout(l);
         assert!(a.float_opened.is_empty(), "built again from the restored place");
+        // And told to go there once, even when the builder equals the one it opened with.
+        assert_eq!(a.float_place, [dock::Pane::Symbols].into());
+        let _ = frame(&mut a);
+        assert!(a.float_place.is_empty(), "once");
+        assert_eq!(
+            float_place_commands(&a.prefs.dock.symbols, 2.0),
+            [
+                egui::ViewportCommand::InnerSize(egui::vec2(dock::FLOAT_SIZE[0], dock::FLOAT_SIZE[1]) / 2.0),
+                egui::ViewportCommand::OuterPosition(egui::pos2(35.0, 40.0)),
+            ]
+        );
         // While an import runs, the floating window closes; the panel stays floating.
         let (job, _running) = imports::Job::running("plan.edz", _tmp.path());
         a.importing = Some(Importing {
