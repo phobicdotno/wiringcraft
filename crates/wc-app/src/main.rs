@@ -8999,6 +8999,11 @@ impl eframe::App for App {
         let panel_keys = self.panel_keys(ctx);
         // A floating panel's own window read its keys last frame, after this window's ran.
         let mut keys = std::mem::take(&mut self.float_keys);
+        // A dialog opened since (the unsaved-changes question of a close, say) takes the keys, as
+        // it takes the main window's: a queued Save must not save under it (#2157 review).
+        if self.dialog.is_some() {
+            keys.clear();
+        }
         keys.extend(self.shortcuts(ctx));
         self.nudge_by_arrows(ctx);
         // While an import runs no key edits the symbol being drawn either: the keys go to the
@@ -9791,12 +9796,14 @@ impl App {
                         .show(vctx, |ui| draw(ui));
                     return (!keep, None, None);
                 }
+                // Before the panel is drawn, as the main window reads its keys before its panels,
+                // and before a typed value is entered: that takes the keyboard from its field,
+                // and a Delete pressed in it would then read as the app's (#2157 review).
+                // The embedded window above shares the main window's input, read there already.
+                keys.extend(float_window_shortcuts(vctx, dialog_open));
                 if enter {
                     enter_typed_value(vctx);
                 }
-                // Before the panel is drawn, as the main window reads its keys before its panels.
-                // The embedded window above shares the main window's input, read there already.
-                keys.extend(float_window_shortcuts(vctx, dialog_open));
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::new()
@@ -12323,6 +12330,14 @@ mod nudge_tests {
         run(&mut app, Vec::new());
         assert_ne!(app.prefs.show_grid, grid, "the floating window's G toggles the grid");
         assert!(app.float_keys.is_empty());
+        // A dialog opened since takes the queued keys, as it takes the main window's.
+        let grid = app.prefs.show_grid;
+        app.dialog = Some(Dialog::Message("Note".into()));
+        app.float_keys.push(Action::ToggleGrid);
+        run(&mut app, Vec::new());
+        assert_eq!(app.prefs.show_grid, grid, "dropped under the dialog");
+        assert!(app.float_keys.is_empty());
+        app.dialog = None;
         // Floating inside the main window: one G press toggles the grid once, not twice.
         app.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Symbols));
         run(&mut app, Vec::new());
