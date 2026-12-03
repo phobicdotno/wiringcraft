@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
 
 use serde::{Deserialize, Serialize};
 
@@ -263,6 +264,35 @@ pub fn run(mut cmd: Command) -> Result<(), String> {
             })
         }
         Err(e) => Err(format!("{program} could not be started: {e}")),
+    }
+}
+
+/// Work that waits on the system (the print command, the printer lookup) run on a worker
+/// thread, so a stalled print server or a slow PowerShell start does not freeze the window
+/// (#2128). The window polls it each frame.
+pub struct Pending<T> {
+    done: mpsc::Receiver<T>,
+}
+
+impl<T: Send + 'static> Pending<T> {
+    /// Start `work` on a worker thread.
+    pub fn start(work: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            // The window may have stopped waiting (it closed): nobody to tell then.
+            let _ = tx.send(work());
+        });
+        Self { done }
+    }
+
+    /// The work's result once it has ended: `Some(Err(..))` when the worker stopped without
+    /// one (it panicked); `None` while it still runs.
+    pub fn poll(&self) -> Option<Result<T, String>> {
+        match self.done.try_recv() {
+            Ok(t) => Some(Ok(t)),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("the worker stopped without an answer".into())),
+        }
     }
 }
 
