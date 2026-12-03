@@ -419,8 +419,17 @@ impl CableForm {
     /// The part the form describes (its id is left empty), keeping the symbol and every other
     /// property of `base` (the cable type it edits, if any).
     pub fn part(&self, base: Option<&wc_core::Part>) -> Result<wc_core::Part, String> {
+        let cores = wc_core::cable_type::CableType::parse_cores(&self.cores);
+        if cores.is_empty()
+            && let Some(stored) = base.and_then(wc_core::cable_type::CableType::unreadable_cores)
+        {
+            return Err(format!(
+                "Its stored core count {stored:?} cannot be read as cores (a count up to {}): type its cores, one a line, first.",
+                wc_core::cable_type::MAX_CORES
+            ));
+        }
         let c = wc_core::cable_type::CableType {
-            cores: wc_core::cable_type::CableType::parse_cores(&self.cores),
+            cores,
             section: self.section.trim().to_owned(),
             diameter: self.diameter.trim().to_owned(),
         };
@@ -758,6 +767,10 @@ pub struct LibraryManager {
     /// The form describes a new cable type, not the picked one.
     pub new_cable: bool,
     pub cable_form: CableForm,
+    /// The values the form was filled with from the picked cable type: Save changes takes
+    /// the fields left as they were from the cable type as it is now, so a change made
+    /// meanwhile (on the Manufacturer parts tab, or by Undo) is not written back over.
+    cable_loaded: CableForm,
     /// The terminal type picked in the list, and the name typed for a new or renamed one.
     pub picked_terminal_type: Option<String>,
     pub terminal_type_name: String,
@@ -1640,6 +1653,41 @@ impl LibraryManager {
         Outcome::Attach(kind, id.to_owned())
     }
 
+    /// After a cable type save changed project copy `id` from `before`: fill the parts form
+    /// again when it shows that copy with no edits of its own (it still reads as `before`), so
+    /// it is not saved back over the change. A form with edits is left as it is.
+    fn refill_part_form(&mut self, open: &Open, id: &str, before: &wc_core::Part) {
+        let shows = !self.new_part
+            && self
+                .picked_part
+                .as_ref()
+                .is_some_and(|(o, p)| *o == Origin::Project && p == id);
+        if !shows || self.part_form != PartForm::of(before) {
+            return;
+        }
+        if let Ok((now, _)) = open.part_copy(id) {
+            self.part_form = PartForm::of(&now);
+        }
+    }
+
+    /// Fill the cable types form again from project copy `id` when it shows it: always after
+    /// its own save (`own`), else only while it has no edits of its own. Edits are kept, and
+    /// Save changes merges them with the copy as it is then ([`Self::cable_form_over`]).
+    fn refill_cable_form(&mut self, open: &Open, id: &str, own: bool) {
+        let shows = !self.new_cable
+            && self
+                .picked_cable
+                .as_ref()
+                .is_some_and(|(o, p)| *o == Origin::Project && p == id);
+        if !shows || !(own || self.cable_form == self.cable_loaded) {
+            return;
+        }
+        if let Ok((now, _)) = open.part_copy(id) {
+            self.cable_form = CableForm::of(&now);
+            self.cable_loaded = self.cable_form.clone();
+        }
+    }
+
     /// Make, save or delete a part as the form and the picked part say; the outcome shows as
     /// the message.
     pub fn apply_part(&mut self, open: &mut Open, change: PartChange) {
@@ -1662,7 +1710,10 @@ impl LibraryManager {
                 .part_form
                 .part()
                 .and_then(|p| open.edit_part_copy(&id, &p))
-                .map(|()| format!("Saved part {id}.")),
+                .map(|()| {
+                    self.refill_cable_form(open, &id, false);
+                    format!("Saved part {id}.")
+                }),
             (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
                 self.picked_part = None;
                 format!("Deleted the project's copy of part {id}; Undo brings it back.")
@@ -2301,7 +2352,7 @@ impl LibraryManager {
                     self.apply_cable(open, PartChange::Create);
                 }
                 if ui.button("Cancel").clicked() {
-                    self.new_cable = false;
+                    self.cancel_new_cable();
                 }
             }
             Some(_) if own => {
@@ -2335,17 +2386,62 @@ impl LibraryManager {
         self.cable_form = CableForm::default();
     }
 
+    /// Drop the new cable type's form: the picked one's values show again.
+    pub fn cancel_new_cable(&mut self) {
+        self.new_cable = false;
+        match self.picked_cable.clone() {
+            Some(key) => self.pick_cable(key),
+            None => self.cable_form = CableForm::default(),
+        }
+    }
+
     /// Pick a cable type in the list: its values fill the form.
     pub fn pick_cable(&mut self, key: (Origin, String)) {
-        if let Some(row) = self
+        self.cable_form = self
             .part_rows
             .iter()
             .find(|r| (&r.origin, &r.part.id) == (&key.0, &key.1))
-        {
-            self.cable_form = CableForm::of(&row.part);
-        }
+            .map(|row| CableForm::of(&row.part))
+            .unwrap_or_default();
+        self.cable_loaded = self.cable_form.clone();
         self.new_cable = false;
         self.picked_cable = Some(key);
+    }
+
+    /// The form to save over cable type `now`: each field the user left as it was filled
+    /// takes `now`'s value. A field changed both here and elsewhere since is refused.
+    fn cable_form_over(&self, now: &wc_core::Part) -> Result<CableForm, String> {
+        let now = CableForm::of(now);
+        let loaded = &self.cable_loaded;
+        let mut out = self.cable_form.clone();
+        let fields = [
+            ("Maker", &mut out.manufacturer, &loaded.manufacturer, &now.manufacturer),
+            (
+                "Order number",
+                &mut out.order_number,
+                &loaded.order_number,
+                &now.order_number,
+            ),
+            (
+                "Description",
+                &mut out.description,
+                &loaded.description,
+                &now.description,
+            ),
+            ("Cores", &mut out.cores, &loaded.cores, &now.cores),
+            ("Core cross-section", &mut out.section, &loaded.section, &now.section),
+            ("Outer diameter", &mut out.diameter, &loaded.diameter, &now.diameter),
+        ];
+        for (name, mine, loaded, now) in fields {
+            if mine == loaded {
+                mine.clone_from(now);
+            } else if now != loaded && mine != now {
+                return Err(format!(
+                    "{name} was changed elsewhere since this cable type was picked: pick it again to see its values."
+                ));
+            }
+        }
+        Ok(out)
     }
 
     /// Make, save or delete a cable type as the form and the picked one say; the outcome
@@ -2364,17 +2460,20 @@ impl LibraryManager {
                 .map(|id| {
                     self.new_cable = false;
                     self.picked_cable = Some((Origin::Project, id.clone()));
+                    self.refill_cable_form(open, &id, true);
                     format!("Made cable type {id} in the project; Undo takes it back.")
                 }),
             (_, None) => Err("Pick a cable type first.".to_owned()),
             (_, Some((Origin::Source(source), id))) => Err(format!(
                 "Cable type {id} is library {source}'s: the project has no copy of it to change here."
             )),
-            (PartChange::Save, Some((Origin::Project, id))) => open
-                .part_copy(&id)
-                .and_then(|(old, _)| self.cable_form.part(Some(&old)))
-                .and_then(|p| open.edit_part_copy(&id, &p))
-                .map(|()| format!("Saved cable type {id}.")),
+            (PartChange::Save, Some((Origin::Project, id))) => open.part_copy(&id).and_then(|(old, _)| {
+                let p = self.cable_form_over(&old)?.part(Some(&old))?;
+                open.edit_part_copy(&id, &p)?;
+                self.refill_part_form(open, &id, &old);
+                self.refill_cable_form(open, &id, true);
+                Ok(format!("Saved cable type {id}."))
+            }),
             (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
                 self.picked_cable = None;
                 format!("Deleted the project's cable type {id}; Undo brings it back.")
@@ -3718,6 +3817,126 @@ mod tests {
         m.category_path = "Motors".into();
         m.add_category(&mut o);
         assert_eq!(m.message, SHARED_NOTE);
+        Ok(())
+    }
+
+    /// Save changes on the Cable types tab does not write a value changed meanwhile back over
+    /// (#2164 review): unchanged fields follow the cable type as it is now, a field changed
+    /// both here and elsewhere is refused, and a parts form showing the cable type is filled
+    /// again. Cancel on a new cable type shows the picked one again, and a stored core count
+    /// that gives no cores is not saved over with none.
+    #[test]
+    fn cable_type_saves_keep_changes_made_meanwhile() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_cable();
+        m.cable_form = CableForm {
+            manufacturer: "Acme".into(),
+            order_number: "CC-3".into(),
+            cores: "1\n2\n3".into(),
+            section: "1.5 mm²".into(),
+            diameter: "8 mm".into(),
+            ..CableForm::default()
+        };
+        m.apply_cable(&mut o, PartChange::Create);
+        let id = "acme.cc-3";
+        assert!(m.message.starts_with("Made cable type"), "{}", m.message);
+        let key = (Origin::Project, id.to_owned());
+        let prop = |o: &Open, name: &str| -> Result<Option<String>, String> {
+            Ok(o.vendored_part(id)?.properties.get(name).cloned())
+        };
+        let edit_elsewhere = |o: &mut Open, name: &str, value: &str| -> Result<(), String> {
+            let mut p = o.vendored_part(id)?;
+            p.properties.insert(name.into(), value.into());
+            o.edit_part_copy(id, &p)
+        };
+
+        // Picked, then the cross-section is changed elsewhere: saving the diameter keeps it.
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        edit_elsewhere(&mut o, "Core cross-section", "2.5 mm²")?;
+        m.cable_form.diameter = "9 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("2.5 mm²"));
+        assert_eq!(prop(&o, "Outer diameter")?.as_deref(), Some("9 mm"));
+        assert_eq!(m.cable_form.section, "2.5 mm²", "the form shows the saved values");
+
+        // Changed both here and elsewhere: refused, nothing changes.
+        edit_elsewhere(&mut o, "Core cross-section", "4 mm²")?;
+        m.cable_form.section = "6 mm²".into();
+        let steps = o.undo_steps();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert!(
+            m.message.starts_with("Core cross-section was changed elsewhere"),
+            "{}",
+            m.message
+        );
+        assert_eq!(o.undo_steps(), steps);
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("4 mm²"));
+
+        // A parts form showing the cable type is filled again after a cable type save.
+        let _ = m.part_rows(&o);
+        m.pick_part(key.clone());
+        m.pick_cable(key.clone());
+        m.cable_form.diameter = "10 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert!(m.part_form.properties.contains("10 mm"), "{}", m.part_form.properties);
+        // And the cable form after a parts save.
+        m.part_form.description = "Control cable".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(m.cable_form.description, "Control cable");
+        // A form with edits of its own is not filled again by a save on the other tab.
+        m.part_form.description = "Draft".into();
+        m.cable_form.diameter = "11 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(m.part_form.description, "Draft", "the parts draft is kept");
+        m.cable_form.section = "16 mm²".into();
+        m.part_form.description = "Control cable".into();
+        let _ = m.part_rows(&o);
+        m.pick_part(key.clone());
+        m.part_form.description = "Shield cable".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(m.cable_form.section, "16 mm²", "the cable draft is kept");
+        assert_eq!(m.cable_form.description, "Control cable");
+        // Saved later, the draft keeps the parts tab's change (the form's untouched fields
+        // follow the copy as it is then).
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(o.vendored_part(id)?.description, "Shield cable");
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("16 mm²"));
+
+        // Cancel on a new cable type shows the picked one's values again, not the draft.
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        let picked = m.cable_form.clone();
+        m.start_new_cable();
+        m.cable_form.diameter = "1 mm".into();
+        m.cancel_new_cable();
+        assert!(!m.new_cable);
+        assert_eq!(m.picked_cable.as_ref(), Some(&key));
+        assert_eq!(m.cable_form, picked);
+
+        // A stored core count that gives no cores is not saved over with none.
+        let mut imported = o.vendored_part(id)?;
+        imported.properties.remove("Core colours");
+        imported.properties.insert("Cores".into(), "501".into());
+        o.edit_part_copy(id, &imported)?;
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        assert_eq!(m.cable_form.cores, "");
+        m.cable_form.description = "Big cable".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert!(m.message.contains("cannot be read as cores"), "{}", m.message);
+        assert_eq!(prop(&o, "Cores")?.as_deref(), Some("501"));
+        m.cable_form.cores = "1\n2".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(prop(&o, "Cores")?.as_deref(), Some("2"));
         Ok(())
     }
 

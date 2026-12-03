@@ -207,6 +207,17 @@ impl CableType {
             .collect()
     }
 
+    /// The stored core data of part `p` when it gives no cores although it is not blank or
+    /// `0`: a `Cores` count that is not a number, or above [`MAX_CORES`], with no
+    /// `Core colours`. Saving such a part with no cores typed would lose it.
+    pub fn unreadable_cores(p: &Part) -> Option<String> {
+        if property(p, PROP_CORE_COLOURS).is_some_and(|v| !v.is_empty()) {
+            return None;
+        }
+        let count = property(p, PROP_CORES).filter(|v| !v.is_empty() && *v != "0")?;
+        Self::of(p).cores.is_empty().then(|| count.to_owned())
+    }
+
     /// Cores typed one a line: the name, then optionally a space and the colour. Empty lines
     /// are skipped.
     pub fn parse_cores(text: &str) -> Vec<Core> {
@@ -234,6 +245,25 @@ mod tests {
             properties: props.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
             ..Part::default()
         }
+    }
+
+    #[test]
+    fn a_core_count_that_gives_no_cores_is_unreadable() {
+        assert_eq!(
+            CableType::unreadable_cores(&part(&[("Cores", "501")])).as_deref(),
+            Some("501")
+        );
+        assert_eq!(
+            CableType::unreadable_cores(&part(&[("Cores", "many")])).as_deref(),
+            Some("many")
+        );
+        assert_eq!(CableType::unreadable_cores(&part(&[("Cores", "3")])), None);
+        assert_eq!(CableType::unreadable_cores(&part(&[("Cores", "0")])), None);
+        assert_eq!(CableType::unreadable_cores(&part(&[])), None);
+        assert_eq!(
+            CableType::unreadable_cores(&part(&[("Cores", "501"), ("Core colours", "1 BN")])),
+            None
+        );
     }
 
     #[test]
