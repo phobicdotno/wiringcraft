@@ -771,7 +771,18 @@ fn onto_page(
     let mut p = load(dir)?;
     let lib = wc_library::Library::open(dir, &p).map_err(e)?;
     let known: std::collections::BTreeSet<String> = lib.index(ItemKind::Symbol).into_keys().collect();
-    let mut imported = read(&known, &|file| placeable_beside(beside, file))?;
+    // Each picture is looked at once: the copy below keeps to what framed the drawing, even
+    // when a file appears or goes while the import runs.
+    let checked = std::cell::RefCell::new(std::collections::BTreeMap::<String, bool>::new());
+    let placeable = |file: &str| -> bool {
+        if let Some(&ok) = checked.borrow().get(file) {
+            return ok;
+        }
+        let ok = placeable_beside(beside, file);
+        checked.borrow_mut().insert(file.to_owned(), ok);
+        ok
+    };
+    let mut imported = read(&known, &placeable)?;
     for w in &imported.warnings {
         err!(log, "warning: {}", escape_field(w));
     }
@@ -807,7 +818,7 @@ fn onto_page(
         .iter()
         .map(|id| vendored_bytes(dir, ItemKind::Symbol, id))
         .collect::<Res<_>>()?;
-    let (made, picture_warnings) = take_pictures(dir, beside, &mut imported.graphics);
+    let (made, picture_warnings) = take_pictures(dir, beside, &placeable, &mut imported.graphics);
     for w in &picture_warnings {
         err!(log, "warning: {w}");
     }
@@ -853,6 +864,7 @@ fn onto_page(
 fn take_pictures(
     dir: &Path,
     beside: Option<&Path>,
+    framed: &dyn Fn(&str) -> bool,
     graphics: &mut Vec<wc_core::geom::Shape>,
 ) -> (Vec<PathBuf>, Vec<String>) {
     use wc_core::geom::Shape;
@@ -874,6 +886,17 @@ fn take_pictures(
                 missing.push(shown);
                 return None;
             };
+            // Left out of the framing (missing, not a picture or unreadable then): it would
+            // land unmoved, perhaps far off the page, so it stays out (#2120).
+            if !framed(file) {
+                match picture_head(&src) {
+                    Ok(head) if wc_core::Logo::picture_kind(&head).is_none() => not_pictures.push(shown),
+                    _ => warnings.push(format!(
+                        "IMAGE {shown} not drawn: the file was not there or not readable when the drawing was placed"
+                    )),
+                }
+                return None;
+            }
             match std::fs::read(&src) {
                 Ok(bytes) if wc_core::Logo::picture_kind(&bytes).is_none() => {
                     not_pictures.push(shown);
@@ -939,8 +962,17 @@ fn take_pictures(
 fn placeable_beside(beside: Option<&Path>, named: &str) -> bool {
     beside
         .and_then(|b| picture_beside(b, named))
-        .and_then(|src| std::fs::read(src).ok())
-        .is_some_and(|bytes| wc_core::Logo::picture_kind(&bytes).is_some())
+        .and_then(|src| picture_head(&src).ok())
+        .is_some_and(|head| wc_core::Logo::picture_kind(&head).is_some())
+}
+
+/// The first bytes of the file at `src`, as many as [`wc_core::Logo::picture_kind`] looks at:
+/// enough to tell a PNG or JPEG without reading a large file whole.
+fn picture_head(src: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(8);
+    std::fs::File::open(src)?.take(8).read_to_end(&mut head)?;
+    Ok(head)
 }
 
 /// The file an IMAGE's definition names, looked for in the folder `beside`: at that path when it
@@ -3732,6 +3764,65 @@ mod tests {
             warnings
                 .iter()
                 .any(|w| w.contains("1 IMAGE picture not drawn: only PNG and JPEG pictures are placed (scan.tif)")),
+            "{warnings:?}"
+        );
+    }
+
+    /// A picture left out of the framing stays out of the page even when its file is there by
+    /// the time the pictures are copied, and the check reads only the start of a file (#2120).
+    #[test]
+    fn a_picture_that_appears_during_the_import_is_not_placed_unframed() {
+        use wc_core::geom::{Point, Shape};
+        let t = tmp();
+        let beside = t.path().join("drawing");
+        let project = t.path().join("project");
+        for d in [&beside, &project] {
+            if let Err(x) = std::fs::create_dir_all(d) {
+                unreachable!("{x}");
+            }
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(std::iter::repeat_n(0u8, 1 << 16));
+        for (name, bytes) in [
+            ("late.png", png.as_slice()),
+            ("framed.png", png.as_slice()),
+            ("late.tif", b"II*\0tiff"),
+        ] {
+            if let Err(x) = std::fs::write(beside.join(name), bytes) {
+                unreachable!("{x}");
+            }
+        }
+        assert_eq!(picture_head(&beside.join("late.png")).ok().map(|h| h.len()), Some(8));
+        assert!(placeable_beside(Some(&beside), "late.png"));
+        assert!(!placeable_beside(Some(&beside), "late.tif"));
+        let picture = |file: &str| Shape::Picture {
+            min: Point { x: 0.0, y: 0.0 },
+            max: Point { x: 10.0, y: 10.0 },
+            file: file.to_owned(),
+        };
+        let mut graphics = vec![picture("late.png"), picture("framed.png"), picture("late.tif")];
+        // Framing saw only framed.png: the others were not there yet.
+        let framed = |f: &str| f == "framed.png";
+        let (_made, warnings) = take_pictures(&project, Some(&beside), &framed, &mut graphics);
+        let kept: Vec<&str> = graphics
+            .iter()
+            .filter_map(|g| match g {
+                Shape::Picture { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].ends_with(".png") && kept[0] != "late.png", "{kept:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("late.png") && w.contains("when the drawing was placed")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("late.tif") && w.contains("only PNG and JPEG")),
             "{warnings:?}"
         );
     }

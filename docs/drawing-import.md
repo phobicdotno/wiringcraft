@@ -73,7 +73,8 @@ From the `ENTITIES` and `BLOCKS` sections:
   picture out with a warning naming it
   (`1 IMAGE picture not drawn: the file is not next to the drawing (C:\scans\logo.bmp)`).
   Such a picture also takes no part in which entities are too far from the rest, nor in where
-  the drawing is framed on the page (#2120).
+  the drawing is framed on the page (#2120). A picture is looked at once for this: one that
+  only turns up while the import runs is left out too, with a warning.
   `import page-dwg` places the IMAGEs WiringCraft's own DWG reader reads the same way. `import archive`
   takes a DXF's pictures from the archive itself, from the DXF's folder there (#2115). Pictures
   in the drawings of a SolidWorks Electrical archive are not placed yet.
