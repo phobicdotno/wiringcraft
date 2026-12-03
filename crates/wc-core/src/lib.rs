@@ -34,6 +34,7 @@ pub mod store;
 pub mod symbol;
 pub mod tag;
 pub mod template;
+pub mod terminal_type;
 pub mod termination;
 pub mod translate;
 pub mod wire_length;
