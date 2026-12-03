@@ -49,12 +49,11 @@ pub const CATALOG_DB: &str = "tew_catalog.sqlite";
 pub const APP_DATA_DB: &str = "tew_app_data.sqlite";
 
 /// Property that tells a cable type apart from other parts.
-pub const PROP_KIND: &str = "Kind";
+pub use wc_core::cable_type::PROP_KIND;
 /// Property listing a part's terminals, circuit by circuit: `Coil: A1 A2; NO: 13 14`.
 pub const PROP_TERMINALS: &str = "Terminals";
 /// Property listing a cable type's cores: `1 BN, 2 BU, 3 GNYE`.
-pub const PROP_CORE_COLOURS: &str = "Core colours";
-pub const PROP_CORES: &str = "Cores";
+pub use wc_core::cable_type::{PROP_CORE_COLOURS, PROP_CORES};
 
 /// Optional reference columns kept as part properties: (field after the prefix, property name).
 const EXTRA_FIELDS: &[(&str, &str)] = &[
@@ -769,7 +768,7 @@ pub fn read_cable_types(
             skipped += 1;
             continue;
         }
-        let mut properties = BTreeMap::from([(PROP_KIND.to_owned(), "Cable".to_owned())]);
+        let mut properties = BTreeMap::from([(PROP_KIND.to_owned(), wc_core::cable_type::KIND_CABLE.to_owned())]);
         // A cable type with an empty uid is read, without cores: nothing links to it.
         let list = row.and_then(|row| cores.remove(&row)).unwrap_or_default();
         properties.insert(PROP_CORES.to_owned(), list.len().to_string());
@@ -791,7 +790,7 @@ pub fn read_cable_types(
             .collect();
         if sections.len() == 1 {
             properties.insert(
-                "Core cross-section".to_owned(),
+                wc_core::cable_type::PROP_SECTION.to_owned(),
                 sections.into_iter().next().unwrap_or_default().to_owned(),
             );
         }

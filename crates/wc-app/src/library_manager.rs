@@ -12,6 +12,11 @@
 //!   by maker or by category and searchable; a part can be made in the project, a project copy
 //!   edited or deleted (when no device uses it), and a footprint drawing or 3D model attached
 //!   as the panel layout attaches them.
+//! - **Cable types**: the parts whose `Kind` is `Cable` ([`wc_core::cable_type`]), with a form
+//!   for their cores, core cross-section and outer diameter.
+//! - **Classification**: the project's category tree (`classification` in `project.toml`) with
+//!   the categories its symbols and parts use; add, rename (moving the categories below it and
+//!   the project's own copies filed there) and remove.
 //!
 //! Every change is one undo step of the project and is saved with it.
 
@@ -36,7 +41,9 @@ pub enum Tab {
     Parts,
     Macros,
     Terminations,
+    Cables,
     TerminalTypes,
+    Classification,
     TitleBlocks,
 }
 
@@ -376,6 +383,70 @@ impl PartForm {
     }
 }
 
+/// What the cable types tab is for, shown on it.
+pub const CABLES_NOTE: &str = "Cable types are parts whose Kind is Cable: the cable's cores (one a line, the name and then its colour), core cross-section and outer diameter are kept as its properties (the outer diameter counts in a duct's fill). Save changes and Delete change the project's own copies only; New cable type makes one. A library source's cable types are changed in their library.";
+
+/// The cable types among the part rows: those [`wc_core::cable_type::is_cable`] takes.
+pub fn cable_rows(rows: &[PartRow]) -> Vec<&PartRow> {
+    rows.iter().filter(|r| wc_core::cable_type::is_cable(&r.part)).collect()
+}
+
+/// The fields of the cable types tab's form.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CableForm {
+    pub manufacturer: String,
+    pub order_number: String,
+    pub description: String,
+    /// One core a line: its name, then optionally a space and its colour.
+    pub cores: String,
+    pub section: String,
+    pub diameter: String,
+}
+
+impl CableForm {
+    /// The form filled from cable type `p`.
+    pub fn of(p: &wc_core::Part) -> Self {
+        let c = wc_core::cable_type::CableType::of(p);
+        CableForm {
+            manufacturer: p.manufacturer.clone(),
+            order_number: p.order_number.clone(),
+            description: p.description.clone(),
+            cores: c.cores_text(),
+            section: c.section,
+            diameter: c.diameter,
+        }
+    }
+
+    /// The part the form describes (its id is left empty), keeping the symbol and every other
+    /// property of `base` (the cable type it edits, if any).
+    pub fn part(&self, base: Option<&wc_core::Part>) -> Result<wc_core::Part, String> {
+        let cores = wc_core::cable_type::CableType::parse_cores(&self.cores);
+        if cores.is_empty()
+            && let Some(stored) = base.and_then(wc_core::cable_type::CableType::unreadable_cores)
+        {
+            return Err(format!(
+                "Its stored core count {stored:?} cannot be read as cores (a count up to {}): type its cores, one a line, first.",
+                wc_core::cable_type::MAX_CORES
+            ));
+        }
+        let c = wc_core::cable_type::CableType {
+            cores,
+            section: self.section.trim().to_owned(),
+            diameter: self.diameter.trim().to_owned(),
+        };
+        let empty = BTreeMap::new();
+        let properties = c.write(base.map_or(&empty, |b| &b.properties))?;
+        Ok(wc_core::Part {
+            manufacturer: self.manufacturer.trim().to_owned(),
+            order_number: self.order_number.trim().to_owned(),
+            description: self.description.trim().to_owned(),
+            symbol: base.and_then(|b| b.symbol.clone()),
+            properties,
+            ..wc_core::Part::default()
+        })
+    }
+}
+
 /// Add a library source after the others, as one undo step: checked as `lib add` checks it,
 /// and the form's location must not be empty.
 pub fn add_source(open: &mut Open, source: LibrarySource) -> Result<(), String> {
@@ -584,6 +655,20 @@ pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usi
     edit_project(open, |p| wc_core::terminal_type::rename(p, old, new))
 }
 
+/// What the classification tab is for, shown on it.
+pub const CLASSIFICATION_NOTE: &str = "The project's category tree, to file symbols and parts under. A / goes one level down (Motors/AC motors). Symbols and parts keep their category as text, so one the list does not have still works; it shows here as not listed. Rename also moves the categories below it and the project's own symbol and part copies filed there; a library source's items keep theirs.";
+
+/// Add category `path` to the project's classification, as one undo step.
+pub fn add_category(open: &mut Open, path: &str) -> Result<(), String> {
+    edit_project(open, |p| wc_core::classification::add(p, path))
+}
+
+/// Take category `path` off the project's classification, as one undo step; what is filed
+/// under it keeps it. Returns whether it was listed.
+pub fn remove_category(open: &mut Open, path: &str) -> bool {
+    edit_project(open, |p| Ok(wc_core::classification::remove(p, path))).unwrap_or(false)
+}
+
 /// What the title blocks tab is for, shown on it.
 pub const TITLE_BLOCKS_NOTE: &str = "The project's saved title blocks: page templates (the frame's columns and the title block's boxes) kept under a name. Every page is drawn with the one in use; Use for project makes the picked one that, and Save current as or Update from current keeps the one in use (Project > Page template edits it). Choosing one per page follows (#2035).";
 
@@ -705,12 +790,31 @@ pub struct LibraryManager {
     /// The termination types listed, and the project version they were read for.
     termination_rows: Vec<wc_core::termination::Row>,
     termination_rows_for: Option<u64>,
+    /// The cable types tab's search text.
+    pub cable_query: String,
+    /// The cable type picked in the list, or `None` with [`LibraryManager::new_cable`] for a
+    /// new one.
+    pub picked_cable: Option<(Origin, String)>,
+    /// The form describes a new cable type, not the picked one.
+    pub new_cable: bool,
+    pub cable_form: CableForm,
+    /// The values the form was filled with from the picked cable type: Save changes takes
+    /// the fields left as they were from the cable type as it is now, so a change made
+    /// meanwhile (on the Manufacturer parts tab, or by Undo) is not written back over.
+    cable_loaded: CableForm,
     /// The terminal type picked in the list, and the name typed for a new or renamed one.
     pub picked_terminal_type: Option<String>,
     pub terminal_type_name: String,
     /// The terminal types listed, and the project version they were read for.
     terminal_type_rows: Vec<wc_core::terminal_type::Row>,
     terminal_type_rows_for: Option<u64>,
+    /// The category picked in the Classification tab, and the path typed for a new or renamed
+    /// one.
+    pub picked_category: Option<String>,
+    pub category_path: String,
+    /// The category tree listed, and the project and library versions it was read for.
+    category_rows: Vec<wc_core::classification::Row>,
+    category_rows_for: Option<(u64, u64)>,
     /// The saved title block picked in the list, and the name typed for a new or renamed one.
     pub picked_title_block: Option<String>,
     pub title_block_name: String,
@@ -767,6 +871,31 @@ impl LibraryManager {
         &self.terminal_type_rows
     }
 
+    /// The category tree, read again when the project or its library changed: the project's
+    /// listed categories and those its symbols and parts (the ones used, not hidden by an
+    /// earlier source) are filed under.
+    pub fn category_rows(&mut self, open: &Open) -> &[wc_core::classification::Row] {
+        use wc_core::classification::Use;
+        let now = (open.revision(), open.library_load());
+        if self.category_rows_for != Some(now) {
+            self.part_rows(open);
+            let used = self
+                .rows
+                .iter()
+                .filter(|r| r.hidden_by.is_none())
+                .map(|r| (r.category.as_str(), Use::Symbol))
+                .chain(
+                    self.part_rows
+                        .iter()
+                        .filter(|r| r.hidden_by.is_none())
+                        .map(|r| (r.category.as_str(), Use::Part)),
+                );
+            self.category_rows = wc_core::classification::rows(&open.project, used);
+            self.category_rows_for = Some(now);
+        }
+        &self.category_rows
+    }
+
     /// The macros listed, read again when the project or its library changed, or a macro was
     /// saved (Save as macro, Save page as macro, the assistant).
     pub fn macro_rows(&mut self, open: &Open) -> &[MacroEntry] {
@@ -795,7 +924,9 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
                     ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
                     ui.selectable_value(&mut self.tab, Tab::Terminations, "Wire terminations");
+                    ui.selectable_value(&mut self.tab, Tab::Cables, "Cable types");
                     ui.selectable_value(&mut self.tab, Tab::TerminalTypes, "Terminal types");
+                    ui.selectable_value(&mut self.tab, Tab::Classification, "Classification");
                     ui.selectable_value(&mut self.tab, Tab::TitleBlocks, "Title blocks");
                 });
                 ui.separator();
@@ -805,7 +936,9 @@ impl LibraryManager {
                     Tab::Parts => out = self.parts_tab(ui, open),
                     Tab::Macros => self.macros_tab(ui, open),
                     Tab::Terminations => self.terminations_tab(ui, open),
+                    Tab::Cables => self.cables_tab(ui, open),
                     Tab::TerminalTypes => self.terminal_types_tab(ui, open),
+                    Tab::Classification => self.classification_tab(ui, open),
                     Tab::TitleBlocks => self.title_blocks_tab(ui, open),
                 }
                 if !self.message.is_empty() {
@@ -1556,6 +1689,41 @@ impl LibraryManager {
         Outcome::Attach(kind, id.to_owned())
     }
 
+    /// After a cable type save changed project copy `id` from `before`: fill the parts form
+    /// again when it shows that copy with no edits of its own (it still reads as `before`), so
+    /// it is not saved back over the change. A form with edits is left as it is.
+    fn refill_part_form(&mut self, open: &Open, id: &str, before: &wc_core::Part) {
+        let shows = !self.new_part
+            && self
+                .picked_part
+                .as_ref()
+                .is_some_and(|(o, p)| *o == Origin::Project && p == id);
+        if !shows || self.part_form != PartForm::of(before) {
+            return;
+        }
+        if let Ok((now, _)) = open.part_copy(id) {
+            self.part_form = PartForm::of(&now);
+        }
+    }
+
+    /// Fill the cable types form again from project copy `id` when it shows it: always after
+    /// its own save (`own`), else only while it has no edits of its own. Edits are kept, and
+    /// Save changes merges them with the copy as it is then ([`Self::cable_form_over`]).
+    fn refill_cable_form(&mut self, open: &Open, id: &str, own: bool) {
+        let shows = !self.new_cable
+            && self
+                .picked_cable
+                .as_ref()
+                .is_some_and(|(o, p)| *o == Origin::Project && p == id);
+        if !shows || !(own || self.cable_form == self.cable_loaded) {
+            return;
+        }
+        if let Ok((now, _)) = open.part_copy(id) {
+            self.cable_form = CableForm::of(&now);
+            self.cable_loaded = self.cable_form.clone();
+        }
+    }
+
     /// Make, save or delete a part as the form and the picked part say; the outcome shows as
     /// the message.
     pub fn apply_part(&mut self, open: &mut Open, change: PartChange) {
@@ -1578,7 +1746,10 @@ impl LibraryManager {
                 .part_form
                 .part()
                 .and_then(|p| open.edit_part_copy(&id, &p))
-                .map(|()| format!("Saved part {id}.")),
+                .map(|()| {
+                    self.refill_cable_form(open, &id, false);
+                    format!("Saved part {id}.")
+                }),
             (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
                 self.picked_part = None;
                 format!("Deleted the project's copy of part {id}; Undo brings it back.")
@@ -1889,6 +2060,464 @@ impl LibraryManager {
             format!("Removed {name} from the list; the terminals that have it keep it.")
         } else {
             format!("{name} is not listed.")
+        };
+    }
+}
+
+impl LibraryManager {
+    fn classification_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        use wc_core::classification::same;
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(CLASSIFICATION_NOTE).color(theme.faint));
+        let rows = self.category_rows(open).to_vec();
+        // A pick that no longer exists (taken back by Undo, say) is dropped.
+        if self
+            .picked_category
+            .as_deref()
+            .is_some_and(|p| !rows.iter().any(|r| same(p, &r.path)))
+        {
+            self.picked_category = None;
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new("No categories yet: add one below.").color(theme.faint));
+        }
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("library manager classification")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for r in &rows {
+                    let mut text = format!("{}{}", "    ".repeat(r.depth), r.name());
+                    let mut uses = Vec::new();
+                    if r.symbols > 0 {
+                        uses.push(format!("{} symbol{}", r.symbols, if r.symbols == 1 { "" } else { "s" }));
+                    }
+                    if r.parts > 0 {
+                        uses.push(format!("{} part{}", r.parts, if r.parts == 1 { "" } else { "s" }));
+                    }
+                    if !uses.is_empty() {
+                        text.push_str(&format!("  ({})", uses.join(", ")));
+                    }
+                    if !r.listed {
+                        text.push_str("  not listed");
+                    }
+                    let on = self.picked_category.as_deref().is_some_and(|p| same(p, &r.path));
+                    if ui.selectable_label(on, text).on_hover_text(&r.path).clicked() {
+                        picked = Some(r.path.clone());
+                    }
+                }
+            });
+        if let Some(path) = picked {
+            self.category_path = path.clone();
+            self.picked_category = Some(path);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Category");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.category_path)
+                    .hint_text("e.g. Motors/AC motors")
+                    .desired_width(260.0),
+            );
+        });
+        let picked = self.picked_category.clone();
+        let listed = picked
+            .as_deref()
+            .is_some_and(|p| open.project.meta.classification.iter().any(|c| same(c, p)));
+        ui.horizontal(|ui| {
+            if ui
+                .button("Add to list")
+                .on_hover_text("Add the category typed to the project's tree")
+                .clicked()
+            {
+                self.add_category(open);
+            }
+            if ui
+                .add_enabled(picked.is_some(), egui::Button::new("Rename"))
+                .on_hover_text(
+                    "Give the picked category the path typed; the categories below it and the project's own symbol and part copies filed there follow",
+                )
+                .clicked()
+            {
+                self.rename_category(open);
+            }
+            if ui
+                .add_enabled(listed, egui::Button::new("Remove from list"))
+                .on_hover_text("Take the picked category off the list; what is filed under it keeps it")
+                .clicked()
+            {
+                self.remove_category(open);
+            }
+        });
+    }
+
+    /// Add the category typed to the project's classification.
+    pub fn add_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let path = wc_core::classification::normalize(&self.category_path);
+        self.message = match add_category(open, &path) {
+            Ok(()) => {
+                self.picked_category = Some(path.clone());
+                format!("Added {path}.")
+            }
+            Err(e) => format!("Not added: {e}"),
+        };
+    }
+
+    /// Give the picked category the path typed, on the project's own copies filed there too.
+    pub fn rename_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(old) = self.picked_category.clone() else {
+            return;
+        };
+        if !self
+            .category_rows(open)
+            .iter()
+            .any(|r| wc_core::classification::same(&r.path, &old))
+        {
+            self.picked_category = None;
+            self.message = format!("Not renamed: {old} is no longer used or listed.");
+            return;
+        }
+        let new = wc_core::classification::normalize(&self.category_path);
+        self.message = match open.rename_category(&old, &new) {
+            Ok((symbols, parts)) => {
+                self.picked_category = Some(new.clone());
+                self.follow_category_rename(&old, &new);
+                format!(
+                    "Renamed {old} to {new} ({symbols} symbol cop{}, {parts} part cop{} of the project; a library source's items keep theirs).",
+                    if symbols == 1 { "y" } else { "ies" },
+                    if parts == 1 { "y" } else { "ies" },
+                )
+            }
+            Err(e) => format!("Not renamed: {e}"),
+        };
+    }
+
+    /// Keep the Symbols tab's Category field and the part form's `Category` property on a
+    /// renamed category, so a later Set category or Save changes does not put the old one
+    /// back. Other edits typed in the form stay.
+    fn follow_category_rename(&mut self, old: &str, new: &str) {
+        use wc_core::classification::renamed;
+        if let Some(c) = renamed(&self.category, old, new) {
+            self.category = c;
+        }
+        // Line by line, so a draft that does not parse yet (a line still being typed) keeps
+        // every other line as typed and still gets the new category.
+        let mut text = String::new();
+        for line in self.part_form.properties.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let end = line.get(body.len()..).unwrap_or_default();
+            match body.split_once('=') {
+                Some((k, v)) if k.trim().eq_ignore_ascii_case("category") => match renamed(v, old, new) {
+                    Some(c) => text.push_str(&format!("{} = {c}{end}", k.trim_end())),
+                    None => text.push_str(line),
+                },
+                _ => text.push_str(line),
+            }
+        }
+        self.part_form.properties = text;
+    }
+
+    /// Take the picked category off the list.
+    pub fn remove_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(path) = self.picked_category.clone() else {
+            return;
+        };
+        self.message = if remove_category(open, &path) {
+            format!("Removed {path} from the list; what is filed under it keeps it.")
+        } else {
+            format!("{path} is not listed.")
+        };
+    }
+}
+
+impl LibraryManager {
+    fn cables_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(CABLES_NOTE).color(theme.faint));
+        ui.horizontal(|ui| {
+            ui.label("Search");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.cable_query)
+                    .hint_text("maker, order number, description or core")
+                    .desired_width(260.0),
+            );
+            if ui
+                .button("New cable type")
+                .on_hover_text("Make a cable type of the project's own: fill in the form below, then Create")
+                .clicked()
+            {
+                self.start_new_cable();
+            }
+        });
+        self.part_rows(open);
+        if let Some(p) = &self.part_rows_problem {
+            ui.label(RichText::new(p).color(theme.error));
+        }
+        // A pick that no longer exists (taken back by Undo, say) is dropped.
+        if let Some(key) = &self.picked_cable
+            && !cable_rows(&self.part_rows)
+                .iter()
+                .any(|r| (&r.origin, &r.part.id) == (&key.0, &key.1))
+        {
+            self.picked_cable = None;
+        }
+        let mut picked = None;
+        let cables: Vec<PartRow> = cable_rows(&self.part_rows).into_iter().cloned().collect();
+        let groups = grouped_parts(&cables, &self.cable_query, PartGroup::Maker);
+        if groups.is_empty() {
+            ui.label(RichText::new("No cable types match.").color(theme.faint));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("library manager cables")
+            .max_height(240.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let searching = !self.cable_query.trim().is_empty();
+                for (group, rows) in &groups {
+                    egui::CollapsingHeader::new(format!("{group} ({})", rows.len()))
+                        .id_salt(("cables", group))
+                        .open(searching.then_some(true))
+                        .show(ui, |ui| {
+                            for row in rows {
+                                let p = &row.part;
+                                let key = (row.origin.clone(), p.id.clone());
+                                let c = wc_core::cable_type::CableType::of(p);
+                                let mut text = format!(
+                                    "{}  {}  {} core{}",
+                                    p.order_number,
+                                    p.description,
+                                    c.cores.len(),
+                                    if c.cores.len() == 1 { "" } else { "s" }
+                                );
+                                if !c.section.is_empty() {
+                                    text.push_str(&format!(" x {}", c.section));
+                                }
+                                text.push_str(&format!("  [{}]", row.origin.label()));
+                                if let Some(w) = &row.hidden_by {
+                                    text.push_str(&format!("  (not used: {w} wins)"));
+                                }
+                                let on = !self.new_cable && self.picked_cable.as_ref() == Some(&key);
+                                if ui.selectable_label(on, text).on_hover_text(&p.id).clicked() {
+                                    picked = Some(key);
+                                }
+                            }
+                        });
+                }
+            });
+        if let Some(p) = picked {
+            self.pick_cable(p);
+        }
+        ui.separator();
+        self.cable_form_ui(ui, open);
+    }
+
+    fn cable_form_ui(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let faint = Theme::of(ui.ctx()).faint;
+        let picked = self.picked_cable.clone().filter(|_| !self.new_cable);
+        if picked.is_none() && !self.new_cable {
+            ui.label(RichText::new("Pick a cable type to edit it, or make a New cable type.").color(faint));
+            return;
+        }
+        let own = self.new_cable || picked.as_ref().is_some_and(|(o, _)| *o == Origin::Project);
+        match &picked {
+            Some((origin, id)) => {
+                ui.label(RichText::new(format!("{id} ({})", origin.label())).strong());
+            }
+            None => {
+                let id = wc_core::Part::make_id(&self.cable_form.manufacturer, &self.cable_form.order_number);
+                ui.label(RichText::new(format!("New cable type {id}")).strong());
+            }
+        }
+        ui.add_enabled_ui(own, |ui| {
+            egui::Grid::new("library manager cable")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (label, field, hint) in [
+                        ("Maker", &mut self.cable_form.manufacturer, ""),
+                        ("Order number", &mut self.cable_form.order_number, ""),
+                        (
+                            "Description",
+                            &mut self.cable_form.description,
+                            "e.g. Control cable 3G1.5",
+                        ),
+                        (
+                            "Core cross-section",
+                            &mut self.cable_form.section,
+                            "e.g. 1.5 mm² or 18 AWG",
+                        ),
+                        ("Outer diameter", &mut self.cable_form.diameter, "e.g. 8.4 mm"),
+                    ] {
+                        ui.label(label);
+                        ui.add(egui::TextEdit::singleline(field).hint_text(hint).desired_width(300.0));
+                        ui.end_row();
+                    }
+                    let n = wc_core::cable_type::CableType::parse_cores(&self.cable_form.cores).len();
+                    ui.label(format!("Cores ({n})"));
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.cable_form.cores)
+                            .hint_text("One core a line: name, then colour (1 BN)")
+                            .desired_rows(5)
+                            .desired_width(300.0),
+                    );
+                    ui.end_row();
+                });
+        });
+        ui.horizontal(|ui| match &picked {
+            None => {
+                if ui
+                    .button("Create")
+                    .on_hover_text(
+                        "Make this cable type in the project; its id is made from the maker and order number",
+                    )
+                    .clicked()
+                {
+                    self.apply_cable(open, PartChange::Create);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.cancel_new_cable();
+                }
+            }
+            Some(_) if own => {
+                if ui
+                    .button("Save changes")
+                    .on_hover_text("Give the project's cable type these values; its other properties stay")
+                    .clicked()
+                {
+                    self.apply_cable(open, PartChange::Save);
+                }
+                if ui
+                    .button("Delete")
+                    .on_hover_text("Delete the project's cable type; refused while a device uses it")
+                    .clicked()
+                {
+                    self.apply_cable(open, PartChange::Delete);
+                }
+            }
+            Some(_) => {
+                ui.label(
+                    RichText::new("This is a library source's cable type: it is changed in its library, not here.")
+                        .color(faint),
+                );
+            }
+        });
+    }
+
+    /// Empty the form for a new cable type.
+    pub fn start_new_cable(&mut self) {
+        self.new_cable = true;
+        self.cable_form = CableForm::default();
+    }
+
+    /// Drop the new cable type's form: the picked one's values show again.
+    pub fn cancel_new_cable(&mut self) {
+        self.new_cable = false;
+        match self.picked_cable.clone() {
+            Some(key) => self.pick_cable(key),
+            None => self.cable_form = CableForm::default(),
+        }
+    }
+
+    /// Pick a cable type in the list: its values fill the form.
+    pub fn pick_cable(&mut self, key: (Origin, String)) {
+        self.cable_form = self
+            .part_rows
+            .iter()
+            .find(|r| (&r.origin, &r.part.id) == (&key.0, &key.1))
+            .map(|row| CableForm::of(&row.part))
+            .unwrap_or_default();
+        self.cable_loaded = self.cable_form.clone();
+        self.new_cable = false;
+        self.picked_cable = Some(key);
+    }
+
+    /// The form to save over cable type `now`: each field the user left as it was filled
+    /// takes `now`'s value. A field changed both here and elsewhere since is refused.
+    fn cable_form_over(&self, now: &wc_core::Part) -> Result<CableForm, String> {
+        let now = CableForm::of(now);
+        let loaded = &self.cable_loaded;
+        let mut out = self.cable_form.clone();
+        let fields = [
+            ("Maker", &mut out.manufacturer, &loaded.manufacturer, &now.manufacturer),
+            (
+                "Order number",
+                &mut out.order_number,
+                &loaded.order_number,
+                &now.order_number,
+            ),
+            (
+                "Description",
+                &mut out.description,
+                &loaded.description,
+                &now.description,
+            ),
+            ("Cores", &mut out.cores, &loaded.cores, &now.cores),
+            ("Core cross-section", &mut out.section, &loaded.section, &now.section),
+            ("Outer diameter", &mut out.diameter, &loaded.diameter, &now.diameter),
+        ];
+        for (name, mine, loaded, now) in fields {
+            if mine == loaded {
+                mine.clone_from(now);
+            } else if now != loaded && mine != now {
+                return Err(format!(
+                    "{name} was changed elsewhere since this cable type was picked: pick it again to see its values."
+                ));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Make, save or delete a cable type as the form and the picked one say; the outcome
+    /// shows as the message.
+    pub fn apply_cable(&mut self, open: &mut Open, change: PartChange) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let picked = self.picked_cable.clone().filter(|_| !self.new_cable);
+        let result = match (change, picked) {
+            (PartChange::Create, _) => self
+                .cable_form
+                .part(None)
+                .and_then(|p| open.create_part_copy(p))
+                .map(|id| {
+                    self.new_cable = false;
+                    self.picked_cable = Some((Origin::Project, id.clone()));
+                    self.refill_cable_form(open, &id, true);
+                    format!("Made cable type {id} in the project; Undo takes it back.")
+                }),
+            (_, None) => Err("Pick a cable type first.".to_owned()),
+            (_, Some((Origin::Source(source), id))) => Err(format!(
+                "Cable type {id} is library {source}'s: the project has no copy of it to change here."
+            )),
+            (PartChange::Save, Some((Origin::Project, id))) => open.part_copy(&id).and_then(|(old, _)| {
+                let p = self.cable_form_over(&old)?.part(Some(&old))?;
+                open.edit_part_copy(&id, &p)?;
+                self.refill_part_form(open, &id, &old);
+                self.refill_cable_form(open, &id, true);
+                Ok(format!("Saved cable type {id}."))
+            }),
+            (PartChange::Delete, Some((Origin::Project, id))) => open.delete_part_copy(&id).map(|()| {
+                self.picked_cable = None;
+                format!("Deleted the project's cable type {id}; Undo brings it back.")
+            }),
+        };
+        self.message = match result {
+            Ok(m) => m,
+            Err(e) => e,
         };
     }
 }
@@ -3368,6 +3997,363 @@ mod tests {
         assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
         add_termination(&mut o, "ring lug M5")?;
         assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn categories_are_listed_as_a_tree_added_renamed_and_removed_as_undo_steps() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "Switchgear / Coils".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        m.start_new_part();
+        m.part_form = PartForm {
+            manufacturer: "Acme".into(),
+            order_number: "R-1".into(),
+            description: "Relay".into(),
+            symbol: "wc.coil".into(),
+            properties: "category = Switchgear\n".into(),
+        };
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part"), "{}", m.message);
+
+        m.tab = Tab::Classification;
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(
+            shown.iter().any(|t| t == "Switchgear  (1 part)  not listed"),
+            "{shown:?}"
+        );
+        let coils = m
+            .category_rows(&o)
+            .iter()
+            .find(|r| r.path == "Switchgear/Coils")
+            .cloned();
+        let Some(coils) = coils else {
+            unreachable!("listed below Switchgear")
+        };
+        assert_eq!(
+            (coils.name(), coils.depth, coils.listed, coils.symbols),
+            ("Coils", 1, false, 1)
+        );
+
+        let steps = o.undo_steps();
+        m.category_path = " switchgear ".into();
+        m.add_category(&mut o);
+        assert_eq!(o.project.meta.classification, ["switchgear"], "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1);
+        m.category_path = "Switchgear".into();
+        m.add_category(&mut o);
+        assert!(m.message.contains("listed already"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1, "a refused add is no undo step");
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == "switchgear  (1 part)"), "{shown:?}");
+
+        // The rename moves the category below it and the project's own copies filed there, as
+        // one undo step.
+        m.picked_category = Some("Switchgear".into());
+        m.category_path = "Panel / Switchgear".into();
+        m.rename_category(&mut o);
+        assert_eq!(
+            m.message,
+            "Renamed Switchgear to Panel/Switchgear (1 symbol copy, 1 part copy of the project; a library source's items keep theirs)."
+        );
+        assert_eq!(o.project.meta.classification, ["Panel/Switchgear"]);
+        let symbol = |o: &Open| o.symbols.get("wc.coil").map(|s| s.category.clone());
+        let part = |o: &Open| {
+            o.vendored_part("acme.r-1")
+                .ok()
+                .and_then(|p| p.properties.get("category").cloned())
+        };
+        assert_eq!(symbol(&o).as_deref(), Some("Panel/Switchgear/Coils"));
+        assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"));
+        assert!(
+            m.part_form.properties.contains("Panel/Switchgear"),
+            "the open part form follows: {}",
+            m.part_form.properties
+        );
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"), "{}", m.message);
+        // A draft that does not parse yet still follows, and keeps its other lines.
+        m.part_form.properties = "Voltage\ncategory = Panel/Switchgear\n".into();
+        m.follow_category_rename("panel", "Cabinet");
+        assert_eq!(m.part_form.properties, "Voltage\ncategory = Cabinet/Switchgear\n");
+        m.part_form.properties = "category = Panel/Switchgear\n".into();
+        assert_eq!(
+            o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
+            o.symbols.get("wc.coil").map(|s| s.hash())
+        );
+        assert_eq!(o.undo_steps(), steps + 2);
+        let rows = m.category_rows(&o).to_vec();
+        let paths: Vec<_> = rows.iter().map(|r| r.path.as_str()).collect();
+        assert!(
+            paths
+                .windows(3)
+                .any(|w| w == ["Panel", "Panel/Switchgear", "Panel/Switchgear/Coils"]),
+            "{paths:?}"
+        );
+
+        // A pick taken back by Undo is not renamed again as if it were there.
+        m.category_path = "Fuses".into();
+        m.add_category(&mut o);
+        o.undo();
+        let steps = o.undo_steps();
+        m.picked_category = Some("Fuses".into());
+        m.category_path = "Fuses/Glass".into();
+        m.rename_category(&mut o);
+        assert!(m.message.contains("no longer used or listed"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps);
+
+        m.picked_category = Some("panel/switchgear".into());
+        m.remove_category(&mut o);
+        assert!(o.project.meta.classification.is_empty(), "{}", m.message);
+        assert_eq!(symbol(&o).as_deref(), Some("Panel/Switchgear/Coils"), "kept");
+        o.undo();
+        o.undo();
+        assert_eq!(o.project.meta.classification, ["switchgear"], "the rename is one step");
+        assert_eq!(symbol(&o).as_deref(), Some("Switchgear / Coils"), "as it was typed");
+        assert_eq!(part(&o).as_deref(), Some("Switchgear"));
+
+        m.shared = true;
+        m.category_path = "Motors".into();
+        m.add_category(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        Ok(())
+    }
+
+    /// Save changes on the Cable types tab does not write a value changed meanwhile back over
+    /// (#2164 review): unchanged fields follow the cable type as it is now, a field changed
+    /// both here and elsewhere is refused, and a parts form showing the cable type is filled
+    /// again. Cancel on a new cable type shows the picked one again, and a stored core count
+    /// that gives no cores is not saved over with none.
+    #[test]
+    fn cable_type_saves_keep_changes_made_meanwhile() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_cable();
+        m.cable_form = CableForm {
+            manufacturer: "Acme".into(),
+            order_number: "CC-3".into(),
+            cores: "1\n2\n3".into(),
+            section: "1.5 mm²".into(),
+            diameter: "8 mm".into(),
+            ..CableForm::default()
+        };
+        m.apply_cable(&mut o, PartChange::Create);
+        let id = "acme.cc-3";
+        assert!(m.message.starts_with("Made cable type"), "{}", m.message);
+        let key = (Origin::Project, id.to_owned());
+        let prop = |o: &Open, name: &str| -> Result<Option<String>, String> {
+            Ok(o.vendored_part(id)?.properties.get(name).cloned())
+        };
+        let edit_elsewhere = |o: &mut Open, name: &str, value: &str| -> Result<(), String> {
+            let mut p = o.vendored_part(id)?;
+            p.properties.insert(name.into(), value.into());
+            o.edit_part_copy(id, &p)
+        };
+
+        // Picked, then the cross-section is changed elsewhere: saving the diameter keeps it.
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        edit_elsewhere(&mut o, "Core cross-section", "2.5 mm²")?;
+        m.cable_form.diameter = "9 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("2.5 mm²"));
+        assert_eq!(prop(&o, "Outer diameter")?.as_deref(), Some("9 mm"));
+        assert_eq!(m.cable_form.section, "2.5 mm²", "the form shows the saved values");
+
+        // Changed both here and elsewhere: refused, nothing changes.
+        edit_elsewhere(&mut o, "Core cross-section", "4 mm²")?;
+        m.cable_form.section = "6 mm²".into();
+        let steps = o.undo_steps();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert!(
+            m.message.starts_with("Core cross-section was changed elsewhere"),
+            "{}",
+            m.message
+        );
+        assert_eq!(o.undo_steps(), steps);
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("4 mm²"));
+
+        // A parts form showing the cable type is filled again after a cable type save.
+        let _ = m.part_rows(&o);
+        m.pick_part(key.clone());
+        m.pick_cable(key.clone());
+        m.cable_form.diameter = "10 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert!(m.part_form.properties.contains("10 mm"), "{}", m.part_form.properties);
+        // And the cable form after a parts save.
+        m.part_form.description = "Control cable".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(m.cable_form.description, "Control cable");
+        // A form with edits of its own is not filled again by a save on the other tab.
+        m.part_form.description = "Draft".into();
+        m.cable_form.diameter = "11 mm".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(m.part_form.description, "Draft", "the parts draft is kept");
+        m.cable_form.section = "16 mm²".into();
+        m.part_form.description = "Control cable".into();
+        let _ = m.part_rows(&o);
+        m.pick_part(key.clone());
+        m.part_form.description = "Shield cable".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(m.cable_form.section, "16 mm²", "the cable draft is kept");
+        assert_eq!(m.cable_form.description, "Control cable");
+        // Saved later, the draft keeps the parts tab's change (the form's untouched fields
+        // follow the copy as it is then).
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(o.vendored_part(id)?.description, "Shield cable");
+        assert_eq!(prop(&o, "Core cross-section")?.as_deref(), Some("16 mm²"));
+
+        // Cancel on a new cable type shows the picked one's values again, not the draft.
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        let picked = m.cable_form.clone();
+        m.start_new_cable();
+        m.cable_form.diameter = "1 mm".into();
+        m.cancel_new_cable();
+        assert!(!m.new_cable);
+        assert_eq!(m.picked_cable.as_ref(), Some(&key));
+        assert_eq!(m.cable_form, picked);
+
+        // A stored core count that gives no cores is not saved over with none.
+        let mut imported = o.vendored_part(id)?;
+        imported.properties.remove("Core colours");
+        imported.properties.insert("Cores".into(), "501".into());
+        o.edit_part_copy(id, &imported)?;
+        let _ = m.part_rows(&o);
+        m.pick_cable(key.clone());
+        assert_eq!(m.cable_form.cores, "");
+        m.cable_form.description = "Big cable".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert!(m.message.contains("cannot be read as cores"), "{}", m.message);
+        assert_eq!(prop(&o, "Cores")?.as_deref(), Some("501"));
+        m.cable_form.cores = "1\n2".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        assert_eq!(prop(&o, "Cores")?.as_deref(), Some("2"));
+        Ok(())
+    }
+
+    #[test]
+    fn cable_types_are_listed_made_edited_and_deleted_as_undo_steps() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::Cables;
+        let ctx = egui::Context::default();
+        let t = texts(&ctx, &mut m, &mut o);
+        assert!(t.iter().any(|s| s == "Cable types"), "{t:?}");
+        assert!(t.iter().any(|s| s == "No cable types match."), "{t:?}");
+
+        // Made with its cores, cross-section and diameter as properties.
+        m.start_new_cable();
+        m.cable_form = CableForm {
+            manufacturer: "Acme".into(),
+            order_number: "CC-3G1.5".into(),
+            description: "Control cable".into(),
+            cores: "1 BN\n2 BU\nPE GNYE\n".into(),
+            section: "1.5 mm²".into(),
+            diameter: "8.4 mm".into(),
+        };
+        m.apply_cable(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made cable type acme.cc-3g1-5"), "{}", m.message);
+        let id = "acme.cc-3g1-5";
+        let part = o.vendored_part(id)?;
+        assert!(wc_core::cable_type::is_cable(&part));
+        assert_eq!(part.properties.get("Cores").map(String::as_str), Some("3"));
+        assert_eq!(
+            part.properties.get("Core colours").map(String::as_str),
+            Some("1 BN, 2 BU, PE GNYE")
+        );
+        assert_eq!(
+            part.properties.get("Outer diameter").map(String::as_str),
+            Some("8.4 mm")
+        );
+        // Listed here and on the parts tab, but an ordinary part is not a cable type.
+        let rows = m.part_rows(&o).to_vec();
+        let cables = cable_rows(&rows);
+        assert_eq!(cables.len(), 1);
+        assert!(cables.iter().all(|r| r.part.id == id && r.origin == Origin::Project));
+        assert!(rows.iter().any(|r| r.part.id == CONTACTOR));
+        // While searching every group is open.
+        m.cable_query = "control".into();
+        let t = texts(&ctx, &mut m, &mut o);
+        assert!(t.iter().any(|s| s.contains("3 cores x 1.5 mm²")), "{t:?}");
+        m.cable_query.clear();
+
+        // A bad value is refused and changes nothing.
+        let steps = o.undo_steps();
+        m.start_new_cable();
+        m.cable_form.manufacturer = "Acme".into();
+        m.cable_form.order_number = "CC-2".into();
+        m.cable_form.cores = "1\n1".into();
+        m.apply_cable(&mut o, PartChange::Create);
+        assert!(m.message.contains("Two cores are named 1"), "{}", m.message);
+        m.cable_form.cores = "1\n2".into();
+        m.cable_form.diameter = "huge".into();
+        m.apply_cable(&mut o, PartChange::Create);
+        assert!(m.message.contains("outer diameter"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps);
+
+        // Edited: a property the tab does not show is kept; Undo brings the old version back.
+        let mut with_category = part.clone();
+        with_category.properties.insert("Category".into(), "Cables".into());
+        o.edit_part_copy(id, &with_category)?;
+        m.pick_cable((Origin::Project, id.into()));
+        assert_eq!(m.cable_form.cores, "1 BN\n2 BU\nPE GNYE\n");
+        assert_eq!(m.cable_form.section, "1.5 mm²");
+        m.cable_form.cores = "1 BK\n2 BK\n3 BK\nPE GNYE".into();
+        m.cable_form.section = "2.5 mm²".into();
+        m.apply_cable(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved cable type {id}."));
+        let saved = o.vendored_part(id)?;
+        assert_eq!(saved.properties.get("Cores").map(String::as_str), Some("4"));
+        assert_eq!(
+            saved.properties.get("Core cross-section").map(String::as_str),
+            Some("2.5 mm²")
+        );
+        assert_eq!(saved.properties.get("Category").map(String::as_str), Some("Cables"));
+        assert_eq!(saved.description, "Control cable");
+        o.undo();
+        assert_eq!(
+            o.vendored_part(id)?.properties.get("Cores").map(String::as_str),
+            Some("3")
+        );
+        o.redo();
+
+        // Used by a device: not deleted. Unused: deleted, and Undo brings it back.
+        let k1 = wc_core::DeviceTag::parse("-K1").map_err(|e| e.to_string())?;
+        o.set_device_part(&k1, Some(id))?;
+        m.apply_cable(&mut o, PartChange::Delete);
+        assert!(m.message.contains("used by -K1"), "{}", m.message);
+        o.set_device_part(&k1, None)?;
+        m.apply_cable(&mut o, PartChange::Delete);
+        assert!(m.message.starts_with("Deleted"), "{}", m.message);
+        assert!(!o.project.lock.parts.contains_key(id));
+        assert!(m.picked_cable.is_none());
+        o.undo();
+        assert!(o.project.lock.parts.contains_key(id));
+
+        // A library source's cable type is not changed, and nothing changes in a shared session.
+        m.picked_cable = Some((Origin::Source("starter".into()), id.into()));
+        m.new_cable = false;
+        m.apply_cable(&mut o, PartChange::Save);
+        assert!(m.message.contains("no copy of it"), "{}", m.message);
+        m.shared = true;
+        m.start_new_cable();
+        m.cable_form.manufacturer = "Acme".into();
+        m.cable_form.order_number = "CC-9".into();
+        m.apply_cable(&mut o, PartChange::Create);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert!(!o.project.lock.parts.contains_key("acme.cc-9"));
         Ok(())
     }
 }

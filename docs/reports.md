@@ -63,12 +63,14 @@ Interruption points are not listed as pins.
 ### terminals: Terminal plan
 
 Columns: `Strip`, `Terminal`, `Upper (pin 1)`, `Lower (pin 2)`, `Potential`, `Page`,
-`Jumpered with`, `Level`.
+`Jumpered with`, `Level`, `Type`.
 
 One row per drawn terminal, strip by strip. `-X1.3` is terminal 3 of strip `-X1`; terminals
 tagged with just the strip are numbered in drawing order. The upper and lower columns show what
 is wired to that side of the terminal itself, while `Potential` also follows jumpers. `Level` is
-filled for multi-level terminals only. When the strip editor (`wiringcraft-cli strip`) has set the
+filled for multi-level terminals only. `Type` is the terminal's `Terminal type` device property
+(set in the Properties panel or the device properties), empty when it has none; for a terminal
+tagged with just the strip it is that tag's property. When the strip editor (`wiringcraft-cli strip`) has set the
 rail order, the plan follows it, and each spare terminal gets a row with `spare` in `Page`. A
 terminal whose symbol has no copy in the project shows `(symbol <id> missing)` in the upper column.
 

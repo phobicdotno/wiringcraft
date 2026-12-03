@@ -120,6 +120,10 @@ pub struct ProjectMeta {
     /// ([`crate::title_blocks`]).
     #[serde(default, rename = "saved_title_block", skip_serializing_if = "Vec::is_empty")]
     pub saved_title_blocks: Vec<crate::title_blocks::SavedTitleBlock>,
+    /// The project's classification: the category tree symbols and parts are filed under
+    /// ([`crate::classification`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classification: Vec<String>,
 }
 
 impl ProjectMeta {
@@ -968,11 +972,12 @@ impl ProjectMeta {
             pdf_reports: None,
             wire_reserve: None,
             potential_specs: Vec::new(),
+            saved_title_blocks: Vec::new(),
             duct_depth: None,
             rail_reserve: None,
             terminations: Vec::new(),
             terminal_types: Vec::new(),
-            saved_title_blocks: Vec::new(),
+            classification: Vec::new(),
         }
     }
 

@@ -68,6 +68,7 @@ location = "/home/user/wiringcraft/library"
 | `terminations` | wire termination types, the end treatments a wire end's field offers ([docs](library-manager.md#wire-terminations)) | |
 | `terminal_types` | terminal types, the kinds of terminal block a terminal's Terminal type row offers ([docs](library-manager.md#terminal-types)) | |
 | `[[saved_title_block]]` | page templates saved under a `name` (each with its own `[saved_title_block.template]`), to put in use from the Library manager ([docs](library-manager.md#title-blocks)) | |
+| `classification` | the category tree symbols and parts are filed under, each a path such as `Motors/AC motors` ([docs](library-manager.md#classification)) | |
 
 Examples from a scratch project:
 
