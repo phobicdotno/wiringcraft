@@ -530,11 +530,13 @@ pub const TERMINATIONS_NOTE: &str = "The project's wire termination types: the e
 
 /// Run `edit` on a copy of the project and, when it succeeds and changed anything, make the copy
 /// the project as one undo step. An error or a change of nothing leaves the project and its undo
-/// history as they were.
+/// history as they were. A terminal move since the last change is settled first, so the copy
+/// has the jumpers that followed it (#2159 review).
 fn edit_project<R>(
     open: &mut Open,
     edit: impl FnOnce(&mut wc_core::Project) -> Result<R, String>,
 ) -> Result<R, String> {
+    open.follow_terminals();
     let mut p = open.project.clone();
     let r = edit(&mut p)?;
     if p != open.project {
@@ -3027,6 +3029,42 @@ mod tests {
         m.add_terminal_type(&mut o);
         assert_eq!(m.message, SHARED_NOTE);
         assert_eq!(o.project.meta.terminal_types, ["PE"]);
+        Ok(())
+    }
+
+    /// A list edit right after a terminal moved keeps the jumper that followed the move: the
+    /// move is settled before the project is copied (#2159 review).
+    #[test]
+    fn a_list_edit_after_a_terminal_move_keeps_the_followed_jumper() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let page = o
+            .project
+            .pages
+            .iter()
+            .position(|p| p.id == "p0002")
+            .ok_or("no page p0002")?;
+        let x1 = wc_core::DeviceTag::parse("-X1").map_err(|e| e.to_string())?;
+        let mut ids = Vec::new();
+        for at in [10.0, 20.0, 30.0] {
+            let id = o
+                .place(page, "wc.terminal", wc_core::Point::new(at, 20.0))
+                .map_err(|e| e.to_string())?;
+            if let Some(s) = o.project.pages[page].symbols.iter_mut().find(|s| s.id == id) {
+                s.tag = Some(x1.clone());
+            }
+            ids.push(id);
+        }
+        o.add_jumper(&x1, &["1".into(), "2".into()])
+            .map_err(|e| e.to_string())?;
+        // Move the first terminal past the others: it becomes 3, and the jumper 1 and 3.
+        o.checkpoint();
+        if let Some(s) = o.project.pages[page].symbols.iter_mut().find(|s| s.id == ids[0]) {
+            s.at = wc_core::Point::new(40.0, 20.0);
+        }
+        add_terminal_type(&mut o, "PE")?;
+        assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
+        add_termination(&mut o, "ring lug M5")?;
+        assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
         Ok(())
     }
 }
