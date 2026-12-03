@@ -36,6 +36,7 @@ pub enum Tab {
     Parts,
     Macros,
     Terminations,
+    TerminalTypes,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -524,7 +525,6 @@ impl Syncs {
     }
 }
 
-/// What the macros tab changes, shown on it.
 /// What the wire terminations tab is for, shown on it.
 pub const TERMINATIONS_NOTE: &str = "The project's wire termination types: the end treatments a wire end's From end and To end fields offer to pick from. A wire end keeps its treatment as text, so one the list does not have still works; it shows here as not listed. Rename changes it on every wire end and in the wire values by potential too.";
 
@@ -561,6 +561,43 @@ pub fn rename_termination(open: &mut Open, old: &str, new: &str) -> Result<usize
     Ok(ends)
 }
 
+/// What the terminal types tab is for, shown on it.
+pub const TERMINAL_TYPES_NOTE: &str = "The project's terminal types: the kinds of terminal block a terminal's Terminal type field in the Properties panel offers to pick from. A terminal keeps its type as text (its device's Terminal type property), so one the list does not have still works; it shows here as not listed. Rename changes it on every terminal too.";
+
+/// Add terminal type `name` to the project's list, as one undo step.
+pub fn add_terminal_type(open: &mut Open, name: &str) -> Result<(), String> {
+    let mut p = open.project.clone();
+    wc_core::terminal_type::add(&mut p, name)?;
+    open.checkpoint();
+    open.project = p;
+    Ok(())
+}
+
+/// Take terminal type `name` off the project's list, as one undo step; its terminals keep it.
+/// Returns whether it was listed.
+pub fn remove_terminal_type(open: &mut Open, name: &str) -> bool {
+    let mut p = open.project.clone();
+    if !wc_core::terminal_type::remove(&mut p, name) {
+        return false;
+    }
+    open.checkpoint();
+    open.project = p;
+    true
+}
+
+/// Rename terminal type `old` to `new` in the list and on every terminal that has it, as one
+/// undo step. Returns how many terminals changed.
+pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usize, String> {
+    let mut p = open.project.clone();
+    let terminals = wc_core::terminal_type::rename(&mut p, old, new)?;
+    if p != open.project {
+        open.checkpoint();
+        open.project = p;
+    }
+    Ok(terminals)
+}
+
+/// What the macros tab changes, shown on it.
 pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
 
 /// The macros listed for `query`, grouped by where they are (the project first, then each
@@ -651,6 +688,12 @@ pub struct LibraryManager {
     /// The termination types listed, and the project version they were read for.
     termination_rows: Vec<wc_core::termination::Row>,
     termination_rows_for: Option<u64>,
+    /// The terminal type picked in the list, and the name typed for a new or renamed one.
+    pub picked_terminal_type: Option<String>,
+    pub terminal_type_name: String,
+    /// The terminal types listed, and the project version they were read for.
+    terminal_type_rows: Vec<wc_core::terminal_type::Row>,
+    terminal_type_rows_for: Option<u64>,
 }
 
 impl LibraryManager {
@@ -694,6 +737,16 @@ impl LibraryManager {
         &self.termination_rows
     }
 
+    /// The terminal types listed, read again when the project changed.
+    pub fn terminal_type_rows(&mut self, open: &Open) -> &[wc_core::terminal_type::Row] {
+        let now = open.revision();
+        if self.terminal_type_rows_for != Some(now) {
+            self.terminal_type_rows = wc_core::terminal_type::rows(&open.project);
+            self.terminal_type_rows_for = Some(now);
+        }
+        &self.terminal_type_rows
+    }
+
     /// The macros listed, read again when the project or its library changed, or a macro was
     /// saved (Save as macro, Save page as macro, the assistant).
     pub fn macro_rows(&mut self, open: &Open) -> &[MacroEntry] {
@@ -722,6 +775,7 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Parts, "Manufacturer parts");
                     ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
                     ui.selectable_value(&mut self.tab, Tab::Terminations, "Wire terminations");
+                    ui.selectable_value(&mut self.tab, Tab::TerminalTypes, "Terminal types");
                 });
                 ui.separator();
                 match self.tab {
@@ -730,6 +784,7 @@ impl LibraryManager {
                     Tab::Parts => out = self.parts_tab(ui, open),
                     Tab::Macros => self.macros_tab(ui, open),
                     Tab::Terminations => self.terminations_tab(ui, open),
+                    Tab::TerminalTypes => self.terminal_types_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -1662,6 +1717,154 @@ impl LibraryManager {
         };
         self.message = if remove_termination(open, &name) {
             format!("Removed {name} from the list; the wire ends that use it keep it.")
+        } else {
+            format!("{name} is not listed.")
+        };
+    }
+}
+
+impl LibraryManager {
+    fn terminal_types_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(TERMINAL_TYPES_NOTE).color(theme.faint));
+        let rows = self.terminal_type_rows(open).to_vec();
+        // A pick that no longer exists (taken back by Undo, say) is dropped: Rename and Remove
+        // would find nothing to change.
+        if self
+            .picked_terminal_type
+            .as_deref()
+            .is_some_and(|p| !rows.iter().any(|r| wc_core::terminal_type::same(p, &r.name)))
+        {
+            self.picked_terminal_type = None;
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new("No terminal types yet: add one below.").color(theme.faint));
+        }
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("library manager terminal types")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for r in &rows {
+                    let mut text = r.name.clone();
+                    if r.terminals > 0 {
+                        let s = if r.terminals == 1 { "" } else { "s" };
+                        text.push_str(&format!("  ({} terminal{s})", r.terminals));
+                    }
+                    if !r.listed {
+                        text.push_str("  not listed");
+                    }
+                    let on = self
+                        .picked_terminal_type
+                        .as_deref()
+                        .is_some_and(|p| wc_core::terminal_type::same(p, &r.name));
+                    if ui.selectable_label(on, text).clicked() {
+                        picked = Some(r.name.clone());
+                    }
+                }
+            });
+        if let Some(name) = picked {
+            self.terminal_type_name = name.clone();
+            self.picked_terminal_type = Some(name);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.terminal_type_name)
+                    .hint_text("e.g. feed-through 2.5 mm²")
+                    .desired_width(260.0),
+            );
+        });
+        let picked = self.picked_terminal_type.clone();
+        let listed = picked.as_deref().is_some_and(|p| {
+            open.project
+                .meta
+                .terminal_types
+                .iter()
+                .any(|t| wc_core::terminal_type::same(t, p))
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .button("Add to list")
+                .on_hover_text("Add the name typed to the project's list")
+                .clicked()
+            {
+                self.add_terminal_type(open);
+            }
+            if ui
+                .add_enabled(picked.is_some(), egui::Button::new("Rename"))
+                .on_hover_text("Give the picked type the name typed, on every terminal that has it too")
+                .clicked()
+            {
+                self.rename_terminal_type(open);
+            }
+            if ui
+                .add_enabled(listed, egui::Button::new("Remove from list"))
+                .on_hover_text("Take the picked type off the list; the terminals that have it keep it")
+                .clicked()
+            {
+                self.remove_terminal_type(open);
+            }
+        });
+    }
+
+    /// Add the name typed to the project's list of terminal types.
+    pub fn add_terminal_type(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let name = self.terminal_type_name.trim().to_owned();
+        self.message = match add_terminal_type(open, &name) {
+            Ok(()) => {
+                self.picked_terminal_type = Some(name.clone());
+                format!("Added {name}.")
+            }
+            Err(e) => format!("Not added: {e}"),
+        };
+    }
+
+    /// Give the picked terminal type the name typed.
+    pub fn rename_terminal_type(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(old) = self.picked_terminal_type.clone() else {
+            return;
+        };
+        let rows = wc_core::terminal_type::rows(&open.project);
+        if !rows.iter().any(|r| wc_core::terminal_type::same(&r.name, &old)) {
+            self.picked_terminal_type = None;
+            self.message = format!("Not renamed: {old} is no longer used or listed.");
+            return;
+        }
+        let new = self.terminal_type_name.trim().to_owned();
+        self.message = match rename_terminal_type(open, &old, &new) {
+            Ok(n) => {
+                self.picked_terminal_type = Some(new.clone());
+                format!(
+                    "Renamed {old} to {new} ({n} terminal{}).",
+                    if n == 1 { "" } else { "s" }
+                )
+            }
+            Err(e) => format!("Not renamed: {e}"),
+        };
+    }
+
+    /// Take the picked terminal type off the list.
+    pub fn remove_terminal_type(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(name) = self.picked_terminal_type.clone() else {
+            return;
+        };
+        self.message = if remove_terminal_type(open, &name) {
+            format!("Removed {name} from the list; the terminals that have it keep it.")
         } else {
             format!("{name} is not listed.")
         };
@@ -2764,6 +2967,82 @@ mod tests {
         m.add_termination(&mut o);
         assert_eq!(m.message, SHARED_NOTE);
         assert_eq!(o.project.meta.terminations, ["ferrule 1.5 mm²"]);
+        Ok(())
+    }
+
+    /// The Terminal types tab lists the project's terminal types and those only terminals
+    /// have; Add, Rename (on every terminal too) and Remove are each one undo step, kept in
+    /// project.toml, and refused in a shared session (#2035).
+    #[test]
+    fn terminal_types_are_listed_added_renamed_and_removed_as_undo_steps() -> Result<(), String> {
+        use wc_core::terminal_type::PROPERTY;
+        let (_tmp, mut o) = crate::state::tests::project();
+        let x1 = wc_core::DeviceTag::parse("-X1.1").map_err(|e| e.to_string())?;
+        o.project
+            .devices
+            .entry(x1.clone())
+            .or_default()
+            .properties
+            .insert(PROPERTY.into(), "feed-through".into());
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::TerminalTypes;
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(
+            shown.iter().any(|t| t == "feed-through  (1 terminal)  not listed"),
+            "{shown:?}"
+        );
+        let steps = o.undo_steps();
+        m.terminal_type_name = "PE".into();
+        m.add_terminal_type(&mut o);
+        assert_eq!(o.project.meta.terminal_types, ["PE"], "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1);
+        m.add_terminal_type(&mut o);
+        assert!(m.message.contains("listed already"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1, "a refused add is no undo step");
+
+        m.picked_terminal_type = Some("feed-through".into());
+        m.terminal_type_name = "feed-through 2.5 mm²".into();
+        m.rename_terminal_type(&mut o);
+        assert_eq!(m.message, "Renamed feed-through to feed-through 2.5 mm² (1 terminal).");
+        let ty = |o: &Open| {
+            o.project
+                .devices
+                .get(&x1)
+                .and_then(|d| d.properties.get(PROPERTY))
+                .cloned()
+        };
+        assert_eq!(ty(&o).as_deref(), Some("feed-through 2.5 mm²"));
+
+        // A pick taken back by Undo is not renamed again as if it were there.
+        m.terminal_type_name = "fuse".into();
+        m.add_terminal_type(&mut o);
+        o.undo();
+        let steps = o.undo_steps();
+        m.picked_terminal_type = Some("fuse".into());
+        m.terminal_type_name = "fuse 5x20".into();
+        m.rename_terminal_type(&mut o);
+        assert!(m.message.contains("no longer used or listed"), "{}", m.message);
+        assert_eq!(m.picked_terminal_type, None);
+        assert_eq!(o.undo_steps(), steps);
+
+        m.picked_terminal_type = Some("pe".into());
+        m.remove_terminal_type(&mut o);
+        assert!(o.project.meta.terminal_types.is_empty(), "{}", m.message);
+        o.undo();
+        assert_eq!(o.project.meta.terminal_types, ["PE"]);
+        o.undo();
+        assert_eq!(ty(&o).as_deref(), Some("feed-through"), "the rename is one step");
+        o.save()?;
+        let saved = wc_core::store::load(&o.dir).map_err(|e| e.to_string())?;
+        assert_eq!(saved.meta.terminal_types, ["PE"]);
+
+        m.shared = true;
+        m.terminal_type_name = "disconnect".into();
+        m.add_terminal_type(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
+        assert_eq!(o.project.meta.terminal_types, ["PE"]);
         Ok(())
     }
 }

@@ -2177,6 +2177,8 @@ fn device_section(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: 
 
     accessories_section(ui, open, ps, tag, t);
 
+    terminal_type_row(ui, open, ps, tag, t);
+
     subsection(ui, "Device properties");
     egui::Grid::new("dev-props")
         .num_columns(2)
@@ -2214,6 +2216,60 @@ fn device_section(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: 
             .color(t.muted)
             .small(),
     );
+}
+
+/// Whether a device is a terminal: one of its placed symbols is a terminal symbol, or, for a
+/// symbol the project has no copy of, its tag has a terminal level (`-X1.3`), as in the
+/// terminal plan.
+fn is_terminal_device(open: &Open, tag: &DeviceTag) -> bool {
+    open.project
+        .pages
+        .iter()
+        .flat_map(|pg| &pg.symbols)
+        .filter(|s| s.tag.as_ref() == Some(tag))
+        .any(|s| match open.symbols.get(&s.symbol) {
+            Some(y) => y.role == wc_core::symbol::SymbolRole::Terminal,
+            None => wc_core::project::is_terminal(tag, None),
+        })
+}
+
+/// A terminal's type, picked from the project's terminal types on a menu (#2035). Shown for a
+/// terminal while the project lists any; the type is the device's Terminal type property, so it
+/// is also in the properties below, where it can be typed or cleared.
+fn terminal_type_row(ui: &mut egui::Ui, open: &mut Open, ps: &mut PanelState, tag: &DeviceTag, t: &Theme) {
+    use wc_core::terminal_type::PROPERTY;
+    let types = open.project.meta.terminal_types.clone();
+    if types.is_empty() || !is_terminal_device(open, tag) {
+        return;
+    }
+    let current = open
+        .project
+        .devices
+        .get(tag)
+        .and_then(|d| d.properties.get(PROPERTY))
+        .cloned();
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(PROPERTY).color(t.muted));
+        ui.label(current.as_deref().unwrap_or("none"));
+        ui.menu_button("▾", |ui| {
+            for ty in &types {
+                if ui.button(ty).clicked() {
+                    pick = Some(ty.clone());
+                    ui.close_menu();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Pick one of the project's terminal types (Library manager)");
+    });
+    if let Some(ty) = pick {
+        open.set_device_property(tag, PROPERTY, &ty);
+        match ps.props.iter_mut().find(|(k, _)| k == PROPERTY) {
+            Some((_, v)) => *v = ty,
+            None => ps.props.push((PROPERTY.to_owned(), ty)),
+        }
+    }
 }
 
 /// The page shown has review comments, so the Comments panel has something to show.
@@ -3211,6 +3267,101 @@ mod tests {
             texts.iter().all(|t| t != "none"),
             "the jumper's part is shown: {texts:?}"
         );
+        Ok(())
+    }
+
+    /// A terminal's Terminal type is picked from the project's terminal types on a menu, as one
+    /// undo step, and shows in its device properties; a device that is no terminal gets no menu
+    /// (#2035).
+    #[test]
+    fn a_terminal_takes_a_terminal_type_picked_from_the_list() -> Result<(), Box<dyn std::error::Error>> {
+        use wc_core::terminal_type::PROPERTY;
+        let (_tmp, mut o) = crate::state::tests::project();
+        let x1 = DeviceTag::parse("-X1.1")?;
+        let id = o.place(0, "wc.terminal", wc_core::geom::Point::new(40.0, 40.0))?;
+        let s = o.project.pages[0]
+            .symbols
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or("not placed")?;
+        s.tag = Some(x1.clone());
+        o.project.meta.terminal_types = vec!["feed-through".into(), "PE".into()];
+        let mut ps = PanelState::default();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let frame = |o: &mut Open, ps: &mut PanelState, tag: &DeviceTag, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let t = Theme::of(ui.ctx());
+                    terminal_type_row(ui, o, ps, tag, &t);
+                });
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let _ = frame(&mut o, &mut ps, &x1, Vec::new());
+        let texts = frame(&mut o, &mut ps, &x1, Vec::new());
+        assert!(texts.iter().any(|(t, _)| t == "none"), "{texts:?}");
+        let arrow = texts
+            .iter()
+            .find(|(t, _)| t == "▾")
+            .map(|(_, p)| *p)
+            .ok_or_else(|| format!("a menu for the terminal: {texts:?}"))?;
+        let _ = frame(&mut o, &mut ps, &x1, click(arrow));
+        let mut texts = frame(&mut o, &mut ps, &x1, Vec::new());
+        if !texts.iter().any(|(t, _)| t == "PE") {
+            texts = frame(&mut o, &mut ps, &x1, Vec::new());
+        }
+        let item = texts
+            .iter()
+            .find(|(t, _)| t == "PE")
+            .map(|(_, p)| *p)
+            .ok_or_else(|| format!("the menu lists the types: {texts:?}"))?;
+        let steps = o.undo_steps();
+        let _ = frame(&mut o, &mut ps, &x1, click(item));
+        let ty = o
+            .project
+            .devices
+            .get(&x1)
+            .and_then(|d| d.properties.get(PROPERTY))
+            .cloned();
+        assert_eq!(ty.as_deref(), Some("PE"));
+        assert_eq!(o.undo_steps(), steps + 1);
+        assert_eq!(ps.props, [(PROPERTY.to_owned(), "PE".to_owned())]);
+
+        // A device that is no terminal, and a project without types, show no row.
+        let k1 = DeviceTag::parse("-K1")?;
+        let texts = frame(&mut o, &mut ps, &k1, Vec::new());
+        assert!(texts.iter().all(|(t, _)| t != "▾"), "{texts:?}");
+        o.project.meta.terminal_types.clear();
+        let texts = frame(&mut o, &mut ps, &x1, Vec::new());
+        assert!(texts.iter().all(|(t, _)| t != "▾"), "{texts:?}");
         Ok(())
     }
 
