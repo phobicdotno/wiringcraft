@@ -48,6 +48,9 @@ pub struct PanelState {
     drawing_seen: Option<(usize, usize, u64, usize, std::mem::Discriminant<Shape>)>,
     /// Counts the drawings shown: one more each time another drawing takes the place.
     drawing_gen: u64,
+    /// A picture's Width and Height are set on their own, not keeping its proportions
+    /// ("Keep proportions" unticked; ticked by default) (#2144).
+    picture_free: bool,
     cable: String,
     core: String,
     cable_error: Option<String>,
@@ -1011,6 +1014,16 @@ fn shape_rows(
                 *en = r.changed();
             }
         }
+        Shape::Picture { .. } => {
+            let mut v = shape_fields(&shape);
+            if let [x, y, w, h] = v.as_mut_slice() {
+                num(ui, "X", x, " mm");
+                num(ui, "Y", y, " mm");
+                num(ui, "Width", w, " mm");
+                num(ui, "Height", h, " mm");
+            }
+            set_shape_fields(&mut shape, &v);
+        }
         _ => {}
     }
     let mut draft = shape_fields(&shape);
@@ -1076,6 +1089,13 @@ fn shape_fields(s: &Shape) -> Vec<f64> {
             end,
         } => vec![center.x, center.y, *radius, *start, *end],
         Shape::Polyline { closed, .. } => vec![if *closed { 1.0 } else { 0.0 }],
+        // Its box whichever way round it is stored: left, top, width, height.
+        Shape::Picture { min, max, .. } => vec![
+            min.x.min(max.x),
+            min.y.min(max.y),
+            (max.x - min.x).abs(),
+            (max.y - min.y).abs(),
+        ],
         _ => Vec::new(),
     }
 }
@@ -1098,6 +1118,27 @@ fn set_shape_fields(s: &mut Shape, v: &[f64]) {
             (center.x, center.y, *radius, *start, *end) = (*x, *y, *r, *a, *b);
         }
         (Shape::Polyline { closed, .. }, [c]) => *closed = *c != 0.0,
+        (Shape::Picture { min, max, .. }, [x, y, w, h]) => {
+            *min = wc_core::geom::Point::new(*x, *y);
+            *max = wc_core::geom::Point::new(x + w, y + h);
+        }
+        _ => {}
+    }
+}
+
+/// A picture's fields (`v`, as [`shape_fields`] lists them) with the other side scaled to
+/// match when its Width (field 2) or Height (field 3) is set to `to`, keeping its proportions.
+/// A side of no size has no proportions to keep.
+fn keep_proportions(v: &mut [f64], field: usize, to: f64) {
+    let [_, _, w, h] = v else {
+        return;
+    };
+    if !(*w > 0.0 && *h > 0.0) {
+        return;
+    }
+    match field {
+        2 => *h *= to / *w,
+        3 => *w *= to / *h,
         _ => {}
     }
 }
@@ -1688,20 +1729,12 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                         ui.label("Drawing");
                         ui.label(kind);
                         ui.end_row();
-                        if let Shape::Picture { min, max, file } = &g {
+                        if let Shape::Picture { file, .. } = &g {
                             ui.label("File");
                             ui.label(file);
                             ui.end_row();
-                            ui.label("Size");
-                            ui.label(format!(
-                                "{:.1} × {:.1} mm at {:.1}, {:.1}",
-                                (max.x - min.x).abs(),
-                                (max.y - min.y).abs(),
-                                min.x.min(max.x),
-                                min.y.min(max.y)
-                            ));
-                            ui.end_row();
-                        } else if let Shape::Text { at, .. } = &g {
+                        }
+                        if let Shape::Text { at, .. } = &g {
                             ui.label("Text");
                             let r = ui.text_edit_singleline(&mut ps.text);
                             ui.end_row();
@@ -1724,7 +1757,11 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                             ui.label("Position");
                             ui.label(format!("{:.1}, {:.1} mm", at.x, at.y));
                             ui.end_row();
-                        } else if matches!(g, Shape::Circle { .. } | Shape::Arc { .. } | Shape::Polyline { .. }) {
+                        } else if matches!(
+                            g,
+                            Shape::Circle { .. } | Shape::Arc { .. } | Shape::Polyline { .. } | Shape::Picture { .. }
+                        ) {
+                            let picture = matches!(g, Shape::Picture { .. });
                             if let Some(c) = shape_rows(ui, ps, &g, (page_idx, i, shown)) {
                                 // Each field is set on its own (one undo step each): a field
                                 // refused (no radius, an arc of no angle) keeps its reason and
@@ -1734,6 +1771,9 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                 let mut refused = Vec::new();
                                 for (k, v) in c.changes {
                                     let mut values = shape_fields(&cur);
+                                    if picture && !ps.picture_free {
+                                        keep_proportions(&mut values, k, v);
+                                    }
                                     if let Some(f) = values.get_mut(k) {
                                         *f = v;
                                     }
@@ -1771,6 +1811,14 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                     }
                                 }
                                 ps.shape_error = (!why.is_empty()).then(|| why.join(" "));
+                            }
+                            if picture {
+                                ui.label("");
+                                let mut keep = !ps.picture_free;
+                                ui.checkbox(&mut keep, "Keep proportions")
+                                    .on_hover_text("Width and Height change together, as dragging the corner does.");
+                                ps.picture_free = !keep;
+                                ui.end_row();
                             }
                             if let Some(err) = &ps.shape_error {
                                 ui.label("");
@@ -4174,6 +4222,109 @@ mod tests {
             }
         }
         Err("no radius field reached by tabbing")
+    }
+
+    fn picture(x: f64, y: f64, w: f64, h: f64) -> Shape {
+        Shape::Picture {
+            min: wc_core::geom::Point::new(x, y),
+            max: wc_core::geom::Point::new(x + w, y + h),
+            file: "logo.png".into(),
+        }
+    }
+
+    /// The tabs from nothing focused to a picture's Width field (#2144).
+    fn tabs_to_picture_width() -> Result<usize, &'static str> {
+        for n in 1..30 {
+            let mut p = ShapePanel::new(&[picture(40.0, 40.0, 30.0, 20.0)]);
+            p.ps.picture_free = true;
+            p.tab(n);
+            p.typed("33");
+            p.key(egui::Key::Enter);
+            if p.drawing(0) == picture(40.0, 40.0, 33.0, 20.0) {
+                return Ok(n);
+            }
+        }
+        Err("no width field reached by tabbing")
+    }
+
+    /// A picture's Width, Height, X and Y are typed in the panel (#2144): proportions kept by
+    /// default, set on their own with "Keep proportions" off, one undo step each, never a side
+    /// under 1 mm, and nothing on a page someone else holds.
+    #[test]
+    fn a_pictures_size_and_position_are_typed_in_the_panel() -> Result<(), Box<dyn std::error::Error>> {
+        let n = tabs_to_picture_width()?;
+        let mut p = ShapePanel::new(&[picture(40.0, 40.0, 30.0, 20.0)]);
+        assert!(!p.ps.picture_free, "Keep proportions is on by default");
+        let mark = p.o.undo_mark();
+        // Width with proportions kept: the height follows.
+        p.tab(n);
+        p.typed("60");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.drawing(0), picture(40.0, 40.0, 60.0, 40.0));
+        assert_eq!(p.o.undo_mark(), mark + 1, "one undo step");
+
+        // Height on its own with Keep proportions off.
+        p.ps.picture_free = true;
+        p.key(egui::Key::Escape);
+        p.frame(Vec::new());
+        p.tab(n + 1);
+        p.typed("50");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.drawing(0), picture(40.0, 40.0, 60.0, 50.0));
+        assert_eq!(p.o.undo_mark(), mark + 2);
+
+        // X moves it, keeping its size.
+        p.key(egui::Key::Escape);
+        p.frame(Vec::new());
+        p.tab(n - 2);
+        p.typed("10");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.drawing(0), picture(10.0, 40.0, 60.0, 50.0));
+
+        // A side under 1 mm is refused with its reason.
+        p.key(egui::Key::Escape);
+        p.frame(Vec::new());
+        p.tab(n);
+        p.typed("0.5");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.drawing(0), picture(10.0, 40.0, 60.0, 50.0));
+        assert_eq!(
+            p.ps.shape_error.as_deref(),
+            Some("A picture side must be 1 mm or more.")
+        );
+
+        // Undo takes back one change at a time.
+        assert!(p.o.undo());
+        assert_eq!(p.drawing(0), picture(40.0, 40.0, 60.0, 50.0));
+        assert!(p.o.undo());
+        assert_eq!(p.drawing(0), picture(40.0, 40.0, 60.0, 40.0));
+        assert!(p.o.undo());
+        assert_eq!(p.drawing(0), picture(40.0, 40.0, 30.0, 20.0));
+
+        // On a page someone else holds nothing is changed.
+        let mut p = ShapePanel::new(&[picture(40.0, 40.0, 30.0, 20.0)]);
+        let page = p.o.project.pages[0].id.clone();
+        p.ed.held_by.insert(page, "Ola".into());
+        let (before, mark) = (p.o.project.clone(), p.o.undo_mark());
+        p.tab(n);
+        p.typed("60");
+        p.key(egui::Key::Enter);
+        assert_eq!(p.o.project, before, "nothing was changed");
+        assert_eq!(p.o.undo_mark(), mark, "no undo step");
+        Ok(())
+    }
+
+    #[test]
+    fn keep_proportions_scales_the_other_side() {
+        let mut v = vec![0.0, 0.0, 30.0, 20.0];
+        keep_proportions(&mut v, 2, 15.0);
+        assert_eq!(v, vec![0.0, 0.0, 30.0, 10.0], "the height follows a width change");
+        let mut v = vec![0.0, 0.0, 30.0, 20.0];
+        keep_proportions(&mut v, 3, 40.0);
+        assert_eq!(v, vec![0.0, 0.0, 60.0, 20.0], "the width follows a height change");
+        let mut v = vec![0.0, 0.0, 0.0, 20.0];
+        keep_proportions(&mut v, 2, 5.0);
+        assert_eq!(v, vec![0.0, 0.0, 0.0, 20.0], "no proportions to keep");
     }
 
     #[test]
