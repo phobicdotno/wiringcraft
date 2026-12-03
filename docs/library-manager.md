@@ -12,8 +12,8 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has five: **Library sources**, **Symbols**,
-**Manufacturer parts**, **Macros** and **Wire terminations**. Title blocks, cable types,
+The window has a tab per kind of item. Today it has six: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros**, **Wire terminations** and **Cable types**. Title blocks,
 terminal types and the classification tree follow as their own tabs (issue #2035).
 
 ## Library sources
@@ -169,5 +169,31 @@ use it. Pick a row to work on it; letter case and spaces around a name do not co
 
 Each change is one undo step of the project.
 
+## Cable types
+
+A cable type is a manufacturer part whose `Kind` property is `Cable` (see
+[cables.md](cables.md)). The tab lists the cable types of the project's own copies and of each
+library source, grouped by maker, with their core count and cross-section; the search box
+works as on the parts tab. The same parts show on the **Manufacturer parts** tab too.
+
+Pick a cable type, or press **New cable type**, to fill the form:
+
+- **Maker**, **Order number** and **Description**, as for any part. The id is made from the
+  maker and order number.
+- **Core cross-section**, such as `1.5 mm²` or `18 AWG`. A size that is not above 0 is refused.
+- **Outer diameter**, such as `8.4 mm`: what a wire duct's fill counts for a cable of this
+  type. A size that is not above 0 and up to 200 mm is refused.
+- **Cores**, one a line: the core's name (a number or a colour code, as a wire's **Core** field
+  names it), then optionally a space and its colour: `1 BN`, `2 BU`, `PE GNYE`. Two cores with
+  the same name (ignoring letter case), or a comma in a name or colour, are refused.
+
+The values are kept as the part's properties `Kind = Cable`, `Cores` (the count), `Core colours`
+(`1 BN, 2 BU, PE GNYE`; left out when the cores are just numbered without colours),
+`Core cross-section` and `Outer diameter`: the names `import swe-library` writes, so an imported
+cable type opens here as it is. **Save changes** keeps the part's symbol and every other
+property. **Create**, **Save changes** and **Delete** change the project's own copies only, as on
+the parts tab (Delete is refused while a device uses the part); a library source's cable type
+is changed in its library.
+
 In a shared session the window shows everything but changes nothing (sources, symbols,
-parts and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.
+parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

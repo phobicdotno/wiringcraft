@@ -3616,7 +3616,7 @@ impl Open {
 
     /// The project's own copy of part `id` (the version its lock pins), with the pin; an error
     /// when the project has no copy of it.
-    fn part_copy(&self, id: &str) -> Result<(Part, wc_core::LockEntry), String> {
+    pub(crate) fn part_copy(&self, id: &str) -> Result<(Part, wc_core::LockEntry), String> {
         let pin = self
             .project
             .lock

@@ -6,6 +6,7 @@
 pub mod autowire;
 pub mod base;
 pub mod box_edit;
+pub mod cable_type;
 pub mod check_rule;
 pub mod connectivity;
 pub mod error;

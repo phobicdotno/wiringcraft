@@ -26,8 +26,10 @@ wiringcraft-cli device -W1 --part demo.olflex-4g1-5 --description "Pump motor fe
 ```
 
 A cable part is a normal library part (`parts/<id>.json`): manufacturer, order number,
-description and free properties. WiringCraft does not read the cores from the part, so the core
-names on the wires are up to you.
+description and free properties. The Library manager's **Cable types** tab makes and edits
+cable parts with their cores, core cross-section and outer diameter (see
+[library-manager.md](library-manager.md#cable-types)). WiringCraft does not yet use the cores of
+the part on the wires, so the core names on the wires are up to you.
 
 A cable part (or the cable device itself) with an `Outer diameter` property, such as `9.6 mm`,
 fills a wire duct by that diameter instead of by its cores: see
