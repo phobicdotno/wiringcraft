@@ -1107,10 +1107,92 @@ fn image_corners(e: &Entity) -> Option<Vec<(f64, f64)>> {
 /// stopped.
 const MASK_COVER_WORK: usize = 10_000_000;
 
-/// Whether a mask covers the insertion point of a symbol placed before it in the file
-/// (#2085). A placed symbol is drawn over all graphics on the canvas and in the exports, so
-/// such a mask, which hides the symbol in the source drawing, ends up below it: the import says
-/// so. The insertion point stands for the symbol, whose drawing is not known here. The mask is
+/// How many entities [`symbol_extent`] may draw over a whole import to find the extents of the
+/// placed symbols' blocks. Each block is drawn once; once this runs out, a symbol whose block
+/// was not measured yet stands for its insertion point alone.
+const SYMBOL_EXTENT_WORK: usize = 1_000_000;
+
+/// Where a placed symbol lies, in the file's coordinates: the four corners of its block's
+/// extent placed as the INSERT copy at `at` places it (scale, turn, mirror and base point), or
+/// the insertion point alone when the block is not in the file, draws nothing, or was not
+/// measured within [`SYMBOL_EXTENT_WORK`] (#2134). `extents` remembers each block's extent in
+/// its own coordinates; `budget` is the entities left to draw for them.
+fn symbol_extent(
+    d: &Drawing,
+    e: &Entity,
+    at: (f64, f64),
+    extents: &mut BTreeMap<String, Option<Extent>>,
+    budget: &mut usize,
+) -> Vec<(f64, f64)> {
+    let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
+        return vec![at];
+    };
+    let extent = *extents.entry(name.clone()).or_insert_with(|| {
+        if *budget == 0 {
+            return None;
+        }
+        let (drawn, points) = draw(d, inner, &mut BTreeMap::new(), budget);
+        // Drawn with y down: turned back to the file's y up.
+        let corners = drawn
+            .iter()
+            .flat_map(|(_, s)| {
+                let (a, b) = s.bounds();
+                [a, b]
+            })
+            .chain(points.iter().map(|(_, p)| *p))
+            .map(|p| (p.x, -p.y));
+        let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+        for (x, y) in corners {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+        }
+        [lo.0, lo.1, hi.0, hi.1]
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some((lo, hi))
+    });
+    let Some((lo, hi)) = extent else {
+        return vec![at];
+    };
+    let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
+    let xf = base.then(&Xf::insert(at, e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50)));
+    let corners: Vec<(f64, f64)> = [(lo.0, lo.1), (hi.0, lo.1), (hi.0, hi.1), (lo.0, hi.1)]
+        .iter()
+        .map(|&(x, y)| xf.apply(x, y))
+        .collect();
+    if corners.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+        corners
+    } else {
+        vec![at]
+    }
+}
+
+/// A box in a block's own coordinates: (lowest x and y, highest x and y).
+type Extent = ((f64, f64), (f64, f64));
+
+/// Whether two outlines overlap: a corner of one inside the other, or an edge of one crossing
+/// an edge of the other.
+fn outlines_overlap(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+    a.iter().any(|&p| inside(p, b))
+        || b.iter().any(|&p| inside(p, a))
+        || loop_edges(a).any(|(p, q)| loop_edges(b).any(|(c, d)| crosses(p, q, c, d)))
+}
+
+/// The box around some points: (lowest x and y, highest x and y).
+fn box_of(points: &[(f64, f64)]) -> ((f64, f64), (f64, f64)) {
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for &(x, y) in points {
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    (lo, hi)
+}
+
+/// Whether a mask covers a symbol placed before it in the file (#2085). A placed symbol is
+/// drawn over all graphics on the canvas and in the exports, so such a mask, which hides the
+/// symbol in the source drawing, ends up below it: the import says so. Each symbol in `placed`
+/// is where it lies ([`symbol_extent`]): its block's extent, so a mask over part of its drawing
+/// away from the insertion point counts (#2134), or its insertion point alone. The mask is
 /// a WIPEOUT, or an INSERT or DIMENSION of a block holding one (#2107), each WIPEOUT placed as
 /// the block reference draws it (see [`mask_outlines`]). An outline is mirrored as it is drawn
 /// when the WIPEOUT's extrusion points down (code 230 = -1). `work` is the steps left (see
@@ -1119,7 +1201,7 @@ const MASK_COVER_WORK: usize = 10_000_000;
 fn covers_a_placed_symbol(
     d: &Drawing,
     e: &Entity,
-    placed: &[(f64, f64)],
+    placed: &[Vec<(f64, f64)>],
     work: &mut usize,
     masks: &mut BTreeMap<(String, usize), bool>,
 ) -> Option<bool> {
@@ -1128,18 +1210,23 @@ fn covers_a_placed_symbol(
     }
     // Each outline is tested as it is placed, so a huge array keeps no more than one.
     let mut covers = |outline: &[(f64, f64)], work: &mut usize| -> Option<bool> {
-        let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
-        for &(x, y) in outline {
-            lo = (lo.0.min(x), lo.1.min(y));
-            hi = (hi.0.max(x), hi.1.max(y));
-        }
-        for &(x, y) in placed {
+        let (lo, hi) = box_of(outline);
+        for symbol in placed {
             *work = work.checked_sub(1)?;
-            if !((lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y)) {
+            let (slo, shi) = box_of(symbol);
+            if slo.0 > hi.0 || shi.0 < lo.0 || slo.1 > hi.1 || shi.1 < lo.1 {
                 continue;
             }
-            *work = work.checked_sub(outline.len())?;
-            if inside((x, y), outline) {
+            if let [point] = symbol.as_slice() {
+                *work = work.checked_sub(outline.len())?;
+                if inside(*point, outline) {
+                    return Some(true);
+                }
+                continue;
+            }
+            // Corners in each other, and each edge pair.
+            *work = work.checked_sub(3 * symbol.len() * outline.len())?;
+            if outlines_overlap(symbol, outline) {
                 return Some(true);
             }
         }
@@ -2883,10 +2970,12 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     // Placed symbols take from the same budget as the drawn entities.
     let mut budget = MAX_DRAWN;
-    // Where the symbols placed so far stand, in the file's coordinates, and where in `plain` the
-    // WIPEOUTs drawn after them that cover one are (#2085): see [`covers_a_placed_symbol`].
-    // Their masks are drawn over the symbols (#2101).
-    let mut placed: Vec<(f64, f64)> = Vec::new();
+    // Where the symbols placed so far lie, in the file's coordinates ([`symbol_extent`]), and
+    // where in `plain` the WIPEOUTs drawn after them that cover one are (#2085): see
+    // [`covers_a_placed_symbol`]. Their masks are drawn over the symbols (#2101).
+    let mut placed: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut extents = BTreeMap::new();
+    let mut extent_work = SYMBOL_EXTENT_WORK;
     let mut masks_over: Vec<usize> = Vec::new();
     // Every mask checked (a WIPEOUT, or a block reference drawing one: #2107), with how many
     // symbols were placed before it, and the last one past the check's limit: what goes over
@@ -2981,7 +3070,7 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
                         }
                     }
                     let (x, y) = cells.at(cell, (ix, iy));
-                    placed.push((x, y));
+                    placed.push(symbol_extent(d, e, (x, y), &mut extents, &mut extent_work));
                     out.symbols.push(PlacedSymbol {
                         id: String::new(),
                         symbol: (*id).clone(),
@@ -3822,6 +3911,65 @@ mod tests {
         Ok(())
     }
 
+    /// A mask is checked against where a symbol's block draws, not only its insertion point
+    /// (#2134): a WIPEOUT over part of symbol A away from its insertion point hides A, and a
+    /// symbol B placed after an over-mask that it overlaps only by its drawing (turned or not)
+    /// keeps the mask under the symbols, with the warning. A symbol whose block is not in the
+    /// file still stands for its insertion point.
+    #[test]
+    fn a_mask_is_checked_against_a_symbol_s_drawing() -> Result<()> {
+        let known: BTreeSet<String> = ["wc.coil".to_string()].into();
+        // The symbol's block draws a line 50 long to the right of its insertion point.
+        let block = "0\nBLOCK\n2\nWC.COIL\n10\n0\n20\n0\n0\nLINE\n10\n0\n20\n0\n11\n50\n21\n0\n0\nENDBLK\n";
+        let a = "0\nINSERT\n2\nWC.COIL\n10\n20\n20\n25\n";
+        // A 30 x 15 mask from (50, 20) to (80, 35): over A's line from (20, 25) to (70, 25),
+        // not over its insertion point.
+        let part = "0\nWIPEOUT\n10\n50\n20\n20\n11\n30\n21\n0\n12\n0\n22\n15\n13\n1\n23\n1\n\
+            71\n1\n91\n2\n14\n-0.5\n24\n-0.5\n14\n0.5\n24\n0.5\n";
+        // The same mask from (10, 20) to (40, 35): over A's insertion point.
+        let over = part.replacen("10\n50\n", "10\n10\n", 1);
+        let said = |p: &ImportedPage| p.warnings.iter().filter(|w| w.contains("WIPEOUT")).count();
+        let masks = |p: &ImportedPage| {
+            p.graphics
+                .iter()
+                .filter_map(|g| match g {
+                    Shape::Mask { over, .. } => Some(*over),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let p = page(&dxf(&format!("{a}{part}"), block), 1.0, &known)?;
+        assert_eq!(masks(&p), [true], "the mask over A's drawing hides A: {p:?}");
+        assert_eq!(said(&p), 0, "{:?}", p.warnings);
+        // Without the block in the file, only the insertion point is known.
+        let p = page(&dxf(&format!("{a}{part}"), ""), 1.0, &known)?;
+        assert_eq!(masks(&p), [false], "{p:?}");
+        // Mirrored, A's line runs to the left, away from the mask.
+        let mirrored = a.replacen("20\n25\n", "20\n25\n41\n-1\n", 1);
+        let p = page(&dxf(&format!("{mirrored}{part}"), block), 1.0, &known)?;
+        assert_eq!(masks(&p), [false], "{p:?}");
+
+        // B at (0, 30): its line from (0, 30) to (50, 30) runs under the mask over A, its
+        // insertion point does not.
+        let b = "0\nINSERT\n2\nWC.COIL\n10\n0\n20\n30\n";
+        // B at (25, 0) turned a quarter: its line runs up from (25, 0) to (25, 50).
+        let b_turned = "0\nINSERT\n2\nWC.COIL\n10\n25\n20\n0\n50\n90\n";
+        // B at (0, 100): nowhere near the mask.
+        let b_away = "0\nINSERT\n2\nWC.COIL\n10\n0\n20\n100\n";
+        for (name, b, want, warned) in [
+            ("under by its drawing", b, [false], 1),
+            ("turned", b_turned, [false], 1),
+            ("away", b_away, [true], 0),
+        ] {
+            let p = page(&dxf(&format!("{a}{over}{b}"), block), 1.0, &known)?;
+            assert_eq!(p.symbols.len(), 2, "{name}: {p:?}");
+            assert_eq!(masks(&p), want, "{name}: {p:?}");
+            assert_eq!(said(&p), warned, "{name}: {:?}", p.warnings);
+        }
+        Ok(())
+    }
+
     /// The cover check stops once its work runs out, instead of testing every symbol against
     /// every edge of every mask (#2085).
     #[test]
@@ -3835,19 +3983,19 @@ mod tests {
         // Four steps to place the outline's points, one for the symbol and four for the edges.
         let mut work = 8;
         assert_eq!(
-            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
+            covers_a_placed_symbol(&d, e, &[vec![(20.0, 25.0)]], &mut work, &mut BTreeMap::new()),
             None,
             "9 steps, 8 left"
         );
         // A check that takes exactly the steps left is complete.
         let mut work = 9;
         assert_eq!(
-            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
+            covers_a_placed_symbol(&d, e, &[vec![(20.0, 25.0)]], &mut work, &mut BTreeMap::new()),
             Some(true)
         );
         assert_eq!(work, 0);
         // Symbols outside the mask's box cost a step each, too (#2100 review).
-        let far = vec![(500.0, 500.0); 10];
+        let far = vec![vec![(500.0, 500.0)]; 10];
         let mut work = 14;
         assert_eq!(
             covers_a_placed_symbol(&d, e, &far, &mut work, &mut BTreeMap::new()),
@@ -3933,7 +4081,7 @@ mod tests {
         };
         let mut work = 1_000;
         assert_eq!(
-            covers_a_placed_symbol(&d, e, &[(20.0, 25.0)], &mut work, &mut BTreeMap::new()),
+            covers_a_placed_symbol(&d, e, &[vec![(20.0, 25.0)]], &mut work, &mut BTreeMap::new()),
             None
         );
         Ok(())
@@ -4011,7 +4159,7 @@ mod tests {
             };
             let mut work = MASK_COVER_WORK;
             assert_eq!(
-                covers_a_placed_symbol(&d, e, &[at], &mut work, &mut BTreeMap::new()),
+                covers_a_placed_symbol(&d, e, &[vec![at]], &mut work, &mut BTreeMap::new()),
                 Some(covered),
                 "{name}"
             );
