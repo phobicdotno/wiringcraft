@@ -12,9 +12,9 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has six: **Library sources**, **Symbols**,
-**Manufacturer parts**, **Macros**, **Wire terminations** and **Cable types**. Title blocks,
-terminal types and the classification tree follow as their own tabs (issue #2035).
+The window has a tab per kind of item. Today it has eight: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros**, **Wire terminations**, **Cable types**, **Terminal types**
+and **Classification**. Title blocks follow as their own tab (issue #2035).
 
 ## Library sources
 
@@ -194,6 +194,55 @@ cable type opens here as it is. **Save changes** keeps the part's symbol and eve
 property. **Create**, **Save changes** and **Delete** change the project's own copies only, as on
 the parts tab (Delete is refused while a device uses the part); a library source's cable type
 is changed in its library.
+
+## Terminal types
+
+The project's terminal types: the kinds of terminal block (`feed-through 2.5 mm²`, `PE`,
+`fuse`, `disconnect`) that a terminal's **Terminal type** row in the Properties panel offers on
+its **▾** button, so the same text is picked each time instead of typed. The list is kept in
+`project.toml` (`terminal_types`) and saved with the project.
+
+A terminal keeps its type as text, in its device's `Terminal type` property (beside `Level`
+for a multi-level terminal, see [terminal-strips.md](terminal-strips.md)), so one the list does
+not have still works: type it in the device properties, where it can also be cleared. The row
+shows for a terminal (a placed symbol with the terminal role) while the list has any type. The
+tab lists the project's types in their order, then those only terminals have, marked **not
+listed**. Each row says how many terminals have it. Pick a row to work on it; letter case and
+spaces around a name do not count.
+
+- **Add to list** adds the name typed at the end of the list. A name already listed is refused.
+- **Rename** gives the picked type the name typed, in the list and on every terminal that has
+  it. A name another listed type has is refused.
+- **Remove from list** takes the picked type off the list. The terminals that have it keep it.
+
+Each change is one undo step of the project.
+
+## Classification
+
+The project's category tree, to file symbols and parts under. A category is a path of names
+joined by `/`: `Motors/AC motors` is **AC motors** one level below **Motors**. The list is kept
+in `project.toml` (`classification`) and saved with the project.
+
+A symbol keeps its category as text (Set category on the Symbols tab), and a part as its
+`Category` property, else its symbol's (as the Manufacturer parts tab groups them), so a
+category the list does not have still works. The tab shows the tree in name order: the listed
+categories, the ones the project's symbols and parts (those it takes, not those an earlier
+source hides) are filed under, marked **not listed**, and every level above them. Each row says
+how many symbols and parts are filed right under it; its tooltip is the whole path. Pick a row
+to work on it; letter case and spaces around a level do not count.
+
+- **Add to list** adds the path typed. A path already listed is refused.
+- **Rename** gives the picked category the path typed: in the list, together with every listed
+  category below it (`Motors/AC motors` follows `Motors` renamed to `Drives` as
+  `Drives/AC motors`), and on the **project's own** symbol and part copies filed under it or
+  below it. A library source's symbols and parts keep theirs: change them in their library. A
+  path another listed category has is refused. Typing a path with a `/` moves the category
+  below another one.
+- **Remove from list** takes the picked category off the list. The categories below it, and
+  the symbols and parts filed under it, keep theirs.
+
+Each change is one undo step of the project, a rename with every copy it changed. As for Set
+category, a copy's new category reaches its file with the project's next save.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

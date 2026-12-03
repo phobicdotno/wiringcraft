@@ -3544,6 +3544,83 @@ impl Open {
         self.replace_symbol_copy(id, old, new, pin)
     }
 
+    /// Rename category `old` to `new` (Library manager's Classification tab), as one undo step:
+    /// in the project's classification list and on every own symbol copy and own part copy
+    /// (its `Category` property) filed under it or a category below it. Library sources' items
+    /// keep theirs. Returns how many symbol and part copies changed. Refused, changing nothing,
+    /// when one of the project's copies cannot be read.
+    pub fn rename_category(&mut self, old: &str, new: &str) -> Result<(usize, usize), String> {
+        let mut classification = self.project.clone();
+        wc_core::classification::rename(&mut classification, old, new)?;
+        let mut symbols = Vec::new();
+        for id in self.project.lock.symbols.keys() {
+            let (copy, pin) = self
+                .symbol_copy(id)
+                .map_err(|e| format!("the project's copy of symbol {id} could not be read: {e}"))?;
+            if let Some(c) = wc_core::classification::renamed(&copy.category, old, new)
+                && c != copy.category
+            {
+                let mut n = copy.clone();
+                n.category = c;
+                symbols.push((id.clone(), copy, n, pin));
+            }
+        }
+        let mut parts = Vec::new();
+        for id in self.project.lock.parts.keys() {
+            let (copy, pin) = self
+                .part_copy(id)
+                .map_err(|e| format!("the project's copy of part {id} could not be read: {e}"))?;
+            let Some((k, v)) = copy.properties.iter().find(|(k, _)| k.eq_ignore_ascii_case("category")) else {
+                continue;
+            };
+            if let Some(c) = wc_core::classification::renamed(v, old, new)
+                && &c != v
+            {
+                let mut n = copy.clone();
+                n.properties.insert(k.clone(), c);
+                parts.push((id.clone(), copy, n, pin));
+            }
+        }
+        let listed = classification.meta.classification;
+        if listed == self.project.meta.classification && symbols.is_empty() && parts.is_empty() {
+            return Ok((0, 0));
+        }
+        let counts = (symbols.len(), parts.len());
+        self.checkpoint();
+        self.project.meta.classification = listed;
+        for (id, old, new, pin) in symbols {
+            self.mark_symbol_file_stale(&id);
+            self.symbol_versions.insert(old.hash(), old);
+            self.symbol_versions.insert(new.hash(), new.clone());
+            self.project.lock.symbols.insert(
+                id.clone(),
+                wc_core::LockEntry {
+                    source: pin.source,
+                    hash: new.hash(),
+                },
+            );
+            self.symbols.insert(id, new);
+        }
+        for (id, old, new, pin) in parts {
+            self.pending_part_files.insert(id.clone());
+            self.part_versions.insert(old.hash(), old);
+            self.part_versions.insert(new.hash(), new.clone());
+            self.project.lock.parts.insert(
+                id,
+                wc_core::LockEntry {
+                    source: pin.source,
+                    hash: new.hash(),
+                },
+            );
+        }
+        if counts.1 > 0 {
+            self.refresh_library();
+        } else if counts.0 > 0 {
+            self.relist_symbols();
+        }
+        Ok(counts)
+    }
+
     /// Delete the project's own copy of symbol `id` (Library manager), as one undo step.
     /// Refused while a page places it, naming those pages.
     pub fn delete_symbol_copy(&mut self, id: &str) -> Result<(), String> {

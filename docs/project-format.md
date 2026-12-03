@@ -66,6 +66,8 @@ location = "/home/user/wiringcraft/library"
 | `[[rack]]` | PLC racks and the cards in their slots (`[[rack.card]]`) | `rack` |
 | `[[network]]` | fieldbus networks: their devices, addresses and cables ([docs](networks.md)) | |
 | `terminations` | wire termination types, the end treatments a wire end's field offers ([docs](library-manager.md#wire-terminations)) | |
+| `terminal_types` | terminal types, the kinds of terminal block a terminal's Terminal type row offers ([docs](library-manager.md#terminal-types)) | |
+| `classification` | the category tree symbols and parts are filed under, each a path such as `Motors/AC motors` ([docs](library-manager.md#classification)) | |
 
 Examples from a scratch project:
 

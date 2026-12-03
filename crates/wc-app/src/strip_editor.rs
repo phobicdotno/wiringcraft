@@ -132,6 +132,7 @@ impl StripEditor {
         });
         let rail = strips.get(&strip).cloned().unwrap_or_default();
         let levels = rail_levels(open, &strip, &rail);
+        let types = rail_types(open, &strip, &rail);
         self.ticked.retain(|t| rail.iter().any(|(n, _)| n == t));
         ui.weak("Drag a terminal by its handle, or use the arrows, to change the order on the rail. Tick terminals to jumper them.");
         ui.separator();
@@ -140,9 +141,9 @@ impl StripEditor {
         egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
             egui::Grid::new("strip editor terminals")
                 .striped(true)
-                .num_columns(7)
+                .num_columns(8)
                 .show(ui, |ui| {
-                    for title in ["", "", "Terminal", "Level", "Jumpered with", "", ""] {
+                    for title in ["", "", "Terminal", "Level", "Type", "Jumpered with", "", ""] {
                         ui.label(RichText::new(title).strong());
                     }
                     ui.end_row();
@@ -181,6 +182,7 @@ impl StripEditor {
                         if let Some(level) = level_picker(ui, open, &strip, number, levels.get(number).copied()) {
                             action = Some(Change::Level(number.clone(), level));
                         }
+                        ui.label(types.get(number).map(String::as_str).unwrap_or_default());
                         let with = jumpered_with(open, &strip, number);
                         ui.horizontal(|ui| {
                             ui.label(&with);
@@ -420,6 +422,30 @@ pub(crate) fn rail_levels(
     drawn.sort_by(|a, b| (wc_report::natural_key(a), a).cmp(&(wc_report::natural_key(b), b)));
     drawn.dedup();
     wc_report::strip_levels(&open.project, &strip.to_string(), drawn)
+}
+
+/// The type of each terminal on `rail` as the terminal plan's Type column shows it
+/// ([`wc_report::terminal_type`]): its device's Terminal type property, or that of the tag it is
+/// drawn with (a terminal tagged with only its strip). Terminals without one, and spares (not
+/// drawn, as in the plan), are left out.
+pub(crate) fn rail_types(
+    open: &Open,
+    strip: &DeviceTag,
+    rail: &[(String, bool)],
+) -> std::collections::BTreeMap<String, String> {
+    let numbers = wc_core::project::terminal_numbers(&open.project, |id| open.symbols.get(id).map(|s| s.role));
+    let own = |number: &str| {
+        numbers
+            .iter()
+            .filter(|(_, (s, n))| s == strip && n == number)
+            .find_map(|((page, item), _)| open.project.page(page)?.symbol(item)?.tag.as_ref())
+    };
+    let name = strip.to_string();
+    rail.iter()
+        .filter(|(_, spare)| !spare)
+        .map(|(n, _)| (n.clone(), wc_report::terminal_type(&open.project, &name, n, own(n))))
+        .filter(|(_, t)| !t.is_empty())
+        .collect()
 }
 
 /// The device tag of terminal `number` of `strip` (`-X1.3`).
@@ -679,6 +705,34 @@ mod tests {
         Ok(())
     }
 
+    /// Each terminal's type shows as the terminal plan's Type column has it: its own device's,
+    /// or, for a terminal tagged with only its strip, that tag's (#2160).
+    #[test]
+    fn the_editor_shows_each_terminal_s_type() -> Result<(), Box<dyn std::error::Error>> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let x1 = DeviceTag::parse("-X1")?;
+        for (k, tag) in ["-X1.1", "-X1.2", "-X1"].into_iter().enumerate() {
+            let id = o.place(
+                1,
+                "wc.terminal",
+                wc_core::geom::Point::new(20.0 + 20.0 * k as f64, 20.0),
+            )?;
+            let s = o.project.pages[1]
+                .symbols
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or("not placed")?;
+            s.tag = Some(DeviceTag::parse(tag)?);
+        }
+        o.set_device_property(&DeviceTag::parse("-X1.2")?, wc_report::TERMINAL_TYPE_PROPERTY, "PE");
+        o.set_device_property(&x1, wc_report::TERMINAL_TYPE_PROPERTY, "fuse");
+        let rail = o.strip_terminals().remove(&x1).unwrap_or_default();
+        let types = rail_types(&o, &x1, &rail);
+        let types: Vec<(&str, &str)> = types.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect();
+        assert_eq!(types, [("2", "PE"), ("3", "fuse")]);
+        Ok(())
+    }
+
     #[test]
     fn the_editor_shows_inferred_levels_and_starts_another_strip() -> Result<(), Box<dyn std::error::Error>> {
         let (_tmp, mut o) = crate::state::tests::project();
@@ -697,6 +751,7 @@ mod tests {
             s.tag = Some(DeviceTag::parse(tag)?);
         }
         set_level(&mut o, &x1, "2", "2")?;
+        o.set_device_property(&DeviceTag::parse("-X1.2")?, wc_report::TERMINAL_TYPE_PROPERTY, "PE");
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         let mut ed = StripEditor::for_project(&o);
@@ -719,6 +774,9 @@ mod tests {
         let shown = texts(&mut ed, &mut o);
         assert!(shown.iter().any(|t| t == "1 (inferred)"), "{shown:?}");
         assert!(shown.iter().any(|t| t == "2"), "{shown:?}");
+        // The Type column shows the terminal's type (#2161 review).
+        assert!(shown.iter().any(|t| t == "Type"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "PE"), "{shown:?}");
         // Moving it on the rail does not change that.
         o.move_terminal(&x1, "2", 0)?;
         let shown = texts(&mut ed, &mut o);
