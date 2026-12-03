@@ -2527,13 +2527,12 @@ impl LibraryManager {
         let theme = Theme::of(ui.ctx());
         ui.label(RichText::new(TITLE_BLOCKS_NOTE).color(theme.faint));
         let rows = wc_core::title_blocks::rows(&open.project);
-        // A pick that no longer exists (taken back by Undo, say) is dropped.
-        if self
+        // A pick that no longer exists (taken back by Undo, say) is dropped, and said so.
+        if let Some(gone) = self
             .picked_title_block
-            .as_deref()
-            .is_some_and(|p| !rows.iter().any(|r| wc_core::title_blocks::same(p, &r.name)))
+            .take_if(|p| !rows.iter().any(|r| wc_core::title_blocks::same(p, &r.name)))
         {
-            self.picked_title_block = None;
+            self.message = format!("{gone} is no longer saved: pick another title block.");
         }
         if rows.is_empty() {
             ui.label(RichText::new("No saved title blocks yet: save the one in use below.").color(theme.faint));
@@ -3956,11 +3955,42 @@ mod tests {
         assert_eq!(saved.meta.saved_title_blocks, o.project.meta.saved_title_blocks);
         assert_eq!(saved.meta.saved_title_blocks.len(), 1);
 
-        m.shared = true;
-        m.title_block_name = "Shared".into();
+        // Undo taking back the picked one drops the pick with a message when the tab is drawn.
+        m.title_block_name = "Undone".into();
         m.save_title_block(&mut o);
-        assert_eq!(m.message, SHARED_NOTE);
-        assert_eq!(o.project.meta.saved_title_blocks.len(), 1);
+        assert_eq!(m.picked_title_block.as_deref(), Some("Undone"));
+        o.undo();
+        texts(&ctx, &mut m, &mut o);
+        assert_eq!(m.picked_title_block, None);
+        assert_eq!(m.message, "Undone is no longer saved: pick another title block.");
+
+        // In a shared session every action is refused and changes nothing, with a valid pick and
+        // name that would change the project otherwise.
+        let saved = o.project.meta.saved_title_blocks.clone();
+        let name = saved[0].name.clone();
+        o.checkpoint();
+        o.project.meta.template = standard.clone();
+        let template = o.project.meta.template.clone();
+        let steps = o.undo_steps();
+        m.shared = true;
+        type Action = fn(&mut LibraryManager, &mut Open);
+        let actions: [(&str, Action); 5] = [
+            ("save", LibraryManager::save_title_block),
+            ("use", LibraryManager::use_title_block),
+            ("update", LibraryManager::update_title_block),
+            ("rename", LibraryManager::rename_title_block),
+            ("delete", LibraryManager::remove_title_block),
+        ];
+        for (what, act) in actions {
+            m.picked_title_block = Some(name.clone());
+            m.title_block_name = "Shared".into();
+            m.message.clear();
+            act(&mut m, &mut o);
+            assert_eq!(m.message, SHARED_NOTE, "{what}");
+            assert_eq!(o.project.meta.saved_title_blocks, saved, "{what}");
+            assert_eq!(o.project.meta.template, template, "{what}");
+            assert_eq!(o.undo_steps(), steps, "{what}");
+        }
         Ok(())
     }
 
