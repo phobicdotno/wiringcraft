@@ -85,7 +85,11 @@ main window, so a pick there shows in the floating Properties at once.
   open their window only when they have something to show, as their columns do, and every
   floating window closes while an import runs, back when it is done.
 - A value typed in a floating window is entered before a save, close or exit, as one typed in
-  the main window is. The keyboard shortcuts (Ctrl+S and the others) work in the main window.
+  the main window is.
+- The keyboard shortcuts (Ctrl+S, Ctrl+Z, Delete, the tool keys and the others) work in a
+  floating window as in the main one. A text field there keeps its own Ctrl+A, Ctrl+Z, Ctrl+Y
+  and typed letters, as in the main window. Enter and Escape, which end or drop a shape being
+  drawn, work in the main window only.
 
 Everything here is kept in the [preferences](preferences.md#panel-layout).
 

@@ -493,6 +493,9 @@ struct App {
     /// A field in a floating panel's own window had the keyboard last frame: a save, close or
     /// exit waits for its value as for one in the main window (#2153 review).
     float_typing: bool,
+    /// The app's shortcuts pressed in a floating panel's own window, run in the next frame
+    /// (#2156).
+    float_keys: Vec<Action>,
     /// The selection and the comment the Properties panel edits, as of the last frame: a new
     /// pick shows that panel again when it is hidden.
     editing: (Vec<Selection>, Option<String>),
@@ -1490,6 +1493,7 @@ impl App {
             float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
+            float_keys: Vec::new(),
             editing: Default::default(),
         };
         // A file given on the command line is opened as File > Open opens it when picked
@@ -3938,51 +3942,7 @@ impl App {
             return out;
         }
         ctx.input(|i| {
-            // The window turns Ctrl+C, Ctrl+X and Ctrl+V into clipboard events, not key presses.
-            for e in &i.events {
-                match e {
-                    egui::Event::Copy => out.push(Action::Copy),
-                    egui::Event::Cut => out.push(Action::Cut),
-                    egui::Event::Paste(_) => out.push(Action::Paste),
-                    _ => {}
-                }
-            }
-            for (k, a) in [
-                (Key::S, Action::PlaceSymbol),
-                (Key::W, Action::DrawWire),
-                (Key::R, Action::Rotate),
-                (Key::M, Action::Mirror),
-                (Key::T, Action::TextTool),
-                (Key::C, Action::CommentTool),
-                (Key::L, Action::LineTool),
-                (Key::Delete, Action::Delete),
-                // Mac laptop keyboards have no Delete key: their "delete" sends Backspace.
-                (Key::Backspace, Action::Delete),
-                (Key::G, Action::ToggleGrid),
-                (Key::F, Action::ZoomFit),
-                (Key::Plus, Action::ZoomIn),
-                // The unshifted key that has + on it on many keyboards (US: = and +).
-                (Key::Equals, Action::ZoomIn),
-                (Key::Minus, Action::ZoomOut),
-                (Key::PageUp, Action::PrevPage),
-                (Key::PageDown, Action::NextPage),
-                // The View tab's tools and drawing options, on the keys other CAD tools use.
-                (Key::Z, Action::ZoomArea),
-                (Key::P, Action::PanTool),
-                (Key::F3, Action::ToggleObjectSnap),
-                (Key::F7, Action::ToggleGrid),
-                (Key::F8, Action::ToggleOrtho),
-                (Key::F9, Action::ToggleSnap),
-            ] {
-                // + often needs Shift, so the zoom-in keys also count with Shift held.
-                // Shift and nothing else: `shift_only` does not look at the Mac's Ctrl key.
-                let zoom_in = matches!(k, Key::Plus | Key::Equals);
-                let ok =
-                    |m: &Modifiers| m.is_none() || (zoom_in && m.shift && !(m.ctrl || m.alt || m.command || m.mac_cmd));
-                if pressed_with(i, k, ok) {
-                    out.push(a);
-                }
-            }
+            out.extend(plain_shortcuts(i));
             // While the symbol editor is open, Enter and Escape are the editor's (it ends or
             // drops its own half-drawn shape), so the schematic's drawing and tool are left alone.
             if self.symbol_editor.is_some() {
@@ -8229,6 +8189,71 @@ fn ctrl_shortcuts(ctx: &egui::Context, dialog_open: bool, typing: bool) -> Vec<A
     out
 }
 
+/// The app's shortcuts without Ctrl (tools, Delete, zoom, page keys) and the clipboard's Copy,
+/// Cut and Paste, pressed this frame. Only read while no widget has the keyboard.
+fn plain_shortcuts(i: &egui::InputState) -> Vec<Action> {
+    let mut out = Vec::new();
+    // The window turns Ctrl+C, Ctrl+X and Ctrl+V into clipboard events, not key presses.
+    for e in &i.events {
+        match e {
+            egui::Event::Copy => out.push(Action::Copy),
+            egui::Event::Cut => out.push(Action::Cut),
+            egui::Event::Paste(_) => out.push(Action::Paste),
+            _ => {}
+        }
+    }
+    for (k, a) in [
+        (Key::S, Action::PlaceSymbol),
+        (Key::W, Action::DrawWire),
+        (Key::R, Action::Rotate),
+        (Key::M, Action::Mirror),
+        (Key::T, Action::TextTool),
+        (Key::C, Action::CommentTool),
+        (Key::L, Action::LineTool),
+        (Key::Delete, Action::Delete),
+        // Mac laptop keyboards have no Delete key: their "delete" sends Backspace.
+        (Key::Backspace, Action::Delete),
+        (Key::G, Action::ToggleGrid),
+        (Key::F, Action::ZoomFit),
+        (Key::Plus, Action::ZoomIn),
+        // The unshifted key that has + on it on many keyboards (US: = and +).
+        (Key::Equals, Action::ZoomIn),
+        (Key::Minus, Action::ZoomOut),
+        (Key::PageUp, Action::PrevPage),
+        (Key::PageDown, Action::NextPage),
+        // The View tab's tools and drawing options, on the keys other CAD tools use.
+        (Key::Z, Action::ZoomArea),
+        (Key::P, Action::PanTool),
+        (Key::F3, Action::ToggleObjectSnap),
+        (Key::F7, Action::ToggleGrid),
+        (Key::F8, Action::ToggleOrtho),
+        (Key::F9, Action::ToggleSnap),
+    ] {
+        // + often needs Shift, so the zoom-in keys also count with Shift held.
+        // Shift and nothing else: `shift_only` does not look at the Mac's Ctrl key.
+        let zoom_in = matches!(k, Key::Plus | Key::Equals);
+        let ok = |m: &Modifiers| m.is_none() || (zoom_in && m.shift && !(m.ctrl || m.alt || m.command || m.mac_cmd));
+        if pressed_with(i, k, ok) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// The app's shortcuts pressed in a floating panel's own window (#2156). That window has its own
+/// keyboard input, which the main window's [`App::shortcuts`] does not see. As there, a dialog
+/// takes every key, a text field keeps its own Ctrl+A, Ctrl+Z and Ctrl+Y, and the keys without
+/// Ctrl wait while any widget there has the keyboard. Enter and Escape stay the main window's:
+/// they end or drop a shape being drawn on the sheet.
+fn float_window_shortcuts(vctx: &egui::Context, dialog_open: bool) -> Vec<Action> {
+    let mut out = ctrl_shortcuts(vctx, dialog_open, text_field_focused(vctx));
+    if dialog_open || vctx.wants_keyboard_input() {
+        return out;
+    }
+    vctx.input(|i| out.extend(plain_shortcuts(i)));
+    out
+}
+
 /// Whether a text field has the keyboard. `wants_keyboard_input` is not enough: it is true for
 /// any focused widget, such as a button reached with Tab, and that must not take Ctrl+A or undo
 /// from the app. Only a text field keeps an edit state under its id.
@@ -8972,7 +8997,9 @@ impl eframe::App for App {
         // Before the shortcuts: the panel view's arrow presses take the Undo and Redo among them,
         // so they apply in the order they came (#975).
         let panel_keys = self.panel_keys(ctx);
-        let keys = self.shortcuts(ctx);
+        // A floating panel's own window read its keys last frame, after this window's ran.
+        let mut keys = std::mem::take(&mut self.float_keys);
+        keys.extend(self.shortcuts(ctx));
         self.nudge_by_arrows(ctx);
         // While an import runs no key edits the symbol being drawn either: the keys go to the
         // actions, which wait for the import.
@@ -9722,6 +9749,8 @@ impl App {
         let t = theme::Theme::of(ctx);
         let mut closed = Vec::new();
         let mut typing = false;
+        let dialog_open = self.dialog.is_some();
+        let mut keys = Vec::new();
         // A panel with nothing to show (Panels without a panel layout, Comments on a page
         // without any) stays floating but opens no window, as it opens no column.
         let floating: Vec<dock::Pane> = self
@@ -9765,6 +9794,9 @@ impl App {
                 if enter {
                     enter_typed_value(vctx);
                 }
+                // Before the panel is drawn, as the main window reads its keys before its panels.
+                // The embedded window above shares the main window's input, read there already.
+                keys.extend(float_window_shortcuts(vctx, dialog_open));
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::new()
@@ -9805,6 +9837,11 @@ impl App {
             }
         }
         self.float_typing = typing;
+        // They run with the next frame's keys; that frame comes at once.
+        if !keys.is_empty() {
+            self.float_keys.extend(keys);
+            ctx.request_repaint();
+        }
         for pane in closed {
             let side = self.prefs.dock.pane(pane).side;
             self.apply_dock_cmd(dock::DockCmd::MoveTo(pane, side));
@@ -10860,6 +10897,72 @@ mod renderer_tests {
         };
         assert_eq!(press(Modifiers::COMMAND), [Action::Print]);
         assert_eq!(press(Modifiers::COMMAND | Modifiers::SHIFT), [Action::ExportPdf]);
+    }
+
+    /// A floating panel's own window runs the app's shortcuts from its own keyboard input, while
+    /// a text field there keeps its Ctrl+A, Ctrl+Z and Ctrl+Y and its typed letters, and a
+    /// dialog takes every key (#2156).
+    #[test]
+    fn a_floating_windows_keys_run_the_apps_shortcuts() {
+        let ctx = egui::Context::default();
+        let field = egui::Id::new("float-field");
+        let frame = |key: Key, modifiers: Modifiers, focus: bool, dialog_open: bool| {
+            let raw = egui::RawInput {
+                modifiers,
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut got = Vec::new();
+            let _ = ctx.run(raw, |ctx| {
+                got = float_window_shortcuts(ctx, dialog_open);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut text = String::new();
+                    let r = ui.add(egui::TextEdit::singleline(&mut text).id(field));
+                    if focus {
+                        r.request_focus();
+                    } else {
+                        r.surrender_focus();
+                    }
+                });
+            });
+            got
+        };
+        let ctrl = Modifiers::COMMAND;
+        let none = Modifiers::NONE;
+        assert_eq!(frame(Key::S, ctrl, false, false), [Action::Save]);
+        assert_eq!(frame(Key::Z, ctrl, false, false), [Action::Undo]);
+        assert_eq!(frame(Key::O, ctrl, false, false), [Action::Open]);
+        assert_eq!(frame(Key::Delete, none, false, false), [Action::Delete]);
+        assert_eq!(frame(Key::G, none, false, false), [Action::ToggleGrid]);
+        // Escape stays the main window's: it drops a shape drawn on the sheet.
+        assert!(frame(Key::Escape, none, false, false).is_empty());
+        assert!(frame(Key::S, ctrl, false, true).is_empty(), "a dialog takes the keys");
+        assert!(
+            frame(Key::Delete, none, false, true).is_empty(),
+            "a dialog takes the keys"
+        );
+        // The field takes the keyboard from the next frame on.
+        let _ = frame(Key::F24, none, true, false);
+        assert_eq!(frame(Key::S, ctrl, true, false), [Action::Save], "Ctrl+S still saves");
+        assert!(frame(Key::A, ctrl, true, false).is_empty(), "the field selects all");
+        assert!(
+            frame(Key::Z, ctrl, true, false).is_empty(),
+            "the field undoes its typing"
+        );
+        assert!(
+            frame(Key::Delete, none, true, false).is_empty(),
+            "the field deletes a letter"
+        );
+        assert!(
+            frame(Key::G, none, true, false).is_empty(),
+            "a typed letter is not a tool"
+        );
     }
 
     #[test]
@@ -12017,6 +12120,7 @@ mod nudge_tests {
             float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
+            float_keys: Vec::new(),
             editing: Default::default(),
         };
         (tmp, app, egui::Context::default())
@@ -12115,6 +12219,46 @@ mod nudge_tests {
             Point::new(85.0, 60.0),
             "the app's frame nudges the selection"
         );
+    }
+
+    /// The app's shortcuts read in a floating panel's own window run with the next frame's keys,
+    /// and a panel floating inside the main window (where only one window opens, as here) does
+    /// not run the main window's keys a second time (#2156).
+    #[test]
+    fn keys_from_a_floating_window_run_once_in_the_next_frame() {
+        let (_tmp, mut app, ctx) = app(Point::new(80.0, 60.0), false);
+        let mut frame = eframe::Frame::_new_kittest();
+        theme::install_fonts(&ctx);
+        theme::apply(&ctx, app.prefs.theme);
+        let mut run = |app: &mut App, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| eframe::App::update(app, ctx, &mut frame));
+        };
+        run(&mut app, Vec::new());
+        let grid = app.prefs.show_grid;
+        app.float_keys.push(Action::ToggleGrid);
+        run(&mut app, Vec::new());
+        assert_ne!(app.prefs.show_grid, grid, "the floating window's G toggles the grid");
+        assert!(app.float_keys.is_empty());
+        // Floating inside the main window: one G press toggles the grid once, not twice.
+        app.apply_dock_cmd(dock::DockCmd::Float(dock::Pane::Symbols));
+        run(&mut app, Vec::new());
+        run(&mut app, Vec::new());
+        let grid = app.prefs.show_grid;
+        let g = egui::Event::Key {
+            key: Key::G,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        run(&mut app, vec![g]);
+        run(&mut app, Vec::new());
+        assert_ne!(app.prefs.show_grid, grid, "toggled once");
+        assert!(app.float_keys.is_empty());
     }
 
     #[test]
@@ -16801,6 +16945,7 @@ mod menu_action_tests {
             float_place: Default::default(),
             float_opened: Default::default(),
             float_typing: false,
+            float_keys: Vec::new(),
             editing: Default::default(),
         };
         (tmp, app, id)
