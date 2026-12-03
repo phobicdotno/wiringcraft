@@ -3500,6 +3500,62 @@ mod tests {
         );
     }
 
+    /// A DWG IMAGE read by WiringCraft's own reader is placed like a DXF one (#2114): its picture
+    /// file, next to the drawing, is copied into the project; one whose file is not there is
+    /// left out and the warning names the file.
+    #[test]
+    fn a_dwg_image_found_next_to_the_drawing_is_placed_as_a_picture() {
+        use crate::dwg::objects::tests::{TestEntity as E, image_classes, model_space_dwg_with_classes};
+        let t = tmp();
+        let dir = t.path().join("p");
+        let mut p = Project::new("t");
+        p.pages.push(wc_core::Page::new("1", "1", "Main"));
+        assert!(store::save(&dir, &p).is_ok());
+        let src = t.path().join("drawing");
+        assert!(std::fs::create_dir_all(&src).is_ok());
+        let png = b"\x89PNG\r\n\x1a\nnot decoded here";
+        assert!(std::fs::write(src.join("logo.png"), png).is_ok());
+        let dwg = model_space_dwg_with_classes(
+            &[
+                E::Line((0.0, 0.0), (5.0, 0.0)),
+                E::Image((10.0, 20.0), "C:\\Drawings\\logo.png"),
+                E::Image((60.0, 20.0), "gone.png"),
+            ],
+            Some(image_classes()),
+        );
+        let drawing = src.join("page.dwg");
+        assert!(std::fs::write(&drawing, dwg).is_ok());
+        let mut log = Log::default();
+        assert_eq!(
+            import_page_dwg(&dir, &drawing, "1", 1.0, None, &mut log),
+            Ok(()),
+            "{log:?}"
+        );
+        let pictures: Vec<String> = load(&dir)
+            .ok()
+            .and_then(|p| p.pages.into_iter().find(|pg| pg.id == "1"))
+            .map(|pg| pg.graphics)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|g| match g {
+                wc_core::geom::Shape::Picture { file, .. } => Some(file),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pictures, vec!["pictures/logo.png".to_owned()], "{log:?}");
+        assert_eq!(
+            std::fs::read(dir.join("pictures/logo.png")).ok().as_deref(),
+            Some(&png[..])
+        );
+        let warnings: Vec<&str> = log.warnings().collect();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("1 IMAGE picture not drawn: the file is not next to the drawing (gone.png)")),
+            "{warnings:?}"
+        );
+    }
+
     /// A picture path that climbs out of the drawing's folder is not followed: only a file of
     /// that name next to the drawing is taken.
     #[test]
