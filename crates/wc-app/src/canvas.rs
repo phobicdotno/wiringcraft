@@ -2281,7 +2281,7 @@ fn selected_picture(ed: &Editor, page: &Page) -> Option<(usize, (Point, Point))>
 }
 
 /// The smallest side a picture is sized to by its corner, in mm.
-const PICTURE_MIN_SIDE: f64 = 1.0;
+pub(crate) const PICTURE_MIN_SIDE: f64 = 1.0;
 
 /// A picture's box `(a, b)` (top-left, bottom-right) after its bottom-right corner is dragged
 /// by `d`: the top-left corner stays. Its proportions are kept (the side dragged further,
