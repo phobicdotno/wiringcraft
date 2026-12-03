@@ -1468,6 +1468,9 @@ pub(crate) enum TestEntity {
     Text((f64, f64), &'static str),
     /// A reference to a block `FRAME` holding a 10 mm line, at this point.
     Insert((f64, f64)),
+    /// An IMAGE 40 by 20 units from this corner, with an IMAGEDEF naming this file. Needs
+    /// [`image_classes`] as the drawing's classes.
+    Image((f64, f64), &'static str),
     /// An object the handle map places past the end of the objects: it cannot be read.
     Damaged,
 }
@@ -1492,7 +1495,7 @@ pub(crate) fn model_space_dwg_with_classes(items: &[TestEntity], classes: Option
     let mut damaged = Vec::new();
     for (n, item) in items.iter().enumerate() {
         let handle = 0x100 + n as u64;
-        objs.push(match *item {
+        let next = match *item {
             TestEntity::Damaged => {
                 damaged.push(handle);
                 continue;
@@ -1519,6 +1522,11 @@ pub(crate) fn model_space_dwg_with_classes(items: &[TestEntity], classes: Option
                 text_data(&mut o, at, value, 2.5, 0.0);
                 o
             }
+            TestEntity::Image(at, file) => {
+                let def = 0x200 + n as u64;
+                objs.push(imagedef_object(v, IMAGEDEF_CLASS, def, file));
+                image_entity(v, IMAGE_CLASS, handle, def, at, (40.0, 20.0))
+            }
             TestEntity::Insert(at) => {
                 let mut o = entity(v, 7, handle, model);
                 o.data
@@ -1530,7 +1538,8 @@ pub(crate) fn model_space_dwg_with_classes(items: &[TestEntity], classes: Option
                 o.handles.h(5, FRAME_H);
                 o
             }
-        });
+        };
+        objs.push(next);
     }
     let (_, objects) = sections_bytes(&objs, &[]);
     let past_end: Vec<(u64, usize)> = damaged.iter().map(|&h| (h, objects.len() + 10)).collect();
@@ -4134,5 +4143,177 @@ fn a_damaged_wipeout_draws_nothing() -> TestResult {
         d.damaged
     );
     assert!(d.model.is_empty(), "{:?}", d.model);
+    Ok(())
+}
+
+// ---- IMAGE (#2114) ----
+
+/// The class numbers [`image_classes`] gives IMAGE and IMAGEDEF.
+const IMAGE_CLASS: u16 = 500;
+const IMAGEDEF_CLASS: u16 = 501;
+
+/// An AutoCAD 2010 class section naming IMAGE (an entity) and IMAGEDEF (an object), for
+/// [`TestEntity::Image`].
+pub(crate) fn image_classes() -> Vec<u8> {
+    // Without the second size field: the file [`model_space_dwg`] writes is of maintenance
+    // release 0.
+    classes_section_layout(
+        Version::R2010,
+        false,
+        IMAGEDEF_CLASS,
+        &[(IMAGE_CLASS, "IMAGE", 0x1F2), (IMAGEDEF_CLASS, "IMAGEDEF", 0x1F3)],
+    )
+}
+
+/// An IMAGE (custom class `kind`) in model space with its corner at `at`, U (1, 0) and V (0, 1)
+/// as the size of one pixel and `size` pixels, so it covers `at` to `at + size`; a rectangle
+/// clip boundary. Its handles name the image definition `def` and a reactor.
+fn image_entity(v: Version, kind: u16, handle: u64, def: u64, at: (f64, f64), size: (f64, f64)) -> Obj {
+    let mut o = entity(v, kind, handle, head(None));
+    o.data
+        .bl(0)
+        .bd3((at.0, at.1, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bd3((0.0, 1.0, 0.0))
+        .rd(size.0)
+        .rd(size.1)
+        .bs(7)
+        .b(false)
+        .rc(50)
+        .rc(50)
+        .rc(0);
+    if v >= Version::R2010 {
+        o.data.b(false);
+    }
+    o.data.bs(1).rd(-0.5).rd(-0.5).rd(size.0 - 0.5).rd(size.1 - 0.5);
+    o.handles.h(5, def).h(3, def + 0x1000);
+    o
+}
+
+/// An IMAGEDEF object (custom class `kind`) naming `file`: common object data, class version,
+/// size in pixels, the file path, the loaded flag, resolution units and pixel size, then its
+/// owner (the image dictionary) as a handle.
+fn imagedef_object(v: Version, kind: u16, handle: u64, file: &str) -> Obj {
+    let mut o = Obj::new(v, kind, handle);
+    o.data.bs(0).bl(0);
+    if v >= Version::R2004 {
+        o.data.b(true);
+    }
+    if v >= Version::R2013 {
+        o.data.b(false);
+    }
+    o.data.bl(0).rd(400.0).rd(200.0);
+    o.text(file);
+    o.data.b(true).rc(0).rd(1.0).rd(1.0);
+    o.handles.h(4, 0x99);
+    o
+}
+
+/// The pictures among `shapes`, each as its corners and file.
+fn pictures(shapes: &[Shape]) -> Vec<(Point, Point, &str)> {
+    shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Picture { min, max, file } => Some((*min, *max, file.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_is_drawn_as_a_picture_of_its_definitions_file() -> TestResult {
+    for v in [
+        Version::R2004,
+        Version::R2007,
+        Version::R2010,
+        Version::R2013,
+        Version::R2018,
+    ] {
+        let objs = vec![
+            entry(v, LAYER, LAYER_H, "0"),
+            entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+            imagedef_object(v, 501, 0x2A0, "C:\\Drawings\\logo.png"),
+            image_entity(v, 500, 0x300, 0x2A0, (10.0, 20.0), (30.0, 15.0)),
+        ];
+        let classes = classes_section(v, &[(500, "IMAGE", true), (501, "IMAGEDEF", false)]);
+        let d = drawing(&sections_with_classes(v, &objs, classes))?;
+        assert!(d.damaged.is_empty(), "{v:?}: {:?}", d.damaged);
+        assert!(d.skipped.is_empty(), "{v:?}: {:?}", d.skipped);
+        let found = pictures(&d.model);
+        assert_eq!(found.len(), 1, "{v:?}: {:?}", d.model);
+        let (min, max, file) = found[0];
+        // y flipped, as every drawing is.
+        assert!(near(min, Point::new(10.0, -35.0)), "{v:?}: {min:?}");
+        assert!(near(max, Point::new(40.0, -20.0)), "{v:?}: {max:?}");
+        assert_eq!(file, "C:\\Drawings\\logo.png", "{v:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_image_without_its_definition_is_counted_not_drawn() -> TestResult {
+    let v = Version::R2010;
+    let objs = vec![
+        entry(v, LAYER, LAYER_H, "0"),
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        imagedef_object(v, 501, 0x2A0, "logo.png"),
+        // Names an object that is not there.
+        image_entity(v, 500, 0x300, 0x2B0, (0.0, 0.0), (10.0, 10.0)),
+        // Names an object that is no IMAGEDEF (the layer).
+        image_entity(v, 500, 0x301, LAYER_H, (0.0, 0.0), (10.0, 10.0)),
+    ];
+    let classes = classes_section(v, &[(500, "IMAGE", true), (501, "IMAGEDEF", false)]);
+    let d = drawing(&sections_with_classes(v, &objs, classes))?;
+    assert!(d.damaged.is_empty(), "{:?}", d.damaged);
+    assert_eq!(d.skipped.get("IMAGE"), Some(&2), "{:?}", d.skipped);
+    assert!(pictures(&d.model).is_empty(), "{:?}", d.model);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_image_or_definition_is_counted_as_damaged() -> TestResult {
+    let v = Version::R2010;
+    // More boundary points than an IMAGE may list.
+    let mut many = entity(v, 500, 0x300, head(None));
+    many.data
+        .bl(0)
+        .bd3((0.0, 0.0, 0.0))
+        .bd3((1.0, 0.0, 0.0))
+        .bd3((0.0, 1.0, 0.0))
+        .rd(1.0)
+        .rd(1.0)
+        .bs(7)
+        .b(true)
+        .rc(50)
+        .rc(50)
+        .rc(0)
+        .b(false)
+        .bs(2)
+        .bl(100_001);
+    many.handles.h(5, 0x2A0);
+    // An image definition cut before its file path.
+    let mut cut = Obj::new(v, 501, 0x2A1);
+    cut.data.bs(0).bl(0).b(true).bl(0);
+    let objs = vec![
+        entry(v, LAYER, LAYER_H, "0"),
+        entry(v, BLOCK_HEADER, MODEL_H, "*Model_Space"),
+        imagedef_object(v, 501, 0x2A0, "logo.png"),
+        many,
+        cut,
+        image_entity(v, 500, 0x301, 0x2A1, (0.0, 0.0), (10.0, 10.0)),
+    ];
+    let classes = classes_section(v, &[(500, "IMAGE", true), (501, "IMAGEDEF", false)]);
+    let d = drawing(&sections_with_classes(v, &objs, classes))?;
+    assert_eq!(d.skipped.get(DAMAGED), Some(&2), "{:?}", d.skipped);
+    assert!(
+        d.damaged
+            .iter()
+            .any(|r| r.contains("an IMAGE lists 100001 boundary points")),
+        "{:?}",
+        d.damaged
+    );
+    // The IMAGE whose definition could not be read is counted, not drawn.
+    assert_eq!(d.skipped.get("IMAGE"), Some(&1), "{:?}", d.skipped);
+    assert!(pictures(&d.model).is_empty(), "{:?}", d.model);
     Ok(())
 }

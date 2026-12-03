@@ -16,8 +16,9 @@
 //! VERTEXes, TEXT, MTEXT, ATTDEF, ATTRIB, INSERT, DIMENSION (drawn by its anonymous block), HATCH,
 //! ELLIPSE, SPLINE, SOLID,
 //! TRACE and POINT, and the custom ACAD_TABLE (drawn by its anonymous block), MULTILEADER
-//! (its leader lines, arrow heads and text) and WIPEOUT (a mask filled with the paper's colour,
-//! #2044). IMAGE is counted, not drawn. Each entity belongs to
+//! (its leader lines, arrow heads and text), WIPEOUT (a mask filled with the paper's colour,
+//! #2044) and IMAGE (a picture of the file its IMAGEDEF object names, #2114; an IMAGE whose
+//! definition is not in the drawing is counted, not drawn). Each entity belongs to
 //! the block whose BLOCK_HEADER owns it, or to model space; vertices belong to their polyline
 //! and attributes to their INSERT. The entities become the same entities the DXF reader works
 //! with, so a DWG drawing is drawn exactly like a DXF one: y flipped, block references expanded.
@@ -440,6 +441,8 @@ struct Decoded {
     /// The next entity after each AutoCAD 2000 vertex and the vertex's owner, by the vertex's
     /// handle: the chain a polyline's vertices are drawn in.
     next: HashMap<u64, (u64, Owner)>,
+    /// The picture file each IMAGEDEF object names, by its handle.
+    images: HashMap<u64, String>,
 }
 
 const BLOCK_HEADER: u16 = 49;
@@ -888,6 +891,11 @@ fn decode(
                 return read_custom(&mut o, handle, read, out);
             }
             *skipped.entry(name).or_default() += 1;
+        } else if let Some(class) = classes.get(&o.kind)
+            && !class.entity
+            && class.dxf_name == "IMAGEDEF"
+        {
+            out.images.insert(handle, imagedef(&mut o)?);
         }
         return Ok(());
     }
@@ -1046,6 +1054,8 @@ enum Custom {
     MultiLeader,
     /// WIPEOUT: a mask, its clip boundary filled with the paper's colour.
     Wipeout,
+    /// IMAGE: a picture of the file its image definition (IMAGEDEF) names.
+    Image,
 }
 
 /// The custom entity types read, by the DXF name of their class.
@@ -1054,6 +1064,7 @@ fn custom_entity(dxf_name: &str) -> Option<Custom> {
         "ACAD_TABLE" => Some(Custom::Table),
         "MULTILEADER" => Some(Custom::MultiLeader),
         "WIPEOUT" => Some(Custom::Wipeout),
+        "IMAGE" => Some(Custom::Image),
         _ => None,
     }
 }
@@ -1072,16 +1083,18 @@ fn read_custom(o: &mut Object, handle: u64, read: Custom, out: &mut Decoded) -> 
             vec![("ACAD_TABLE", e, Some(block))]
         }
         Custom::MultiLeader => multileader(o)?.into_iter().map(|(k, e)| (k, e, None)).collect(),
-        Custom::Wipeout => vec![("WIPEOUT", wipeout(o)?, None)],
+        Custom::Wipeout => vec![("WIPEOUT", raster(o, "a WIPEOUT")?, None)],
+        Custom::Image => vec![("IMAGE", image(o)?, None)],
     };
     // Every part is checked before any is kept: a damaged entity draws nothing.
     if parts.iter().any(|(_, e, _)| e.1) {
         let name = match read {
-            Custom::Table => "ACAD_TABLE",
-            Custom::MultiLeader => "MULTILEADER",
-            Custom::Wipeout => "WIPEOUT",
+            Custom::Table => "an ACAD_TABLE",
+            Custom::MultiLeader => "a MULTILEADER",
+            Custom::Wipeout => "a WIPEOUT",
+            Custom::Image => "an IMAGE",
         };
-        return Err(bad(format!("a {name} has a value that is not a number")));
+        return Err(bad(format!("{name} has a value that is not a number")));
     }
     for (kind, e, block) in parts {
         out.items.push(Item {
@@ -1112,17 +1125,17 @@ fn table(o: &mut Object, e: &mut Codes) -> Result<u64> {
     insert(o, e)
 }
 
-/// The most clip boundary points a WIPEOUT may list; more is a damaged object.
+/// The most clip boundary points a WIPEOUT or IMAGE may list; more is a damaged object.
 const MAX_CLIP_POINTS: u32 = 100_000;
 
-/// WIPEOUT, laid out as IMAGE is (Open Design Specification, IMAGE; WIPEOUT is listed with the
-/// same fields): class version, insertion point, U and V vectors (3BD each), image size (2RD),
-/// display properties, clipping flag, brightness, contrast and fade, from 2010 on the clip mode,
-/// then the clip boundary type (1: a rectangle given by two corners, otherwise a count and the
-/// points), the points as 2RD in pixel coordinates. The handles (image definition and reactor)
-/// are not needed. Returned as the DXF group codes of a WIPEOUT (10, 11, 12, 13, 71, 14), which
-/// [`crate::dxf`] draws.
-fn wipeout(o: &mut Object) -> Result<Codes> {
+/// WIPEOUT or IMAGE (`what`, with its article), laid out alike (Open Design Specification, IMAGE; WIPEOUT is
+/// listed with the same fields): class version, insertion point, U and V vectors (3BD each),
+/// image size (2RD), display properties, clipping flag, brightness, contrast and fade, from 2010
+/// on the clip mode, then the clip boundary type (1: a rectangle given by two corners, otherwise
+/// a count and the points), the points as 2RD in pixel coordinates. The data fields only; the
+/// handles (image definition and reactor) are read by [`image`]. Returned as the DXF group codes
+/// of a WIPEOUT or IMAGE (10, 11, 12, 13, 71, 14), which [`crate::dxf`] draws.
+fn raster(o: &mut Object, what: &str) -> Result<Codes> {
     let mut e = Codes::default();
     o.data.bl()?;
     for code in [10, 11, 12] {
@@ -1146,7 +1159,7 @@ fn wipeout(o: &mut Object) -> Result<Codes> {
     } else {
         let n = o.data.bl()?;
         if n > MAX_CLIP_POINTS {
-            return Err(bad(format!("a WIPEOUT lists {n} boundary points")));
+            return Err(bad(format!("{what} lists {n} boundary points")));
         }
         n
     };
@@ -1155,6 +1168,37 @@ fn wipeout(o: &mut Object) -> Result<Codes> {
         e.f(14, x).f(24, y);
     }
     Ok(e)
+}
+
+/// IMAGE: the fields [`raster`] reads, then from the handle stream (after the common entity
+/// handles) its image definition, a hard pointer (Open Design Specification, IMAGE: "H imagedef
+/// (hard pointer)", then the definition's reactor, not needed). The definition is given as code
+/// 340 in upper-case hex, as a DXF IMAGE names it, so [`crate::dxf`] finds its file in
+/// [`dxf::Drawing::images`].
+fn image(o: &mut Object) -> Result<Codes> {
+    let mut e = raster(o, "an IMAGE")?;
+    let def = o.handle_ref()?;
+    e.s(340, format!("{def:X}"));
+    Ok(e)
+}
+
+/// IMAGEDEF, an object (not an entity): its common object data (extended data, reactors, from
+/// 2004 on the no-extension-dictionary flag, from 2013 on the data-store flag, as a table entry
+/// has), then (Open Design Specification, IMAGEDEF) class version (BL), image size in pixels
+/// (2RD) and the picture's file path (TV), which is returned. Loaded flag, resolution units and
+/// pixel size follow and are not needed.
+fn imagedef(o: &mut Object) -> Result<String> {
+    o.skip_eed()?;
+    o.data.bl()?;
+    if o.version >= Version::R2004 {
+        o.data.b()?;
+    }
+    if o.version >= Version::R2013 {
+        o.data.b()?;
+    }
+    o.data.bl()?;
+    o.data.rd2()?;
+    o.text()
 }
 
 /// The most leader roots, leader lines, points or breaks a MULTILEADER may list; more is a
@@ -1726,6 +1770,7 @@ impl Decoded {
             layers,
             hidden,
             next,
+            images,
         } = self;
         let kinds: HashMap<u64, &str> = items.iter().map(|i| (i.handle, i.entity.kind.as_str())).collect();
         // Vertices by polyline and attributes by INSERT, in handle order (a polyline then puts
@@ -1738,7 +1783,11 @@ impl Decoded {
                 children.entry(owner).or_default().push(item);
             }
         }
-        let mut d = dxf::Drawing::default();
+        let mut d = dxf::Drawing {
+            // By handle in upper-case hex, as an IMAGE's code 340 names its definition.
+            images: images.into_iter().map(|(h, file)| (format!("{h:X}"), file)).collect(),
+            ..Default::default()
+        };
         for (h, name) in &blocks {
             if !is_space(name) {
                 d.blocks.entry(name.clone()).or_default();
