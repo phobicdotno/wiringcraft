@@ -476,6 +476,22 @@ fn with_window(on_disk: Option<&str>, window: Window) -> Prefs {
     p
 }
 
+/// The preferences in `on_disk` with the floating window place and size of each panel in
+/// `moved` taken from `dock`, and nothing else changed (#2135).
+fn with_float_windows(
+    on_disk: Option<&str>,
+    dock: &crate::dock::Dock,
+    moved: &std::collections::BTreeSet<crate::dock::Pane>,
+) -> Prefs {
+    let mut p: Prefs = on_disk.and_then(|t| toml::from_str(t).ok()).unwrap_or_default();
+    for &pane in moved {
+        let (from, to) = (dock.pane(pane), p.dock.pane_mut(pane));
+        to.float_at = from.float_at;
+        to.float_size = from.float_size;
+    }
+    p
+}
+
 impl Prefs {
     pub fn load() -> Self {
         path()
@@ -541,6 +557,19 @@ impl Prefs {
         let Some(p) = path() else { return };
         let on_disk = std::fs::read_to_string(&p).ok();
         if let Ok(text) = toml::to_string_pretty(&with_window(on_disk.as_deref(), window)) {
+            let _ = wc_core::store::write_if_changed(&p, &text);
+        }
+    }
+
+    /// Save only the floating panel windows' places and sizes over the preferences on disk,
+    /// as [`Prefs::save_window`] does for the main window.
+    pub fn save_float_windows(dock: &crate::dock::Dock, moved: &std::collections::BTreeSet<crate::dock::Pane>) {
+        if cfg!(test) {
+            return;
+        }
+        let Some(p) = path() else { return };
+        let on_disk = std::fs::read_to_string(&p).ok();
+        if let Ok(text) = toml::to_string_pretty(&with_float_windows(on_disk.as_deref(), dock, moved)) {
             let _ = wc_core::store::write_if_changed(&p, &text);
         }
     }
@@ -641,6 +670,31 @@ mod tests {
         assert!(!p.live_check, "a setting saved by another instance is kept");
         assert_eq!(p.window, window);
         assert_eq!(with_window(None, window).window, window);
+    }
+
+    /// Closing within a second of moving a floating panel's window saves its place and size,
+    /// over what another instance saved, and nothing else (#2153 review).
+    #[test]
+    fn closing_saves_the_floating_windows_over_what_another_instance_saved() {
+        use crate::dock::{Dock, Pane, Side};
+        let mut dock = Dock::default();
+        dock.float(Pane::Symbols);
+        dock.symbols.keep_float_window(Some([40.0, 50.0]), Some([300.0, 400.0]));
+        dock.float(Pane::Pages);
+        // Another instance docked Symbols on the left, turned the live check off and moved its
+        // own floating Pages window, which this instance did not move.
+        let on_disk = "live_check = false\n[dock.symbols]\nside = \"left\"\n[dock.pages]\nfloat_at = [9, 9]\n";
+        let p = with_float_windows(Some(on_disk), &dock, &[Pane::Symbols].into());
+        assert_eq!(
+            p.dock.pages.float_at,
+            Some([9.0, 9.0]),
+            "a window not moved here is kept"
+        );
+        assert!(!p.live_check);
+        assert_eq!(p.dock.symbols.side, Side::Left);
+        assert!(!p.dock.symbols.floating, "only the place and size are taken");
+        assert_eq!(p.dock.symbols.float_at, Some([40.0, 50.0]));
+        assert_eq!(p.dock.symbols.float_size, [300.0, 400.0]);
     }
 
     #[test]
