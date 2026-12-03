@@ -856,22 +856,15 @@ fn shapes(
             }
             "INSERT" => {
                 if let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) {
-                    // The block's base point goes on the insertion point.
-                    let (bx, by) = d.bases.get(name).copied().unwrap_or_default();
-                    // An array (MINSERT): one copy per column and row, the spacings along the
-                    // block's own turned axes (not scaled), as AutoCAD draws it.
-                    let array = ArrayCells::of(e);
-                    let cells = array.len();
-                    // Read once: a group code is found by a scan of the entity.
-                    let (ix, iy, sx, sy, rot) = (e.f(10), e.f(20), e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50));
+                    // The block's base point goes on the insertion point. An array (MINSERT):
+                    // one copy per column and row, the spacings along the block's own turned
+                    // axes (not scaled), as AutoCAD draws it.
+                    let copies = BlockCopies::of(d, name, e);
+                    let cells = copies.len();
                     // The placement of a copy, inside the outer placement. A copy placed past
                     // the range of numbers is not refused here: its shapes are, one by one, and
                     // each copy takes from the budget like any other.
-                    let cell_xf = |cell: usize| {
-                        Xf::from_base((bx, by))
-                            .then(&Xf::insert(array.at(cell, (ix, iy)), sx, sy, rot))
-                            .then(&xf)
-                    };
+                    let cell_xf = |cell: usize| copies.copy(cell, &xf);
                     // Copies too deep would only be turned away, without taking from the
                     // budget: counted at once instead of one by one.
                     let too_deep = depth + 1 > MAX_NESTING;
@@ -925,8 +918,7 @@ fn shapes(
             "DIMENSION" if e.get(2).and_then(|n| d.block(n)).is_some() => {
                 if let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) {
                     // Placed by its base point like any block (normally (0, 0) for a dimension).
-                    let (bx, by) = d.bases.get(name).copied().unwrap_or_default();
-                    let dxf = Xf::from_base((bx, by)).then(&xf);
+                    let dxf = BlockCopies::of(d, name, e).copy(0, &xf);
                     shapes(
                         d,
                         inner,
@@ -1285,16 +1277,11 @@ fn mask_outlines(
             let Some((name, inner)) = e.get(2).and_then(|n| d.block(n)) else {
                 return Some(false);
             };
-            let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
             // As [`shapes`] places each copy of an array; a DIMENSION places its block once.
-            let array = (e.kind == "INSERT").then(|| ArrayCells::of(e));
-            let (ix, iy, sx, sy, rot) = (e.f(10), e.f(20), e.f_or(41, 1.0), e.f_or(42, 1.0), e.f(50));
-            for cell in 0..array.as_ref().map_or(1, ArrayCells::len) {
+            let copies = BlockCopies::of(d, name, e);
+            for cell in 0..copies.len() {
                 *work = work.checked_sub(1)?;
-                let copy = match &array {
-                    Some(a) => base.then(&Xf::insert(a.at(cell, (ix, iy)), sx, sy, rot)).then(xf),
-                    None => base.then(xf),
-                };
+                let copy = copies.copy(cell, xf);
                 for i in inner {
                     *work = work.checked_sub(1)?;
                     if holds_a_mask(d, i, depth + 1, masks)
@@ -2906,6 +2893,65 @@ fn normalise_block_name(n: &str) -> String {
     n.trim().to_lowercase().replace([' ', '/'], "-")
 }
 
+/// Where a block reference (an INSERT, or a DIMENSION drawn by its block) places each copy of
+/// block `name`: the block's base point on the insertion point, then, for an INSERT, each
+/// array cell (see [`ArrayCells`]) with its scale and turn. A DIMENSION places its block once,
+/// as it is. Shared by [`shapes`] and [`mask_outlines`] so a mask is checked where it is drawn
+/// (#2141); each charges its own budget per copy.
+struct BlockCopies {
+    base: Xf,
+    /// The INSERT's array; `None` for a DIMENSION, which places its block as it is.
+    array: Option<ArrayCells>,
+    /// The INSERT's insertion point (10, 20), scales (41, 42) and turn (50).
+    at: (f64, f64),
+    scale: (f64, f64),
+    rot: f64,
+}
+
+impl BlockCopies {
+    fn of(d: &Drawing, name: &str, e: &Entity) -> Self {
+        let base = Xf::from_base(d.bases.get(name).copied().unwrap_or_default());
+        if e.kind != "INSERT" {
+            return BlockCopies {
+                base,
+                array: None,
+                at: (0.0, 0.0),
+                scale: (1.0, 1.0),
+                rot: 0.0,
+            };
+        }
+        // Read once: a group code is found by a scan of the entity.
+        BlockCopies {
+            base,
+            array: Some(ArrayCells::of(e)),
+            at: (e.f(10), e.f(20)),
+            scale: (e.f_or(41, 1.0), e.f_or(42, 1.0)),
+            rot: e.f(50),
+        }
+    }
+
+    /// How many copies, stopping at `usize::MAX`.
+    fn len(&self) -> usize {
+        self.array.as_ref().map_or(1, ArrayCells::len)
+    }
+
+    /// The placement of copy `cell`, inside the outer placement `outer`.
+    fn copy(&self, cell: usize, outer: &Xf) -> Xf {
+        match &self.array {
+            Some(array) => self
+                .base
+                .then(&Xf::insert(
+                    array.at(cell, self.at),
+                    self.scale.0,
+                    self.scale.1,
+                    self.rot,
+                ))
+                .then(outer),
+            None => self.base.then(outer),
+        }
+    }
+}
+
 /// The copies of an INSERT placed as an array (MINSERT): column and row counts (codes 70 and
 /// 71) and spacings (44 and 45), the spacings along the block's own axes turned by code 50 and
 /// not scaled, as AutoCAD draws it. A plain INSERT is one copy.
@@ -2950,8 +2996,21 @@ impl ArrayCells {
 /// DEVICE, BMK or REF; everything else is kept as graphics. The drawing is moved so its top-left
 /// corner sits inside the page frame.
 pub fn page(text: &str, scale: f64, known_symbols: &BTreeSet<String>) -> Result<ImportedPage> {
+    page_with(text, scale, known_symbols, &|_| true)
+}
+
+/// [`page`], told which picture files its IMAGEs name can be placed (`available`, given the
+/// name as the image definition has it): the others are left out of choosing which entities
+/// are too far away and of framing the drawing (#2120), and returned as they are, after the
+/// rest, for the caller to report.
+pub fn page_with(
+    text: &str,
+    scale: f64,
+    known_symbols: &BTreeSet<String>,
+    available: &dyn Fn(&str) -> bool,
+) -> Result<ImportedPage> {
     check_scale(scale)?;
-    page_of(&parse(text)?, scale, known_symbols)
+    page_of_with(&parse(text)?, scale, known_symbols, available)
 }
 
 pub(crate) fn check_scale(scale: f64) -> Result<()> {
@@ -2961,8 +3020,13 @@ pub(crate) fn check_scale(scale: f64) -> Result<()> {
     Ok(())
 }
 
-/// [`page`] for a drawing already read, from a DXF or a DWG file ([`crate::dwg::page`]).
-pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>) -> Result<ImportedPage> {
+/// [`page_with`] for a drawing already read, from a DXF or a DWG file ([`crate::dwg::page`]).
+pub(crate) fn page_of_with(
+    d: &Drawing,
+    scale: f64,
+    known_symbols: &BTreeSet<String>,
+    available: &dyn Fn(&str) -> bool,
+) -> Result<ImportedPage> {
     check_scale(scale)?;
     let known: BTreeMap<String, &String> = known_symbols.iter().map(|s| (normalise_block_name(s), s)).collect();
     let mut out = ImportedPage::default();
@@ -3217,6 +3281,15 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
     }
     convert(plain.get(from..).unwrap_or_default(), &mut raw);
     out.graphics = raw.into_iter().map(|(_, s)| s).collect();
+    // Pictures whose files cannot be placed are held back: one far from the rest must not
+    // make the real drawing look far away, nor move where it is framed (#2120). Each file is
+    // asked about once.
+    let mut placeable: BTreeMap<String, bool> = BTreeMap::new();
+    let (held, kept): (Vec<Shape>, Vec<Shape>) = std::mem::take(&mut out.graphics).into_iter().partition(|s| {
+        matches!(s, Shape::Picture { file, .. }
+            if !*placeable.entry(file.clone()).or_insert_with(|| available(file)))
+    });
+    out.graphics = kept;
     out.warnings = skipped_warnings(skipped.clone());
     // Entities farther than FAR_OUT from the middle of the drawing (the median point, which a
     // few stray ones cannot move) are left out and said: moving one onto the page would drag
@@ -3281,6 +3354,12 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         })
         .collect();
     pts.extend(out.symbols.iter().map(|s| s.at));
+    // Only pictures that cannot be placed: nothing to frame, and the caller says why they are
+    // not drawn.
+    if pts.is_empty() && !held.is_empty() {
+        out.graphics = held;
+        return Ok(out);
+    }
     if pts.is_empty() {
         // Say what was left out, which is often why nothing is left to draw.
         let mut why = "the drawing has no entities WiringCraft can read".to_owned();
@@ -3313,6 +3392,7 @@ pub(crate) fn page_of(d: &Drawing, scale: f64, known_symbols: &BTreeSet<String>)
         out.warnings = skipped_warnings(skipped);
         out.warnings.extend(tag_warnings);
     }
+    out.graphics.extend(held);
     Ok(out)
 }
 

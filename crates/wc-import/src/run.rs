@@ -749,27 +749,40 @@ pub fn page_dxf(dir: &Path, file: &Path, page: &str, scale: f64, log: &mut Log) 
 /// `None`).
 fn page_dxf_from(dir: &Path, file: &Path, beside: Option<&Path>, page: &str, scale: f64, log: &mut Log) -> Res<()> {
     let text = read_file(file)?;
-    onto_page(dir, page, beside, log, |known| {
+    onto_page(dir, page, beside, log, |known, available| {
         // A name from the file in the error cannot steer the terminal.
-        crate::dxf::page(&String::from_utf8_lossy(&text), scale, known).map_err(|why| escape_field(&why.to_string()))
+        crate::dxf::page_with(&String::from_utf8_lossy(&text), scale, known, available)
+            .map_err(|why| escape_field(&why.to_string()))
     })
 }
 
 /// Read a drawing with `read` (given the ids of the library's symbols) and add it to page
 /// `page`: its graphics, and its symbols with the library symbols they need taken into the
 /// project. Shared by `import page-dxf` and `import page-dwg`. The pictures the drawing places
-/// are looked for in `beside` and copied into the project (see [`take_pictures`]).
+/// are looked for in `beside` and copied into the project (see [`take_pictures`]); `read` is
+/// also told which of them can be placed, so the others do not frame the drawing (#2120).
 fn onto_page(
     dir: &Path,
     page: &str,
     beside: Option<&Path>,
     log: &mut Log,
-    read: impl FnOnce(&std::collections::BTreeSet<String>) -> Res<crate::dxf::ImportedPage>,
+    read: impl FnOnce(&std::collections::BTreeSet<String>, &dyn Fn(&str) -> bool) -> Res<crate::dxf::ImportedPage>,
 ) -> Res<()> {
     let mut p = load(dir)?;
     let lib = wc_library::Library::open(dir, &p).map_err(e)?;
     let known: std::collections::BTreeSet<String> = lib.index(ItemKind::Symbol).into_keys().collect();
-    let mut imported = read(&known)?;
+    // Each picture is looked at once: the copy below keeps to what framed the drawing, even
+    // when a file appears or goes while the import runs.
+    let checked = std::cell::RefCell::new(std::collections::BTreeMap::<String, bool>::new());
+    let placeable = |file: &str| -> bool {
+        if let Some(&ok) = checked.borrow().get(file) {
+            return ok;
+        }
+        let ok = placeable_beside(beside, file);
+        checked.borrow_mut().insert(file.to_owned(), ok);
+        ok
+    };
+    let mut imported = read(&known, &placeable)?;
     for w in &imported.warnings {
         err!(log, "warning: {}", escape_field(w));
     }
@@ -805,7 +818,7 @@ fn onto_page(
         .iter()
         .map(|id| vendored_bytes(dir, ItemKind::Symbol, id))
         .collect::<Res<_>>()?;
-    let (made, picture_warnings) = take_pictures(dir, beside, &mut imported.graphics);
+    let (made, picture_warnings) = take_pictures(dir, beside, &placeable, &mut imported.graphics);
     for w in &picture_warnings {
         err!(log, "warning: {w}");
     }
@@ -851,6 +864,7 @@ fn onto_page(
 fn take_pictures(
     dir: &Path,
     beside: Option<&Path>,
+    framed: &dyn Fn(&str) -> bool,
     graphics: &mut Vec<wc_core::geom::Shape>,
 ) -> (Vec<PathBuf>, Vec<String>) {
     use wc_core::geom::Shape;
@@ -872,6 +886,17 @@ fn take_pictures(
                 missing.push(shown);
                 return None;
             };
+            // Left out of the framing (missing, not a picture or unreadable then): it would
+            // land unmoved, perhaps far off the page, so it stays out (#2120).
+            if !framed(file) {
+                match picture_head(&src) {
+                    Ok(head) if wc_core::Logo::picture_kind(&head).is_none() => not_pictures.push(shown),
+                    _ => warnings.push(format!(
+                        "IMAGE {shown} not drawn: the file was not there or not readable when the drawing was placed"
+                    )),
+                }
+                return None;
+            }
             match std::fs::read(&src) {
                 Ok(bytes) if wc_core::Logo::picture_kind(&bytes).is_none() => {
                     not_pictures.push(shown);
@@ -930,6 +955,24 @@ fn take_pictures(
         ));
     }
     (made, warnings)
+}
+
+/// Whether [`take_pictures`] can place the picture file `named`: found in `beside` the same
+/// way, readable, and a PNG or JPEG.
+fn placeable_beside(beside: Option<&Path>, named: &str) -> bool {
+    beside
+        .and_then(|b| picture_beside(b, named))
+        .and_then(|src| picture_head(&src).ok())
+        .is_some_and(|head| wc_core::Logo::picture_kind(&head).is_some())
+}
+
+/// The first bytes of the file at `src`, as many as [`wc_core::Logo::picture_kind`] looks at:
+/// enough to tell a PNG or JPEG without reading a large file whole.
+fn picture_head(src: &Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(8);
+    std::fs::File::open(src)?.take(8).read_to_end(&mut head)?;
+    Ok(head)
 }
 
 /// The file an IMAGE's definition names, looked for in the folder `beside`: at that path when it
@@ -1450,8 +1493,10 @@ pub fn import_page_dwg(
     });
     let refused = match read {
         Ok(drawing) => {
-            return onto_page(dir, page, file.parent(), log, |known| dwg_page(&drawing, scale, known))
-                .map(|()| out!(log, "read with WiringCraft's own DWG reader"));
+            return onto_page(dir, page, file.parent(), log, |known, available| {
+                dwg_page_with(&drawing, scale, known, available)
+            })
+            .map(|()| out!(log, "read with WiringCraft's own DWG reader"));
         }
         // Names from the file may hold control characters: escaped for the terminal.
         Err(why) => escape_field(&why),
@@ -1464,9 +1509,9 @@ pub fn import_page_dwg(
         "converted to DXF with {converter}: WiringCraft's own DWG reader refused the file ({refused})"
     );
     let text = read_file(&dxf)?;
-    onto_page(dir, page, file.parent(), log, |known| {
+    onto_page(dir, page, file.parent(), log, |known, available| {
         // Only a DXF that cannot be read gets both reasons; project errors stay as they are.
-        crate::dxf::page(&String::from_utf8_lossy(&text), scale, known).map_err(|why| {
+        crate::dxf::page_with(&String::from_utf8_lossy(&text), scale, known, available).map_err(|why| {
             format!(
                 "WiringCraft's own DWG reader refused the file ({refused}); the DXF {converter} made from it could not be read either: {}",
                 escape_field(&why.to_string())
@@ -1477,12 +1522,25 @@ pub fn import_page_dwg(
 
 /// The drawing as a page, its error escaped for the terminal: names from the file (a block
 /// name in the reasons a drawing with nothing to draw gives) may hold control characters.
+#[cfg(test)]
 pub(crate) fn dwg_page(
     drawing: &crate::dwg::PageDrawing,
     scale: f64,
     known: &std::collections::BTreeSet<String>,
 ) -> Res<crate::dxf::ImportedPage> {
-    drawing.page(scale, known).map_err(|why| escape_field(&why.to_string()))
+    dwg_page_with(drawing, scale, known, &|_| true)
+}
+
+/// [`dwg_page`], told which picture files can be placed (see [`crate::dxf::page_with`]).
+fn dwg_page_with(
+    drawing: &crate::dwg::PageDrawing,
+    scale: f64,
+    known: &std::collections::BTreeSet<String>,
+    available: &dyn Fn(&str) -> bool,
+) -> Res<crate::dxf::ImportedPage> {
+    drawing
+        .page_with(scale, known, available)
+        .map_err(|why| escape_field(&why.to_string()))
 }
 
 /// Convert DWG to a DXF in `tmp` (a private folder, see [`staging_dir`]) with whatever
@@ -3708,6 +3766,106 @@ mod tests {
                 .any(|w| w.contains("1 IMAGE picture not drawn: only PNG and JPEG pictures are placed (scan.tif)")),
             "{warnings:?}"
         );
+    }
+
+    /// A picture left out of the framing stays out of the page even when its file is there by
+    /// the time the pictures are copied, and the check reads only the start of a file (#2120).
+    #[test]
+    fn a_picture_that_appears_during_the_import_is_not_placed_unframed() {
+        use wc_core::geom::{Point, Shape};
+        let t = tmp();
+        let beside = t.path().join("drawing");
+        let project = t.path().join("project");
+        for d in [&beside, &project] {
+            if let Err(x) = std::fs::create_dir_all(d) {
+                unreachable!("{x}");
+            }
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(std::iter::repeat_n(0u8, 1 << 16));
+        for (name, bytes) in [
+            ("late.png", png.as_slice()),
+            ("framed.png", png.as_slice()),
+            ("late.tif", b"II*\0tiff"),
+        ] {
+            if let Err(x) = std::fs::write(beside.join(name), bytes) {
+                unreachable!("{x}");
+            }
+        }
+        assert_eq!(picture_head(&beside.join("late.png")).ok().map(|h| h.len()), Some(8));
+        assert!(placeable_beside(Some(&beside), "late.png"));
+        assert!(!placeable_beside(Some(&beside), "late.tif"));
+        let picture = |file: &str| Shape::Picture {
+            min: Point { x: 0.0, y: 0.0 },
+            max: Point { x: 10.0, y: 10.0 },
+            file: file.to_owned(),
+        };
+        let mut graphics = vec![picture("late.png"), picture("framed.png"), picture("late.tif")];
+        // Framing saw only framed.png: the others were not there yet.
+        let framed = |f: &str| f == "framed.png";
+        let (_made, warnings) = take_pictures(&project, Some(&beside), &framed, &mut graphics);
+        let kept: Vec<&str> = graphics
+            .iter()
+            .filter_map(|g| match g {
+                Shape::Picture { file, .. } => Some(file.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].ends_with(".png") && kept[0] != "late.png", "{kept:?}");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("late.png") && w.contains("when the drawing was placed")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("late.tif") && w.contains("only PNG and JPEG")),
+            "{warnings:?}"
+        );
+    }
+
+    /// Pictures whose files are not there do not decide what is too far away nor where the
+    /// drawing is framed (#2120): a line at the origin with two such IMAGEs near x = 2e9 is
+    /// imported, and the pictures are still said missing.
+    #[test]
+    fn missing_pictures_far_away_do_not_push_the_drawing_out() {
+        let t = tmp();
+        let dir = t.path().join("p");
+        let mut p = Project::new("t");
+        p.pages.push(wc_core::Page::new("1", "1", "Main"));
+        assert!(store::save(&dir, &p).is_ok());
+        let image = |handle: &str| {
+            format!("0\nIMAGE\n10\n2000000000\n20\n0\n11\n0.5\n21\n0\n12\n0\n22\n0.5\n13\n20\n23\n10\n340\n{handle}\n")
+        };
+        let ents = format!("0\nLINE\n10\n0\n20\n0\n11\n5\n21\n0\n{}{}", image("A1"), image("A2"));
+        let objects = "0\nIMAGEDEF\n5\nA1\n1\ngone.png\n0\nIMAGEDEF\n5\nA2\n1\nalso-gone.png\n";
+        let text =
+            format!("0\nSECTION\n2\nENTITIES\n{ents}0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n{objects}0\nENDSEC\n0\nEOF\n");
+        let drawing = t.path().join("page.dxf");
+        assert!(std::fs::write(&drawing, text).is_ok());
+        let mut log = Log::default();
+        assert_eq!(page_dxf(&dir, &drawing, "1", 1.0, &mut log), Ok(()), "{log:?}");
+        let graphics = load(&dir)
+            .ok()
+            .and_then(|p| p.pages.into_iter().find(|pg| pg.id == "1"))
+            .map(|pg| pg.graphics)
+            .unwrap_or_default();
+        assert_eq!(graphics.len(), 1, "the line: {graphics:?} {log:?}");
+        assert!(
+            matches!(graphics.first(), Some(wc_core::geom::Shape::Line { .. })),
+            "{graphics:?}"
+        );
+        let warnings: Vec<&str> = log.warnings().collect();
+        assert!(
+            warnings.iter().any(|w| w.contains(
+                "2 IMAGE pictures not drawn: the files are not next to the drawing (gone.png, also-gone.png)"
+            )),
+            "{warnings:?}"
+        );
+        assert!(!warnings.iter().any(|w| w.contains("far")), "{warnings:?}");
     }
 
     /// A DWG IMAGE read by WiringCraft's own reader is placed like a DXF one (#2114): its picture
