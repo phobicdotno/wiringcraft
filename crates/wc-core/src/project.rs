@@ -116,6 +116,10 @@ pub struct ProjectMeta {
     /// ([`crate::terminal_type`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal_types: Vec<String>,
+    /// The project's classification: the category tree symbols and parts are filed under
+    /// ([`crate::classification`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classification: Vec<String>,
 }
 
 impl ProjectMeta {
@@ -968,6 +972,7 @@ impl ProjectMeta {
             rail_reserve: None,
             terminations: Vec::new(),
             terminal_types: Vec::new(),
+            classification: Vec::new(),
         }
     }
 

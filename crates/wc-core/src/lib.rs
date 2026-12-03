@@ -7,6 +7,7 @@ pub mod autowire;
 pub mod base;
 pub mod box_edit;
 pub mod check_rule;
+pub mod classification;
 pub mod connectivity;
 pub mod error;
 pub mod find;

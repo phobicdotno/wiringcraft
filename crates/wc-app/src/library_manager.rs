@@ -12,6 +12,9 @@
 //!   by maker or by category and searchable; a part can be made in the project, a project copy
 //!   edited or deleted (when no device uses it), and a footprint drawing or 3D model attached
 //!   as the panel layout attaches them.
+//! - **Classification**: the project's category tree (`classification` in `project.toml`) with
+//!   the categories its symbols and parts use; add, rename (moving the categories below it and
+//!   the project's own copies filed there) and remove.
 //!
 //! Every change is one undo step of the project and is saved with it.
 
@@ -37,6 +40,7 @@ pub enum Tab {
     Macros,
     Terminations,
     TerminalTypes,
+    Classification,
 }
 
 /// What the order of the sources means, shown on the sources tab.
@@ -583,6 +587,20 @@ pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usi
     edit_project(open, |p| wc_core::terminal_type::rename(p, old, new))
 }
 
+/// What the classification tab is for, shown on it.
+pub const CLASSIFICATION_NOTE: &str = "The project's category tree, to file symbols and parts under. A / goes one level down (Motors/AC motors). Symbols and parts keep their category as text, so one the list does not have still works; it shows here as not listed. Rename also moves the categories below it and the project's own symbol and part copies filed there; a library source's items keep theirs.";
+
+/// Add category `path` to the project's classification, as one undo step.
+pub fn add_category(open: &mut Open, path: &str) -> Result<(), String> {
+    edit_project(open, |p| wc_core::classification::add(p, path))
+}
+
+/// Take category `path` off the project's classification, as one undo step; what is filed
+/// under it keeps it. Returns whether it was listed.
+pub fn remove_category(open: &mut Open, path: &str) -> bool {
+    edit_project(open, |p| Ok(wc_core::classification::remove(p, path))).unwrap_or(false)
+}
+
 /// What the macros tab changes, shown on it.
 pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
 
@@ -680,6 +698,13 @@ pub struct LibraryManager {
     /// The terminal types listed, and the project version they were read for.
     terminal_type_rows: Vec<wc_core::terminal_type::Row>,
     terminal_type_rows_for: Option<u64>,
+    /// The category picked in the Classification tab, and the path typed for a new or renamed
+    /// one.
+    pub picked_category: Option<String>,
+    pub category_path: String,
+    /// The category tree listed, and the project and library versions it was read for.
+    category_rows: Vec<wc_core::classification::Row>,
+    category_rows_for: Option<(u64, u64)>,
 }
 
 impl LibraryManager {
@@ -733,6 +758,31 @@ impl LibraryManager {
         &self.terminal_type_rows
     }
 
+    /// The category tree, read again when the project or its library changed: the project's
+    /// listed categories and those its symbols and parts (the ones used, not hidden by an
+    /// earlier source) are filed under.
+    pub fn category_rows(&mut self, open: &Open) -> &[wc_core::classification::Row] {
+        use wc_core::classification::Use;
+        let now = (open.revision(), open.library_load());
+        if self.category_rows_for != Some(now) {
+            self.part_rows(open);
+            let used = self
+                .rows
+                .iter()
+                .filter(|r| r.hidden_by.is_none())
+                .map(|r| (r.category.as_str(), Use::Symbol))
+                .chain(
+                    self.part_rows
+                        .iter()
+                        .filter(|r| r.hidden_by.is_none())
+                        .map(|r| (r.category.as_str(), Use::Part)),
+                );
+            self.category_rows = wc_core::classification::rows(&open.project, used);
+            self.category_rows_for = Some(now);
+        }
+        &self.category_rows
+    }
+
     /// The macros listed, read again when the project or its library changed, or a macro was
     /// saved (Save as macro, Save page as macro, the assistant).
     pub fn macro_rows(&mut self, open: &Open) -> &[MacroEntry] {
@@ -762,6 +812,7 @@ impl LibraryManager {
                     ui.selectable_value(&mut self.tab, Tab::Macros, "Macros");
                     ui.selectable_value(&mut self.tab, Tab::Terminations, "Wire terminations");
                     ui.selectable_value(&mut self.tab, Tab::TerminalTypes, "Terminal types");
+                    ui.selectable_value(&mut self.tab, Tab::Classification, "Classification");
                 });
                 ui.separator();
                 match self.tab {
@@ -771,6 +822,7 @@ impl LibraryManager {
                     Tab::Macros => self.macros_tab(ui, open),
                     Tab::Terminations => self.terminations_tab(ui, open),
                     Tab::TerminalTypes => self.terminal_types_tab(ui, open),
+                    Tab::Classification => self.classification_tab(ui, open),
                 }
                 if !self.message.is_empty() {
                     ui.separator();
@@ -1853,6 +1905,159 @@ impl LibraryManager {
             format!("Removed {name} from the list; the terminals that have it keep it.")
         } else {
             format!("{name} is not listed.")
+        };
+    }
+}
+
+impl LibraryManager {
+    fn classification_tab(&mut self, ui: &mut egui::Ui, open: &mut Open) {
+        use wc_core::classification::same;
+        let theme = Theme::of(ui.ctx());
+        ui.label(RichText::new(CLASSIFICATION_NOTE).color(theme.faint));
+        let rows = self.category_rows(open).to_vec();
+        // A pick that no longer exists (taken back by Undo, say) is dropped.
+        if self
+            .picked_category
+            .as_deref()
+            .is_some_and(|p| !rows.iter().any(|r| same(p, &r.path)))
+        {
+            self.picked_category = None;
+        }
+        if rows.is_empty() {
+            ui.label(RichText::new("No categories yet: add one below.").color(theme.faint));
+        }
+        let mut picked = None;
+        egui::ScrollArea::vertical()
+            .id_salt("library manager classification")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for r in &rows {
+                    let mut text = format!("{}{}", "    ".repeat(r.depth), r.name());
+                    let mut uses = Vec::new();
+                    if r.symbols > 0 {
+                        uses.push(format!("{} symbol{}", r.symbols, if r.symbols == 1 { "" } else { "s" }));
+                    }
+                    if r.parts > 0 {
+                        uses.push(format!("{} part{}", r.parts, if r.parts == 1 { "" } else { "s" }));
+                    }
+                    if !uses.is_empty() {
+                        text.push_str(&format!("  ({})", uses.join(", ")));
+                    }
+                    if !r.listed {
+                        text.push_str("  not listed");
+                    }
+                    let on = self.picked_category.as_deref().is_some_and(|p| same(p, &r.path));
+                    if ui.selectable_label(on, text).on_hover_text(&r.path).clicked() {
+                        picked = Some(r.path.clone());
+                    }
+                }
+            });
+        if let Some(path) = picked {
+            self.category_path = path.clone();
+            self.picked_category = Some(path);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Category");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.category_path)
+                    .hint_text("e.g. Motors/AC motors")
+                    .desired_width(260.0),
+            );
+        });
+        let picked = self.picked_category.clone();
+        let listed = picked
+            .as_deref()
+            .is_some_and(|p| open.project.meta.classification.iter().any(|c| same(c, p)));
+        ui.horizontal(|ui| {
+            if ui
+                .button("Add to list")
+                .on_hover_text("Add the category typed to the project's tree")
+                .clicked()
+            {
+                self.add_category(open);
+            }
+            if ui
+                .add_enabled(picked.is_some(), egui::Button::new("Rename"))
+                .on_hover_text(
+                    "Give the picked category the path typed; the categories below it and the project's own symbol and part copies filed there follow",
+                )
+                .clicked()
+            {
+                self.rename_category(open);
+            }
+            if ui
+                .add_enabled(listed, egui::Button::new("Remove from list"))
+                .on_hover_text("Take the picked category off the list; what is filed under it keeps it")
+                .clicked()
+            {
+                self.remove_category(open);
+            }
+        });
+    }
+
+    /// Add the category typed to the project's classification.
+    pub fn add_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let path = wc_core::classification::normalize(&self.category_path);
+        self.message = match add_category(open, &path) {
+            Ok(()) => {
+                self.picked_category = Some(path.clone());
+                format!("Added {path}.")
+            }
+            Err(e) => format!("Not added: {e}"),
+        };
+    }
+
+    /// Give the picked category the path typed, on the project's own copies filed there too.
+    pub fn rename_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(old) = self.picked_category.clone() else {
+            return;
+        };
+        if !self
+            .category_rows(open)
+            .iter()
+            .any(|r| wc_core::classification::same(&r.path, &old))
+        {
+            self.picked_category = None;
+            self.message = format!("Not renamed: {old} is no longer used or listed.");
+            return;
+        }
+        let new = wc_core::classification::normalize(&self.category_path);
+        self.message = match open.rename_category(&old, &new) {
+            Ok((symbols, parts)) => {
+                self.picked_category = Some(new.clone());
+                format!(
+                    "Renamed {old} to {new} ({symbols} symbol cop{}, {parts} part cop{} of the project; a library source's items keep theirs).",
+                    if symbols == 1 { "y" } else { "ies" },
+                    if parts == 1 { "y" } else { "ies" },
+                )
+            }
+            Err(e) => format!("Not renamed: {e}"),
+        };
+    }
+
+    /// Take the picked category off the list.
+    pub fn remove_category(&mut self, open: &mut Open) {
+        if self.shared {
+            self.message = SHARED_NOTE.into();
+            return;
+        }
+        let Some(path) = self.picked_category.clone() else {
+            return;
+        };
+        self.message = if remove_category(open, &path) {
+            format!("Removed {path} from the list; what is filed under it keeps it.")
+        } else {
+            format!("{path} is not listed.")
         };
     }
 }
@@ -3065,6 +3270,117 @@ mod tests {
         assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
         add_termination(&mut o, "ring lug M5")?;
         assert_eq!(o.project.meta.jumpers[0].terminals, ["1", "3"]);
+        Ok(())
+    }
+
+    #[test]
+    fn categories_are_listed_as_a_tree_added_renamed_and_removed_as_undo_steps() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.category = "Switchgear / Coils".into();
+        m.apply(&mut o, "wc.coil", Change::Category);
+        m.start_new_part();
+        m.part_form = PartForm {
+            manufacturer: "Acme".into(),
+            order_number: "R-1".into(),
+            description: "Relay".into(),
+            symbol: "wc.coil".into(),
+            properties: "category = Switchgear\n".into(),
+        };
+        m.apply_part(&mut o, PartChange::Create);
+        assert!(m.message.starts_with("Made part"), "{}", m.message);
+
+        m.tab = Tab::Classification;
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(
+            shown.iter().any(|t| t == "Switchgear  (1 part)  not listed"),
+            "{shown:?}"
+        );
+        let coils = m
+            .category_rows(&o)
+            .iter()
+            .find(|r| r.path == "Switchgear/Coils")
+            .cloned();
+        let Some(coils) = coils else {
+            unreachable!("listed below Switchgear")
+        };
+        assert_eq!(
+            (coils.name(), coils.depth, coils.listed, coils.symbols),
+            ("Coils", 1, false, 1)
+        );
+
+        let steps = o.undo_steps();
+        m.category_path = " switchgear ".into();
+        m.add_category(&mut o);
+        assert_eq!(o.project.meta.classification, ["switchgear"], "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1);
+        m.category_path = "Switchgear".into();
+        m.add_category(&mut o);
+        assert!(m.message.contains("listed already"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps + 1, "a refused add is no undo step");
+        let shown = texts(&ctx, &mut m, &mut o);
+        assert!(shown.iter().any(|t| t == "switchgear  (1 part)"), "{shown:?}");
+
+        // The rename moves the category below it and the project's own copies filed there, as
+        // one undo step.
+        m.picked_category = Some("Switchgear".into());
+        m.category_path = "Panel / Switchgear".into();
+        m.rename_category(&mut o);
+        assert_eq!(
+            m.message,
+            "Renamed Switchgear to Panel/Switchgear (1 symbol copy, 1 part copy of the project; a library source's items keep theirs)."
+        );
+        assert_eq!(o.project.meta.classification, ["Panel/Switchgear"]);
+        let symbol = |o: &Open| o.symbols.get("wc.coil").map(|s| s.category.clone());
+        let part = |o: &Open| {
+            o.vendored_part("acme.r-1")
+                .ok()
+                .and_then(|p| p.properties.get("category").cloned())
+        };
+        assert_eq!(symbol(&o).as_deref(), Some("Panel/Switchgear/Coils"));
+        assert_eq!(part(&o).as_deref(), Some("Panel/Switchgear"));
+        assert_eq!(
+            o.project.lock.symbols.get("wc.coil").map(|e| e.hash.clone()),
+            o.symbols.get("wc.coil").map(|s| s.hash())
+        );
+        assert_eq!(o.undo_steps(), steps + 2);
+        let rows = m.category_rows(&o).to_vec();
+        let paths: Vec<_> = rows.iter().map(|r| r.path.as_str()).collect();
+        assert!(
+            paths
+                .windows(3)
+                .any(|w| w == ["Panel", "Panel/Switchgear", "Panel/Switchgear/Coils"]),
+            "{paths:?}"
+        );
+
+        // A pick taken back by Undo is not renamed again as if it were there.
+        m.category_path = "Fuses".into();
+        m.add_category(&mut o);
+        o.undo();
+        let steps = o.undo_steps();
+        m.picked_category = Some("Fuses".into());
+        m.category_path = "Fuses/Glass".into();
+        m.rename_category(&mut o);
+        assert!(m.message.contains("no longer used or listed"), "{}", m.message);
+        assert_eq!(o.undo_steps(), steps);
+
+        m.picked_category = Some("panel/switchgear".into());
+        m.remove_category(&mut o);
+        assert!(o.project.meta.classification.is_empty(), "{}", m.message);
+        assert_eq!(symbol(&o).as_deref(), Some("Panel/Switchgear/Coils"), "kept");
+        o.undo();
+        o.undo();
+        assert_eq!(o.project.meta.classification, ["switchgear"], "the rename is one step");
+        assert_eq!(symbol(&o).as_deref(), Some("Switchgear / Coils"), "as it was typed");
+        assert_eq!(part(&o).as_deref(), Some("Switchgear"));
+
+        m.shared = true;
+        m.category_path = "Motors".into();
+        m.add_category(&mut o);
+        assert_eq!(m.message, SHARED_NOTE);
         Ok(())
     }
 }
