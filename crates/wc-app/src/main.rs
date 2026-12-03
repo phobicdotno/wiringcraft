@@ -6588,6 +6588,11 @@ impl App {
         if let Some(f) = then {
             f(self);
         }
+        // The preview set aside for the save question is back in the same frame, so no key
+        // pressed in the next one edits the project behind it.
+        if self.dialog.is_none() {
+            self.dialog = self.preview_behind.take();
+        }
     }
 
     /// Print all pages and the reports, or (`current`) the page shown, with this user's Page
