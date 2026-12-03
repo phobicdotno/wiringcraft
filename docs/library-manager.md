@@ -12,9 +12,9 @@ rename replaces, or of a deleted copy, stays until the next save. A new category
 copy's file only with the next save. So a project closed without saving still finds every
 symbol its saved lock pins, in the version it pins.
 
-The window has a tab per kind of item. Today it has five: **Library sources**, **Symbols**,
-**Manufacturer parts**, **Macros** and **Wire terminations**. Title blocks, cable types,
-terminal types and the classification tree follow as their own tabs (issue #2035).
+The window has a tab per kind of item. Today it has six: **Library sources**, **Symbols**,
+**Manufacturer parts**, **Macros**, **Wire terminations** and **Terminal types**. Title blocks,
+cable types and the classification tree follow as their own tabs (issue #2035).
 
 ## Library sources
 
@@ -166,6 +166,28 @@ use it. Pick a row to work on it; letter case and spaces around a name do not co
 - **Rename** gives the picked type the name typed, in the list and on every wire end and row by
   potential that uses it. A name another listed type has is refused.
 - **Remove from list** takes the picked type off the list. The wire ends that use it keep it.
+
+Each change is one undo step of the project.
+
+## Terminal types
+
+The project's terminal types: the kinds of terminal block (`feed-through 2.5 mm²`, `PE`,
+`fuse`, `disconnect`) that a terminal's **Terminal type** row in the Properties panel offers on
+its **▾** button, so the same text is picked each time instead of typed. The list is kept in
+`project.toml` (`terminal_types`) and saved with the project.
+
+A terminal keeps its type as text, in its device's `Terminal type` property (beside `Level`
+for a multi-level terminal, see [terminal-strips.md](terminal-strips.md)), so one the list does
+not have still works: type it in the device properties, where it can also be cleared. The row
+shows for a terminal (a placed symbol with the terminal role) while the list has any type. The
+tab lists the project's types in their order, then those only terminals have, marked **not
+listed**. Each row says how many terminals have it. Pick a row to work on it; letter case and
+spaces around a name do not count.
+
+- **Add to list** adds the name typed at the end of the list. A name already listed is refused.
+- **Rename** gives the picked type the name typed, in the list and on every terminal that has
+  it. A name another listed type has is refused.
+- **Remove from list** takes the picked type off the list. The terminals that have it keep it.
 
 Each change is one undo step of the project.
 
