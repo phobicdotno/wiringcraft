@@ -261,7 +261,8 @@ its own (below): the frame's reference columns and the
 title block's boxes (`[template]` in `project.toml`, edited with **Project > Page template**).
 The tab keeps page templates under a name (`[[saved_title_block]]` in `project.toml`), so a
 project can switch between, say, an A3 and a customer's title block. Each row shows the name,
-the column and box count, and **in use** when the pages are drawn with it now. Pick a row to work
+the column and box count, **in use** when the pages are drawn with it now, and how many pages
+are drawn with it as their own (`3 pages`, their numbers on hover, #2174). Pick a row to work
 on it; letter case and spaces around a name do not count.
 
 - **Save current as** saves the page template in use under the name typed, at the end of the
@@ -273,7 +274,7 @@ on it; letter case and spaces around a name do not count.
 - **Rename** gives the picked title block the name typed, on the pages drawn with it too. A
   name another one has is refused.
 - **Delete** deletes the picked title block. The page template in use stays as it is, and pages
-  drawn with it go back to the project's.
+  drawn with it go back to the project's; the message names those pages.
 
 Each change is one undo step of the project.
 

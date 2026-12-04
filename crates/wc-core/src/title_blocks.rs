@@ -32,6 +32,9 @@ pub struct Row {
     /// Its reference columns and boxes, for the list.
     pub columns: usize,
     pub boxes: usize,
+    /// The numbers of the pages drawn with it as their own (Page properties, #2166), in page
+    /// order.
+    pub pages: Vec<String>,
 }
 
 /// The saved title blocks in their order.
@@ -44,7 +47,31 @@ pub fn rows(p: &Project) -> Vec<Row> {
             in_use: s.template == p.meta.template,
             columns: s.template.columns,
             boxes: s.template.boxes.len(),
+            pages: pages_using(p, &s.name),
         })
+        .collect()
+}
+
+/// The numbers of the pages drawn with saved title block `name` as their own, in page order:
+/// those that name it, except report pages (always on the project's template), and none while
+/// it is not saved or cannot be used ([`Project::template_for`] falls back then). Deleting it
+/// sends them back to the project's template.
+pub fn pages_using(p: &Project, name: &str) -> Vec<String> {
+    // The first one under the name, as `template_for` picks (a hand edit can save two).
+    let usable = p
+        .meta
+        .saved_title_blocks
+        .iter()
+        .find(|s| same(&s.name, name))
+        .is_some_and(|s| s.template.problem().is_none());
+    if !usable {
+        return Vec::new();
+    }
+    p.pages
+        .iter()
+        .filter(|page| page.report.is_none())
+        .filter(|page| page.template.as_deref().is_some_and(|t| same(t, name)))
+        .map(|page| page.number.clone())
         .collect()
 }
 
@@ -119,8 +146,8 @@ pub fn rename(p: &mut Project, old: &str, new: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Delete saved title block `name`; the template in use stays as it is. Returns whether it was
-/// saved.
+/// Delete saved title block `name`; the template in use stays as it is, and pages that named it
+/// ([`pages_using`]) are drawn with that again. Returns whether it was saved.
 pub fn remove(p: &mut Project, name: &str) -> bool {
     let before = p.meta.saved_title_blocks.len();
     p.meta.saved_title_blocks.retain(|s| !same(&s.name, name));
@@ -258,6 +285,30 @@ mod tests {
             "a page on the project's template stays on it"
         );
         assert_eq!(p.template_for(&p.pages[0]).columns, 8);
+        assert_eq!(pages_using(&p, "WIDE"), ["1"]);
+        assert_eq!(rows(&p)[0].pages, ["1"]);
+        assert!(pages_using(&p, "Eight columns").is_empty());
+        // A report page is framed with the project's template whatever it names (#2176 review).
+        p.pages[1].template = Some("Wide".into());
+        p.pages[1].report = Some("parts".into());
+        assert_eq!(p.template_for(&p.pages[1]), &p.meta.template);
+        assert_eq!(pages_using(&p, "wide"), ["1"]);
+        // One that cannot be used draws no page, so it counts none (#2176 review).
+        p.meta.saved_title_blocks[0].template.columns = 0;
+        assert_eq!(p.template_for(&p.pages[0]), &p.meta.template);
+        assert!(pages_using(&p, "wide").is_empty());
+        assert!(rows(&p)[0].pages.is_empty());
+        // A usable one saved under the same name after it (a hand edit) is not drawn either.
+        p.meta.saved_title_blocks.push(SavedTitleBlock {
+            name: "Wide".into(),
+            template: wide(),
+        });
+        assert_eq!(p.template_for(&p.pages[0]), &p.meta.template);
+        assert!(pages_using(&p, "wide").is_empty());
+        p.meta.saved_title_blocks.pop();
+        p.meta.saved_title_blocks[0].template = wide();
+        p.pages[1].template = None;
+        p.pages[1].report = None;
 
         let Ok(json) = serde_json::to_string(&p.pages[0]) else {
             unreachable!("the page did not serialize")
