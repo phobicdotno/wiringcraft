@@ -263,6 +263,9 @@ pub fn export(project: &Project, symbols: &BTreeMap<String, Symbol>, options: &O
                     if page.title.trim().is_empty() {
                         page.title = table.title.clone();
                     }
+                    // The table's rows are paged for the project's title block, so the report
+                    // sheets are framed with it too, not with one the page names (#2166).
+                    page.template = None;
                     show_latest_revision(project, &mut page);
                     page
                 }

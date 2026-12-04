@@ -783,7 +783,7 @@ pub fn draw_network_page(
     pen.ops.push_str("1 J 1 j\n");
     pen.colour(0.0, 0.0, 0.0);
     frame(&mut pen, project, page, index, total, date);
-    let band = project.meta.template.band_height();
+    let band = project.template_for(page).band_height();
     let (x0, x1) = (MARGIN + 10.0, w - MARGIN - 10.0);
     let title_y = MARGIN + layout::HEADER + 10.0;
     let kind = net.kind_label();

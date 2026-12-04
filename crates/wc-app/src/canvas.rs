@@ -1123,7 +1123,12 @@ fn paint_frame(p: &egui::Painter, xf: &Xf, open: &Open, page: &Page, c: Color32,
     let idx = open.project.pages.iter().position(|q| q.id == page.id).unwrap_or(0);
     for m in wc_pdf::frame_marks(&open.project, page, idx, total, "") {
         // A title-block value too small to read at this zoom still shows that it is there.
-        if let Some((a, b)) = value_placeholder(&m, page.size.mm(), open.project.meta.template.band_height(), xf.zoom) {
+        if let Some((a, b)) = value_placeholder(
+            &m,
+            page.size.mm(),
+            open.project.template_for(page).band_height(),
+            xf.zoom,
+        ) {
             p.rect_filled(Rect::from_two_pos(xf.s(a), xf.s(b)), 0.0, faint.gamma_multiply(0.6));
             continue;
         }

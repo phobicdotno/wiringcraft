@@ -1930,6 +1930,11 @@ pub struct Page {
     /// keep the page order: a folder only groups them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The saved title block ([`ProjectMeta::saved_title_blocks`]) this page is drawn with, by
+    /// name; `None`, or a name not saved (any more), draws it with the project's page template
+    /// ([`Project::template_for`], #2166).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// A raster picture under a page: a JPEG or PNG file in the project folder, stretched over a
@@ -1973,6 +1978,7 @@ impl Page {
             clouds: Vec::new(),
             revision_table: None,
             folder: None,
+            template: None,
         }
     }
 
@@ -2348,9 +2354,30 @@ impl Project {
     }
 
     /// The reference column `x` millimetres falls into on `page`, with the column count of the
-    /// project's page template.
+    /// page template it is drawn with ([`Project::template_for`]).
     pub fn column_of(&self, page: &Page, x: f64) -> usize {
-        page.size.column_in(self.meta.template.column_count(), x)
+        page.size.column_in(self.template_for(page).column_count(), x)
+    }
+
+    /// The page template `page` is drawn with: the saved title block it names
+    /// ([`Page::template`]), else the project's ([`ProjectMeta::template`]). A name not saved,
+    /// or a saved one that cannot be used ([`crate::template::PageTemplate::problem`], say
+    /// after a hand edit), falls back to the project's (#2166).
+    pub fn template_for(&self, page: &Page) -> &crate::template::PageTemplate {
+        // A report page's sheets are paged for the project's title block, so the page is framed
+        // with it on screen as in the PDF (#2173 review).
+        page.template
+            .as_deref()
+            .filter(|_| page.report.is_none())
+            .and_then(|name| {
+                self.meta
+                    .saved_title_blocks
+                    .iter()
+                    .find(|s| crate::title_blocks::same(&s.name, name))
+            })
+            .map(|s| &s.template)
+            .filter(|t| t.problem().is_none())
+            .unwrap_or(&self.meta.template)
     }
 
     /// The index of the cover page, if the project has one (the first page marked as cover).
