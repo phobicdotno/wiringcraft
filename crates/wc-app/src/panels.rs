@@ -107,6 +107,51 @@ struct SpecField {
 
 /// Keep the spec buffers in step with the given wires of a page: refilled when the selection
 /// changes, and a field the user is not editing follows changes made elsewhere (undo, the agent).
+/// A cable type's core as the Core list shows it: its name, colour and whether another wire of
+/// the cable is on it (#2162).
+fn core_choice_text(c: &crate::state::CoreChoice) -> String {
+    let mut text = c.name.clone();
+    if !c.colour.is_empty() {
+        text = format!("{text}  {}", c.colour);
+    }
+    if c.used {
+        text.push_str("  (used)");
+    }
+    text
+}
+
+/// A core picked in the Core list goes into the field; returns that it was picked, so the
+/// wire's cable and core are committed ([`commit_wire_cable`]).
+fn pick_core(ps: &mut PanelState, c: &crate::state::CoreChoice) -> bool {
+    ps.core = c.name.clone();
+    true
+}
+
+/// Put wire `id` into the cable and core the fields name, or take it out of its cable when
+/// Cable is empty, as one undo step; a cable tag that cannot be read is shown as the error.
+fn commit_wire_cable(open: &mut Open, page_idx: usize, id: &str, ps: &mut PanelState) {
+    let cable = ps.cable.trim();
+    if cable.is_empty() {
+        ps.cable_error = None;
+        open.set_wire_cable(page_idx, id, None);
+        return;
+    }
+    match DeviceTag::parse(cable) {
+        Ok(tag) => {
+            ps.cable_error = None;
+            open.set_wire_cable(
+                page_idx,
+                id,
+                Some(wc_core::CableCore {
+                    cable: tag,
+                    core: ps.core.trim().to_owned(),
+                }),
+            );
+        }
+        Err(e) => ps.cable_error = Some(e.to_string()),
+    }
+}
+
 fn load_spec(open: &Open, page: usize, ids: &[String], ps: &mut PanelState) {
     let fresh = ps.spec_for.0 != page || ps.spec_for.1 != ids;
     if fresh {
@@ -1963,23 +2008,15 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                 .width(18.0)
                                 .show_ui(ui, |ui| {
                                     for c in &cores {
-                                        let on = c.name.trim().eq_ignore_ascii_case(ps.core.trim());
-                                        let mut text = c.name.clone();
-                                        if !c.colour.is_empty() {
-                                            text = format!("{text}  {}", c.colour);
-                                        }
-                                        if c.used {
-                                            text.push_str("  (used)");
-                                        }
-                                        let label = ui.selectable_label(on, text);
+                                        let on = c.name.trim().to_uppercase() == ps.core.trim().to_uppercase();
+                                        let label = ui.selectable_label(on, core_choice_text(c));
                                         let label = if c.used {
                                             label.on_hover_text("Another wire of this cable is on this core")
                                         } else {
                                             label
                                         };
                                         if label.clicked() {
-                                            ps.core = c.name.clone();
-                                            picked = true;
+                                            picked = pick_core(ps, c);
                                         }
                                     }
                                 });
@@ -1988,26 +2025,7 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                     });
                     ui.end_row();
                     if r.inner || rc.inner {
-                        let cable = ps.cable.trim();
-                        if cable.is_empty() {
-                            ps.cable_error = None;
-                            open.set_wire_cable(page_idx, &id, None);
-                        } else {
-                            match DeviceTag::parse(cable) {
-                                Ok(tag) => {
-                                    ps.cable_error = None;
-                                    open.set_wire_cable(
-                                        page_idx,
-                                        &id,
-                                        Some(wc_core::CableCore {
-                                            cable: tag,
-                                            core: ps.core.trim().to_owned(),
-                                        }),
-                                    );
-                                }
-                                Err(e) => ps.cable_error = Some(e.to_string()),
-                            }
-                        }
+                        commit_wire_cable(open, page_idx, &id, ps);
                     }
                     if let Some(e) = &ps.cable_error {
                         ui.label("");
@@ -3006,6 +3024,59 @@ fn drawing_rows(g: &Shape) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Picking a core in the Core list puts the wire on it as one undo step, and the list
+    /// shows each core's colour and whether another wire uses it (#2162).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_core_picked_from_the_cable_type_puts_the_wire_on_it_as_one_undo_step() {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let free = |x| wc_core::Endpoint::Point {
+            at: wc_core::geom::Point::new(x, 10.0),
+        };
+        o.add_wire(page, free(10.0), free(20.0), vec![]);
+        o.add_wire(page, free(30.0), free(40.0), vec![]);
+        let a = o.project.pages[page].wires[0].id.clone();
+        let b = o.project.pages[page].wires[1].id.clone();
+        let mut part = wc_core::Part {
+            id: "acme.cable3".into(),
+            ..wc_core::Part::default()
+        };
+        part.properties.insert("Kind".into(), "Cable".into());
+        part.properties
+            .insert("Core colours".into(), "1 BN, 2 BU, PE GNYE".into());
+        o.parts.insert(part.id.clone(), part);
+        let mut ps = PanelState {
+            cable: "-W1".into(),
+            core: "1".into(),
+            ..PanelState::default()
+        };
+        commit_wire_cable(&mut o, page, &a, &mut ps);
+        let w1 = DeviceTag::parse("-W1").unwrap();
+        o.project.devices.get_mut(&w1).unwrap().part = Some("acme.cable3".into());
+
+        let choices = o.cable_core_choices(&w1, page, &b);
+        let shown: Vec<String> = choices.iter().map(core_choice_text).collect();
+        assert_eq!(shown, ["1  BN  (used)", "2  BU", "PE  GNYE"]);
+        let mut ps = PanelState {
+            cable: "-W1".into(),
+            ..PanelState::default()
+        };
+        let mark = o.undo_mark();
+        assert!(pick_core(&mut ps, &choices[2]));
+        commit_wire_cable(&mut o, page, &b, &mut ps);
+        let core = |o: &Open| o.project.pages[page].wires[1].cable.as_ref().map(|c| c.core.clone());
+        assert_eq!(core(&o).as_deref(), Some("PE"));
+        assert_eq!(o.undo_mark(), mark + 1);
+        assert!(o.undo());
+        assert_eq!(core(&o), None);
+        // A cable tag that cannot be read is shown and changes nothing.
+        ps.cable = "-".into();
+        commit_wire_cable(&mut o, page, &b, &mut ps);
+        assert!(ps.cable_error.is_some());
+        assert_eq!(core(&o), None);
+    }
 
     /// A long status message is cut short to the room left by the right-hand texts, so the
     /// status bar stays inside a narrow window instead of running under them (#1478).
