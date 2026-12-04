@@ -648,6 +648,17 @@ impl TakenParts {
     }
 }
 
+/// A core of a cable's type, as the Properties panel's Core picker lists it
+/// ([`Open::cable_core_choices`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreChoice {
+    pub name: String,
+    /// Its colour, e.g. `BN`; empty when it has none.
+    pub colour: String,
+    /// Another wire of the cable names this core already.
+    pub used: bool,
+}
+
 pub struct Open {
     pub dir: PathBuf,
     pub project: Project,
@@ -6520,6 +6531,46 @@ impl Open {
             .filter_map(|w| w.cable.as_ref().map(|c| c.cable.clone()))
             .collect();
         set.into_iter().collect()
+    }
+
+    /// The cores of cable `cable`'s type, for the Core picker (#2162): empty when its device has
+    /// no part, or one that is not a cable type ([`wc_core::cable_type::is_cable`]). Each core
+    /// says whether a wire other than `wire` on page `page` already names it (ignoring case and
+    /// the spaces around it); overview and graphic pages do not count.
+    pub fn cable_core_choices(&self, cable: &DeviceTag, page: usize, wire: &str) -> Vec<CoreChoice> {
+        use wc_core::cable_type::{CableType, is_cable};
+        let Some(part) = self
+            .project
+            .devices
+            .get(cable)
+            .and_then(|d| d.part.as_ref())
+            .and_then(|id| self.parts.get(id))
+            .filter(|p| is_cable(p))
+        else {
+            return Vec::new();
+        };
+        let used: Vec<String> = self
+            .project
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, pg)| !pg.overview && !pg.graphic)
+            .flat_map(|(i, pg)| pg.wires.iter().map(move |w| (i, w)))
+            .filter(|(i, w)| !(*i == page && w.id == wire))
+            .filter_map(|(_, w)| w.cable.as_ref())
+            .filter(|c| &c.cable == cable)
+            .map(|c| c.core.trim().to_uppercase())
+            .filter(|c| !c.is_empty())
+            .collect();
+        CableType::of(part)
+            .cores
+            .into_iter()
+            .map(|c| CoreChoice {
+                used: used.contains(&c.name.trim().to_uppercase()),
+                name: c.name,
+                colour: c.colour,
+            })
+            .collect()
     }
 
     /// Position of a pin on a page.
@@ -12600,6 +12651,55 @@ pub(crate) mod tests {
             o.project.pages[page].wires[0].cable.as_ref().map(|c| c.core.as_str()),
             Some("BN")
         );
+    }
+
+    /// The Core picker lists the cable type's cores and marks those other wires use (#2162).
+    #[test]
+    fn a_cable_types_cores_are_offered_for_a_wire_with_the_used_ones_marked() {
+        let (_tmp, mut o) = project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let free = |x| Endpoint::Point {
+            at: Point::new(x, 10.0),
+        };
+        o.add_wire(page, free(10.0), free(20.0), vec![]);
+        o.add_wire(page, free(30.0), free(40.0), vec![]);
+        let a = o.project.pages[page].wires[0].id.clone();
+        let b = o.project.pages[page].wires[1].id.clone();
+        let w1 = DeviceTag::parse("-W1").unwrap();
+        let on = |core: &str| {
+            Some(wc_core::CableCore {
+                cable: w1.clone(),
+                core: core.into(),
+            })
+        };
+        o.set_wire_cable(page, &a, on("1"));
+        // A cable without a cable-type part offers nothing.
+        assert!(o.cable_core_choices(&w1, page, &b).is_empty());
+        let mut part = Part {
+            id: "acme.cable3".into(),
+            ..Part::default()
+        };
+        part.properties.insert("Kind".into(), "Cable".into());
+        part.properties
+            .insert("Core colours".into(), "1 BN, 2 BU, PE GNYE".into());
+        o.parts.insert(part.id.clone(), part);
+        o.project.devices.get_mut(&w1).unwrap().part = Some("acme.cable3".into());
+        let choices = o.cable_core_choices(&w1, page, &b);
+        let seen: Vec<_> = choices
+            .iter()
+            .map(|c| (c.name.as_str(), c.colour.as_str(), c.used))
+            .collect();
+        assert_eq!(seen, vec![("1", "BN", true), ("2", "BU", false), ("PE", "GNYE", false)]);
+        // The wire's own core is not marked as used by another.
+        assert!(!o.cable_core_choices(&w1, page, &a)[0].used);
+        // Picking a core puts the wire on it as one undo step.
+        let mark = o.undo_mark();
+        o.set_wire_cable(page, &b, on(&choices[2].name));
+        assert_eq!(o.undo_mark(), mark + 1);
+        assert!(o.cable_core_choices(&w1, page, &a)[2].used);
+        // A part that is not a cable type offers nothing.
+        o.parts.get_mut("acme.cable3").unwrap().properties.remove("Kind");
+        assert!(o.cable_core_choices(&w1, page, &b).is_empty());
     }
 
     #[test]
