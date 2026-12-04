@@ -732,6 +732,20 @@ pub fn remove_title_block(open: &mut Open, name: &str) -> bool {
     edit_project(open, |p| Ok(wc_core::title_blocks::remove(p, name))).unwrap_or(false)
 }
 
+/// How many pages a saved title block is drawn on as their own (`3 pages`), or `None` for none.
+fn pages_count(pages: &[String]) -> Option<String> {
+    match pages.len() {
+        0 => None,
+        1 => Some("1 page".into()),
+        n => Some(format!("{n} pages")),
+    }
+}
+
+/// Page numbers as a list for a message or tooltip (`1, 3, 4`).
+fn page_numbers(pages: &[String]) -> String {
+    pages.join(", ")
+}
+
 /// What the macros tab changes, shown on it.
 pub const MACROS_NOTE: &str = "Rename, Delete and Move to library change the project's own macros (its macros folder), each one undo step; Copy to project takes a library source's macro into the project. A library's macro files are not changed here.";
 
@@ -2631,11 +2645,19 @@ impl LibraryManager {
                     if r.in_use {
                         text.push_str("  in use");
                     }
+                    if let Some(count) = pages_count(&r.pages) {
+                        text.push_str("  ");
+                        text.push_str(&count);
+                    }
                     let on = self
                         .picked_title_block
                         .as_deref()
                         .is_some_and(|p| wc_core::title_blocks::same(p, &r.name));
-                    if ui.selectable_label(on, text).clicked() {
+                    let mut label = ui.selectable_label(on, text);
+                    if !r.pages.is_empty() {
+                        label = label.on_hover_text(format!("Drawn with it as their own: {}", page_numbers(&r.pages)));
+                    }
+                    if label.clicked() {
                         picked = Some(r.name.clone());
                     }
                 }
@@ -2685,7 +2707,7 @@ impl LibraryManager {
             }
             if ui
                 .add_enabled(picked, egui::Button::new("Delete"))
-                .on_hover_text("Delete the picked title block; the page template in use stays")
+                .on_hover_text("Delete the picked title block; the page template in use stays, and pages drawn with it go back to that")
                 .clicked()
             {
                 self.remove_title_block(open);
@@ -2784,9 +2806,18 @@ impl LibraryManager {
         let Some(name) = self.picked_saved_title_block(open, "deleted") else {
             return;
         };
+        let pages = wc_core::title_blocks::pages_using(&open.project, &name);
         remove_title_block(open, &name);
         self.picked_title_block = None;
-        self.message = format!("Deleted {name}; the page template in use stays.");
+        self.message = if pages.is_empty() {
+            format!("Deleted {name}; the page template in use stays.")
+        } else {
+            let (s, go) = if pages.len() == 1 { ("", "goes") } else { ("s", "go") };
+            format!(
+                "Deleted {name}; the page template in use stays, and page{s} {} {go} back to it.",
+                page_numbers(&pages)
+            )
+        };
     }
 }
 
@@ -4075,6 +4106,67 @@ mod tests {
             assert_eq!(o.undo_steps(), steps, "{what}");
         }
         Ok(())
+    }
+
+    /// Each saved title block's row says how many pages are drawn with it as their own (their
+    /// numbers on hover), and deleting one that pages use says they go back to the project's
+    /// template (#2174).
+    #[test]
+    fn title_block_rows_count_the_pages_drawn_with_them() {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::TitleBlocks;
+        m.title_block_name = "Wide".into();
+        m.save_title_block(&mut o);
+        m.title_block_name = "Spare".into();
+        m.save_title_block(&mut o);
+        let numbers: Vec<String> = o.project.pages.iter().map(|p| p.number.clone()).collect();
+        assert!(numbers.len() >= 2, "{numbers:?}");
+        for page in &mut o.project.pages {
+            page.template = Some("wide".into());
+        }
+        let t = o.project.meta.template.clone();
+        let boxes = t.boxes.len();
+        let shown = texts(&ctx, &mut m, &mut o);
+        let wide = format!(
+            "Wide  ({} columns, {boxes} boxes)  in use  {} pages",
+            t.columns,
+            numbers.len()
+        );
+        assert!(shown.contains(&wide), "{shown:?}");
+        let spare = format!("Spare  ({} columns, {boxes} boxes)  in use", t.columns);
+        assert!(shown.contains(&spare), "a block no page names has no count: {shown:?}");
+        assert_eq!(pages_count(&numbers[..1]).as_deref(), Some("1 page"));
+        assert_eq!(pages_count(&[]), None);
+
+        m.picked_title_block = Some("Spare".into());
+        m.remove_title_block(&mut o);
+        assert_eq!(m.message, "Deleted Spare; the page template in use stays.");
+        o.project.pages[1].template = None;
+        m.picked_title_block = Some("Wide".into());
+        m.remove_title_block(&mut o);
+        assert_eq!(
+            m.message,
+            format!(
+                "Deleted Wide; the page template in use stays, and page {} goes back to it.",
+                numbers[0]
+            )
+        );
+        for page in &mut o.project.pages {
+            page.template = Some("Gone".into());
+        }
+        m.title_block_name = "Gone".into();
+        m.save_title_block(&mut o);
+        m.remove_title_block(&mut o);
+        assert_eq!(
+            m.message,
+            format!(
+                "Deleted Gone; the page template in use stays, and pages {} go back to it.",
+                numbers.join(", ")
+            )
+        );
     }
 
     /// A list edit right after a terminal moved keeps the jumper that followed the move: the
