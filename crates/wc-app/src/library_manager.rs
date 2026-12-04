@@ -689,6 +689,11 @@ pub fn rename_terminal_type(open: &mut Open, old: &str, new: &str) -> Result<usi
 }
 
 /// What the classification tab is for, shown on it.
+/// The categories the project lists, as full paths in tree order, for a category field's ▾.
+pub fn listed_categories(rows: &[wc_core::classification::Row]) -> Vec<String> {
+    rows.iter().filter(|r| r.listed).map(|r| r.path.clone()).collect()
+}
+
 pub const CLASSIFICATION_NOTE: &str = "The project's category tree, to file symbols and parts under. A / goes one level down (Motors/AC motors). Symbols and parts keep their category as text, so one the list does not have still works; it shows here as not listed. Rename also moves the categories below it and the project's own symbol and part copies filed there; a library source's items keep theirs.";
 
 /// Add category `path` to the project's classification, as one undo step.
@@ -1245,6 +1250,7 @@ impl LibraryManager {
             }
         });
         let own = origin == Origin::Project;
+        let listed = listed_categories(self.category_rows(open));
         ui.add_enabled_ui(own, |ui| {
             egui::Grid::new("library manager symbol")
                 .num_columns(3)
@@ -1262,9 +1268,23 @@ impl LibraryManager {
                     ui.end_row();
                     ui.label("Category");
                     ui.add(egui::TextEdit::singleline(&mut self.category).desired_width(220.0));
-                    if ui.button("Set category").clicked() {
-                        self.apply(open, &id, Change::Category);
-                    }
+                    ui.horizontal(|ui| {
+                        if !listed.is_empty() {
+                            ui.menu_button("▾", |ui| {
+                                for path in &listed {
+                                    if ui.button(path).clicked() {
+                                        self.category = path.clone();
+                                        ui.close_menu();
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text("Pick one of the project's categories (Classification tab)");
+                        }
+                        if ui.button("Set category").clicked() {
+                            self.apply(open, &id, Change::Category);
+                        }
+                    });
                     ui.end_row();
                 });
             if ui
@@ -3048,6 +3068,104 @@ mod tests {
                 .any(|t| t.starts_with("wc.coil") && t.contains("[project copy]")),
             "{shown:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_symbol_category_is_picked_from_the_listed_categories() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        o.place(1, "wc.coil", wc_core::geom::Point::new(40.0, 40.0))?;
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut m = LibraryManager::for_project(&o);
+        m.tab = Tab::Symbols;
+        m.query = "wc.coil".into();
+        m.pick((Origin::Project, "wc.coil".into()));
+        // The texts a frame paints, with where each one is, after `events`.
+        let mut syncs = Syncs::default();
+        let mut frame = |m: &mut LibraryManager, o: &mut Open, events: Vec<egui::Event>| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    m.show(ctx, o, &mut syncs);
+                },
+            )
+            .shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let click = |pos: egui::Pos2| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let find = |texts: &[(String, egui::Pos2)], want: &str| texts.iter().find(|(t, _)| t == want).map(|(_, p)| *p);
+
+        // With no categories listed, the field has no ▾.
+        // A few frames, so the window and its grid columns have their sizes.
+        for _ in 0..4 {
+            let _ = frame(&mut m, &mut o, Vec::new());
+        }
+        let texts = frame(&mut m, &mut o, Vec::new());
+        assert!(find(&texts, "Set category").is_some(), "{texts:?}");
+        assert!(find(&texts, "▾").is_none(), "{texts:?}");
+
+        add_category(&mut o, "Relays")?;
+        add_category(&mut o, "Motors/AC motors")?;
+        // A few frames, so the window and its grid columns have their sizes.
+        for _ in 0..4 {
+            let _ = frame(&mut m, &mut o, Vec::new());
+        }
+        let texts = frame(&mut m, &mut o, Vec::new());
+        let arrow = find(&texts, "▾").ok_or_else(|| format!("a ▾ by the category: {texts:?}"))?;
+        let _ = frame(&mut m, &mut o, click(arrow));
+        let mut texts = frame(&mut m, &mut o, Vec::new());
+        if find(&texts, "Relays").is_none() {
+            texts = frame(&mut m, &mut o, Vec::new());
+        }
+        // Both listed categories, as full paths; "Motors" above is not listed itself.
+        assert!(find(&texts, "Relays").is_some(), "{texts:?}");
+        assert!(find(&texts, "Motors").is_none(), "{texts:?}");
+        let item = find(&texts, "Motors/AC motors").ok_or_else(|| format!("the menu lists the paths: {texts:?}"))?;
+        let steps = o.undo_steps();
+        let _ = frame(&mut m, &mut o, click(item));
+        assert_eq!(m.category, "Motors/AC motors");
+        assert_eq!(o.undo_steps(), steps, "picking only fills the field");
+
+        // Set category files the copy under it, as one undo step.
+        // A few frames, so the window and its grid columns have their sizes.
+        for _ in 0..4 {
+            let _ = frame(&mut m, &mut o, Vec::new());
+        }
+        let texts = frame(&mut m, &mut o, Vec::new());
+        let set = find(&texts, "Set category").ok_or_else(|| format!("Set category: {texts:?}"))?;
+        let _ = frame(&mut m, &mut o, click(set));
+        assert_eq!(
+            o.symbols.get("wc.coil").map(|s| s.category.as_str()),
+            Some("Motors/AC motors"),
+            "{}",
+            m.message
+        );
+        assert_eq!(o.undo_steps(), steps + 1);
         Ok(())
     }
 

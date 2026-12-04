@@ -66,7 +66,10 @@ Pick a symbol to work on it:
     project or a library source already has (ignoring case) is refused, and a black box's own
     symbol is not renamed. A new id that differs from the old one only in letter case is
     refused too: on Windows and macOS both name the same file.
-  - **Set category** moves the copy to another category.
+  - **Set category** moves the copy to another category. When the project lists categories
+    (Classification tab), the **▾** next to the field lists them as full paths
+    (`Motors/AC motors`): picking one fills the field, so the same path is used instead of
+    typed. Typing a category stays possible.
   - **Delete** removes the copy. It is refused while a page places the symbol, and the message
     names those pages.
   - Rename and Delete are also refused while one of the project's macros (its `macros` folder)
