@@ -1064,6 +1064,102 @@ fn check_cable_cores_ignore_overview_wiring_that_joins_connections() {
     assert_eq!(found(&p), expected);
 }
 
+/// A wire's core is checked against the cores of its cable's type (#2163): a core the type
+/// does not have is named once, and so is a cable whose wires name more cores than it has.
+#[test]
+fn check_names_a_core_its_cable_type_does_not_have() {
+    let (mut p, s, mut parts) = fixture();
+    let mut cable = Part {
+        id: "acme.c3".into(),
+        ..Default::default()
+    };
+    cable.properties.insert("Kind".into(), "Cable".into());
+    cable
+        .properties
+        .insert("Core colours".into(), "1 BN, 2 BU, PE GNYE".into());
+    parts.insert(cable.id.clone(), cable);
+    let w1 = DeviceTag::parse("-W1").unwrap();
+    p.devices.insert(
+        w1.clone(),
+        Device {
+            part: Some("acme.c3".into()),
+            ..Default::default()
+        },
+    );
+    let found = |p: &Project, parts: &BTreeMap<String, Part>| {
+        let i = Inputs {
+            project: p,
+            symbols: &s,
+            parts,
+        };
+        check(&i)
+            .into_iter()
+            .filter(|f| f.message.contains("cable type"))
+            .map(|f| (f.page_id, f.item, f.message))
+            .collect::<Vec<_>>()
+    };
+    let set_core = |p: &mut Project, id: &str, core: &str| {
+        if let Some(w) = p.pages[0].wires.iter_mut().find(|w| w.id == id) {
+            w.cable = Some(wc_core::CableCore {
+                cable: w1.clone(),
+                core: core.into(),
+            });
+        }
+    };
+    // Cores the type has, in any letter case.
+    set_core(&mut p, "w1", "1");
+    set_core(&mut p, "w2", " pe ");
+    set_core(&mut p, "w3", "2");
+    assert!(found(&p, &parts).is_empty());
+    // A wire naming only its cable names no core.
+    set_core(&mut p, "w4", "");
+    assert!(found(&p, &parts).is_empty());
+    // Core 3 is not one of -W1's.
+    set_core(&mut p, "w3", "3");
+    let core3 = (
+        Some("p2".to_owned()),
+        Some("w3".to_owned()),
+        "cable core -W1:3 is not a core of its cable type (cores 1, 2, PE)".to_owned(),
+    );
+    assert_eq!(found(&p, &parts), std::slice::from_ref(&core3));
+    // Four cores named on a three-core cable: said once, on the fourth core's wire.
+    set_core(&mut p, "w4", "2");
+    assert_eq!(
+        found(&p, &parts),
+        [
+            (
+                Some("p2".to_owned()),
+                Some("w4".to_owned()),
+                "cable -W1 has 4 cores named on its wires, its cable type has 3".to_owned(),
+            ),
+            core3,
+        ]
+    );
+    // Letter case outside ASCII counts the same: `ø` is core `Ø`, in any wire order.
+    let mut nordic = parts.clone();
+    if let Some(c) = nordic.get_mut("acme.c3") {
+        c.properties.insert("Core colours".into(), "1 BN, Ø GNYE".into());
+    }
+    set_core(&mut p, "w1", "ø");
+    set_core(&mut p, "w2", "Ø");
+    set_core(&mut p, "w3", "1");
+    set_core(&mut p, "w4", "");
+    assert!(found(&p, &nordic).is_empty());
+    set_core(&mut p, "w1", "Ø");
+    set_core(&mut p, "w2", "ø");
+    assert!(found(&p, &nordic).is_empty());
+    // A cable whose part is not a cable type is not checked, nor one without a part.
+    let mut plain = parts.clone();
+    if let Some(c) = plain.get_mut("acme.c3") {
+        c.properties.remove("Kind");
+    }
+    assert!(found(&p, &plain).is_empty());
+    if let Some(d) = p.devices.get_mut(&w1) {
+        d.part = None;
+    }
+    assert!(found(&p, &parts).is_empty());
+}
+
 #[test]
 fn wires_on_an_overview_page_are_not_listed_twice() {
     let (mut p, s, parts) = fixture();
