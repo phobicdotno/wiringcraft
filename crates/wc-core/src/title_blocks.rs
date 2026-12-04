@@ -57,11 +57,13 @@ pub fn rows(p: &Project) -> Vec<Row> {
 /// it is not saved or cannot be used ([`Project::template_for`] falls back then). Deleting it
 /// sends them back to the project's template.
 pub fn pages_using(p: &Project, name: &str) -> Vec<String> {
+    // The first one under the name, as `template_for` picks (a hand edit can save two).
     let usable = p
         .meta
         .saved_title_blocks
         .iter()
-        .any(|s| same(&s.name, name) && s.template.problem().is_none());
+        .find(|s| same(&s.name, name))
+        .is_some_and(|s| s.template.problem().is_none());
     if !usable {
         return Vec::new();
     }
@@ -296,6 +298,14 @@ mod tests {
         assert_eq!(p.template_for(&p.pages[0]), &p.meta.template);
         assert!(pages_using(&p, "wide").is_empty());
         assert!(rows(&p)[0].pages.is_empty());
+        // A usable one saved under the same name after it (a hand edit) is not drawn either.
+        p.meta.saved_title_blocks.push(SavedTitleBlock {
+            name: "Wide".into(),
+            template: wide(),
+        });
+        assert_eq!(p.template_for(&p.pages[0]), &p.meta.template);
+        assert!(pages_using(&p, "wide").is_empty());
+        p.meta.saved_title_blocks.pop();
         p.meta.saved_title_blocks[0].template = wide();
         p.pages[1].template = None;
         p.pages[1].report = None;
