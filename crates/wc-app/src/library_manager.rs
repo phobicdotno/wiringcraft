@@ -357,6 +357,39 @@ pub struct PartForm {
     pub properties: String,
 }
 
+/// Properties text with its `Category` line moved to the renamed category. Line by line, so a
+/// draft that does not parse yet (a line still being typed) keeps every other line as typed
+/// and still gets the new category.
+fn category_renamed(properties: &str, old: &str, new: &str) -> String {
+    use wc_core::classification::renamed;
+    let mut text = String::new();
+    for line in properties.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let end = line.get(body.len()..).unwrap_or_default();
+        match body.split_once('=') {
+            Some((k, v)) if k.trim().eq_ignore_ascii_case("category") => match renamed(v, old, new) {
+                Some(c) => text.push_str(&format!("{} = {c}{end}", k.trim_end())),
+                None => text.push_str(line),
+            },
+            _ => text.push_str(line),
+        }
+    }
+    text
+}
+
+/// One field of a form saved over the copy as it is now: a field left as it was filled
+/// (`loaded`) takes `now`'s value, and one changed here is kept. False when it was changed
+/// both here and elsewhere to different values. Values are compared trimmed, as saved.
+fn merge_field(mine: &mut String, loaded: &str, now: &str) -> bool {
+    let (m, l, n) = (mine.trim(), loaded.trim(), now.trim());
+    if m == l {
+        now.clone_into(mine);
+        true
+    } else {
+        n == l || m == n
+    }
+}
+
 impl PartForm {
     /// The form filled from `p`.
     pub fn of(p: &wc_core::Part) -> Self {
@@ -1739,9 +1772,7 @@ impl LibraryManager {
             ("Symbol", &mut out.symbol, &loaded.symbol, &now.symbol),
         ];
         for (name, mine, loaded, now) in fields {
-            if mine == loaded {
-                mine.clone_from(now);
-            } else if now != loaded && mine != now {
+            if !merge_field(mine, loaded, now) {
                 return Err(changed(name));
             }
         }
@@ -2273,21 +2304,10 @@ impl LibraryManager {
         if let Some(c) = renamed(&self.category, old, new) {
             self.category = c;
         }
-        // Line by line, so a draft that does not parse yet (a line still being typed) keeps
-        // every other line as typed and still gets the new category.
-        let mut text = String::new();
-        for line in self.part_form.properties.split_inclusive('\n') {
-            let body = line.trim_end_matches(['\r', '\n']);
-            let end = line.get(body.len()..).unwrap_or_default();
-            match body.split_once('=') {
-                Some((k, v)) if k.trim().eq_ignore_ascii_case("category") => match renamed(v, old, new) {
-                    Some(c) => text.push_str(&format!("{} = {c}{end}", k.trim_end())),
-                    None => text.push_str(line),
-                },
-                _ => text.push_str(line),
-            }
-        }
-        self.part_form.properties = text;
+        self.part_form.properties = category_renamed(&self.part_form.properties, old, new);
+        // The values the form was filled with follow too: the rename is a change made
+        // elsewhere, so an Undo of it is not saved back over by Save changes (#2172 review).
+        self.part_loaded.properties = category_renamed(&self.part_loaded.properties, old, new);
     }
 
     /// Take the picked category off the list.
@@ -2533,9 +2553,7 @@ impl LibraryManager {
             ("Outer diameter", &mut out.diameter, &loaded.diameter, &now.diameter),
         ];
         for (name, mine, loaded, now) in fields {
-            if mine == loaded {
-                mine.clone_from(now);
-            } else if now != loaded && mine != now {
+            if !merge_field(mine, loaded, now) {
                 return Err(format!(
                     "{name} was changed elsewhere since this cable type was picked: pick it again to see its values."
                 ));
@@ -4431,6 +4449,81 @@ mod tests {
         );
         assert_eq!(o.undo_steps(), steps);
         assert_eq!(prop(&o, "Coil")?.as_deref(), Some("12 V"));
+        Ok(())
+    }
+
+    /// A value typed here that only differs by spaces from one saved elsewhere is no conflict,
+    /// and a category rename the parts form followed is not saved back after its Undo
+    /// (#2172 review).
+    #[test]
+    fn part_saves_ignore_spaces_and_an_undone_category_rename() -> Result<(), String> {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let mut m = LibraryManager::for_project(&o);
+        m.start_new_part();
+        m.part_form = PartForm {
+            manufacturer: "Acme".into(),
+            order_number: "R-9".into(),
+            description: "Relay".into(),
+            properties: "Category = Relays\nCoil = 24 V".into(),
+            ..PartForm::default()
+        };
+        m.apply_part(&mut o, PartChange::Create);
+        let id = "acme.r-9";
+        assert!(m.message.starts_with("Made part"), "{}", m.message);
+        let _ = m.part_rows(&o);
+        m.pick_part((Origin::Project, id.to_owned()));
+
+        // The same description typed here with a space after it, as saved elsewhere.
+        let mut p = o.vendored_part(id)?;
+        p.description = "New".into();
+        o.edit_part_copy(id, &p)?;
+        m.part_form.description = "New ".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(o.vendored_part(id)?.description, "New");
+        // A different one is still refused.
+        let mut p = o.vendored_part(id)?;
+        p.description = "Elsewhere".into();
+        o.edit_part_copy(id, &p)?;
+        m.part_form.description = "Here".into();
+        m.apply_part(&mut o, PartChange::Save);
+        assert!(
+            m.message.starts_with("Description was changed elsewhere"),
+            "{}",
+            m.message
+        );
+        m.part_form.description = "Elsewhere".into();
+
+        // Its category renamed, the rename undone, then Save changes: the category stays
+        // undone.
+        let category = |o: &Open| -> Result<Option<String>, String> {
+            Ok(o.vendored_part(id)?.properties.get("Category").cloned())
+        };
+        let _ = m.category_rows(&o);
+        m.picked_category = Some("Relays".into());
+        m.category_path = "Coils".into();
+        m.rename_category(&mut o);
+        assert!(m.message.starts_with("Renamed"), "{}", m.message);
+        assert_eq!(category(&o)?.as_deref(), Some("Coils"));
+        assert!(
+            m.part_form.properties.contains("Category = Coils"),
+            "{}",
+            m.part_form.properties
+        );
+        o.undo();
+        assert_eq!(category(&o)?.as_deref(), Some("Relays"));
+        m.part_form.properties = m.part_form.properties.replace("24 V", "230 V");
+        m.apply_part(&mut o, PartChange::Save);
+        assert_eq!(m.message, format!("Saved part {id}."));
+        assert_eq!(
+            category(&o)?.as_deref(),
+            Some("Relays"),
+            "the undone rename stays undone"
+        );
+        assert_eq!(
+            o.vendored_part(id)?.properties.get("Coil").map(String::as_str),
+            Some("230 V")
+        );
         Ok(())
     }
 

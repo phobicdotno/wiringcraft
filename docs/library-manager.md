@@ -106,7 +106,8 @@ says which one wins.
     properties. Its id, contacts, footprint and 3D model stay; the id is not renamed. A value
     changed since the part was picked (on the Cable types tab, elsewhere, or by Undo) is kept
     for each field, and each property by name, left as it was in the form; one changed in both
-    places is refused, naming it.
+    places is refused, naming it. Spaces around a value do not count, and a category rename
+    (or its Undo) counts as a change made elsewhere.
   - **Delete** removes the copy. It is refused while a device (as its part or an accessory) or
     a terminal-strip jumper uses it, and the message names them.
 - A **library source's** part is shown but not changed here: Save changes and Delete are
