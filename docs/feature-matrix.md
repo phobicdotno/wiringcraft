@@ -167,7 +167,7 @@ For the other areas, the chapter to read in each help is:
 |---|---|---|---|---|
 | Cables as devices with cores | yes | yes | yes | done |
 | Cable list report | yes | yes | yes | done |
-| Cable types from the catalog | yes | yes | yes: cable types as parts with their cores, from SolidWorks archives (`import swe-library`) | done (#62) |
+| Cable types from the catalog | yes | yes | yes: cable types as parts with their cores, from SolidWorks archives (`import swe-library`); a wire's Core picks from its cable type's cores in the Properties panel (#2162) | done (#62) |
 | Cable routing through ducts and length calculation | add-on (Pro Panel) | yes (3D) | partly: `panel lengths`, the wire list's `Length` column and the cut list (`export cut-list`, File → Export → Cut list, and the `cut-list` report for the PDF and the Reports window) estimate each wire's length on the plate in 2D, from device into the nearest duct, along the joined ducts and out ([docs](panel-layouts.md#wire-lengths)); `panel fill` says how full each duct is from those routes, a cable with an outer diameter counting once by it ([docs](panel-layouts.md#duct-fill)); the panel view draws a picked device's wire routes | 2D lengths partly done (#1917); 3D routing later (with the SolidCraft export, phase 5) |
 
 ## 9. PLC
