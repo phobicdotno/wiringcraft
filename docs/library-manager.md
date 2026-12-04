@@ -253,7 +253,8 @@ category, a copy's new category reaches its file with the project's next save.
 
 ## Title blocks
 
-Every page is drawn with the project's page template: the frame's reference columns and the
+Every page is drawn with the project's page template, unless it names a saved title block of
+its own (below): the frame's reference columns and the
 title block's boxes (`[template]` in `project.toml`, edited with **Project > Page template**).
 The tab keeps page templates under a name (`[[saved_title_block]]` in `project.toml`), so a
 project can switch between, say, an A3 and a customer's title block. Each row shows the name,
@@ -262,7 +263,8 @@ on it; letter case and spaces around a name do not count.
 
 - **Save current as** saves the page template in use under the name typed, at the end of the
   list. A name already saved is refused.
-- **Use for project** draws every page with the picked title block. A saved title block that
+- **Use for project** draws every page with the picked title block, except pages that name
+  another saved title block of their own. A saved title block that
   cannot be used (a hand edit left a column count of 0, say) is refused with the reason.
 - **Update from current** replaces the picked title block with the page template in use.
 - **Rename** gives the picked title block the name typed, on the pages drawn with it too. A
@@ -277,8 +279,8 @@ block** lists the saved ones (shown once one is saved). The page file keeps the 
 (`"template": "A3 customer"` in `pages/<id>.page.json`); the page's frame, title block and
 the columns its cross-references count then come from that one, on screen and in the PDF. A
 name that is not saved (any more), or one a hand edit left unusable, draws the page with the
-project's page template (#2166). A report page prints its report sheets with the project's
-page template, which the report's rows are fitted to.
+project's page template (#2166). A report page is drawn with the project's page template, on
+screen and in the PDF, as its report's rows are fitted to it.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

@@ -1096,7 +1096,7 @@ impl Open {
         json!({
             "id": p.id, "number": p.number, "title": p.title, "size": p.size,
             "overview": p.overview, "graphic": p.graphic, "report": p.report, "cover": p.cover,
-            "title_block": p.title_block,
+            "title_block": p.title_block, "template": p.template,
             "size_mm": [w, h],
             "symbols": symbols, "wires": wires, "graphics": graphics,
             "underlay": p.underlay, "comments": comments,
@@ -2058,6 +2058,12 @@ impl App {
                 if content.get("revision_table").is_none() {
                     let own = open.project.pages.get(page).and_then(|p| p.revision_table);
                     content["revision_table"] = json!(own);
+                }
+                // Nor does one without `template` drop the saved title block the page names;
+                // `null` clears it (#2173 review).
+                if content.get("template").is_none() {
+                    let own = open.project.pages.get(page).and_then(|p| p.template.clone());
+                    content["template"] = json!(own);
                 }
                 // Nor does one without `graphic` unmark a graphic page.
                 if content.get("graphic").is_none() {
@@ -10789,6 +10795,31 @@ mod tests {
             ("Plan", Some("Wide"))
         );
         let o = a.open.as_mut().unwrap();
+        // Refused before anything changed: no step was made and taken back (#2173 review).
+        assert_eq!(o.undo_mark(), mark + 1);
+        assert!(!o.can_redo());
+        // The assistant sees the page's title block, and a page it rewrites without one keeps
+        // it; `null` clears it (#2173 review).
+        let content: Value =
+            serde_json::from_str(&call(&mut a, "get_page", json!({"page": "p0002"})).unwrap()).unwrap();
+        assert_eq!(content["template"], json!("Wide"), "{content}");
+        call(
+            &mut a,
+            "edit_page_json",
+            json!({"page": "p0002", "content": {"number": "2", "title": "Plan", "graphic": true}}),
+        )
+        .unwrap();
+        assert_eq!(page2(&a).template.as_deref(), Some("Wide"));
+        call(
+            &mut a,
+            "edit_page_json",
+            json!({"page": "p0002", "content": {"number": "2", "title": "Plan", "graphic": true, "template": null}}),
+        )
+        .unwrap();
+        assert_eq!(page2(&a).template, None);
+        let o = a.open.as_mut().unwrap();
+        assert!(o.undo());
+        assert!(o.undo());
         assert!(o.undo());
         assert_eq!(
             (page2(&a).title.as_str(), page2(&a).template.as_deref()),

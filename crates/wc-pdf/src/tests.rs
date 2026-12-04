@@ -2534,6 +2534,27 @@ fn a_page_is_framed_with_the_saved_title_block_it_names() {
         "the saved one's fourteen columns"
     );
     assert_eq!(boxes(&page), 1);
+    // The title block drawn is the saved one's single box: its label is there and the
+    // project's other boxes' labels are not (#2173 review).
+    let labels: Vec<String> = project
+        .meta
+        .template
+        .boxes
+        .iter()
+        .map(|b| b.label.clone())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let kept = &project.meta.saved_title_blocks[0].template.boxes[0].label;
+    let others: Vec<&String> = labels.iter().filter(|l| *l != kept).collect();
+    assert!(!others.is_empty(), "{labels:?}");
+    assert!(labels.iter().all(|l| has(&Page::new("p1", "1", ""), l)), "{labels:?}");
+    assert!(kept.is_empty() || has(&page, kept));
+    assert!(others.iter().all(|l| !has(&page, l)), "{others:?}");
+    // A report page is framed with the project's template, as its PDF sheets are.
+    page.report = Some("parts".into());
+    assert!(has(&page, "10") && !has(&page, "11"));
+    assert!(others.iter().all(|l| has(&page, l)));
+    page.report = None;
     page.template = Some("Gone".into());
     assert!(has(&page, "10") && !has(&page, "11"));
     assert_eq!(boxes(&page), own);

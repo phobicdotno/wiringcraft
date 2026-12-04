@@ -10305,13 +10305,15 @@ fn confirm_page_props(
     let Some(template) = template else {
         return o.set_page_props(i, number, title, size, kind, Some(fields));
     };
+    // A title block that is not saved is refused before anything changes (#2173 review).
+    let template = o.saved_title_block_name(template)?;
     // The page's properties and its title block are one undo step.
     let mark = o.undo_mark();
     let id = id.to_owned();
     let result = o
         .set_page_props(i, number, title, size, kind, Some(fields))
         .and_then(|i| {
-            o.set_page_template(i, template)?;
+            o.set_page_template(i, template.as_deref())?;
             Ok(i)
         });
     o.squash_undo(mark);

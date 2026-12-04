@@ -4743,18 +4743,7 @@ impl Open {
     /// Draw page `page` with saved title block `name`, or with the project's page template
     /// (`None`), as one undo step (#2166). A name that is not saved is refused.
     pub fn set_page_template(&mut self, page: usize, name: Option<&str>) -> Result<(), String> {
-        let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
-            None => None,
-            Some(n) => Some(
-                self.project
-                    .meta
-                    .saved_title_blocks
-                    .iter()
-                    .find(|s| wc_core::title_blocks::same(&s.name, n))
-                    .map(|s| s.name.trim().to_owned())
-                    .ok_or_else(|| format!("{n} is not a saved title block."))?,
-            ),
-        };
+        let name = self.saved_title_block_name(name)?;
         let Some(current) = self.project.pages.get(page) else {
             return Err("No such page.".into());
         };
@@ -4766,6 +4755,21 @@ impl Open {
             p.template = name;
         }
         Ok(())
+    }
+
+    /// The saved title block `name` names, as it is saved; `None` for none (the project's
+    /// template). Refused when no saved title block has that name.
+    pub fn saved_title_block_name(&self, name: Option<&str>) -> Result<Option<String>, String> {
+        let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+            return Ok(None);
+        };
+        self.project
+            .meta
+            .saved_title_blocks
+            .iter()
+            .find(|s| wc_core::title_blocks::same(&s.name, n))
+            .map(|s| Some(s.name.trim().to_owned()))
+            .ok_or_else(|| format!("{n} is not a saved title block."))
     }
 
     /// Why `what` (symbols, wires, ...) cannot go on `page`: it is a graphic page, which holds

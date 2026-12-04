@@ -2364,8 +2364,11 @@ impl Project {
     /// or a saved one that cannot be used ([`crate::template::PageTemplate::problem`], say
     /// after a hand edit), falls back to the project's (#2166).
     pub fn template_for(&self, page: &Page) -> &crate::template::PageTemplate {
+        // A report page's sheets are paged for the project's title block, so the page is framed
+        // with it on screen as in the PDF (#2173 review).
         page.template
             .as_deref()
+            .filter(|_| page.report.is_none())
             .and_then(|name| {
                 self.meta
                     .saved_title_blocks
