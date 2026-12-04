@@ -13,6 +13,10 @@ use crate::theme::Theme;
 #[derive(Default)]
 pub struct PanelState {
     pub search: String,
+    /// Where the last frame drew the Core list's button, then its open list's cores, so a test
+    /// can click them (#2162).
+    #[cfg(test)]
+    core_list_rects: Vec<egui::Rect>,
     /// Edit buffers for the properties panel and the selection they belong to.
     /// The page and item the fields were loaded from: the same item id on another page is
     /// another item.
@@ -2002,8 +2006,10 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                 .desired_width(110.0),
                         );
                         let mut picked = false;
+                        #[cfg(test)]
+                        ps.core_list_rects.clear();
                         if !cores.is_empty() {
-                            egui::ComboBox::from_id_salt("cable cores")
+                            let list = egui::ComboBox::from_id_salt("cable cores")
                                 .selected_text("")
                                 .width(18.0)
                                 .show_ui(ui, |ui| {
@@ -2015,11 +2021,17 @@ fn selection_properties(ui: &mut egui::Ui, open: &mut Open, ed: &mut Editor, ps:
                                         } else {
                                             label
                                         };
+                                        #[cfg(test)]
+                                        ps.core_list_rects.push(label.rect);
                                         if label.clicked() {
                                             picked = pick_core(ps, c);
                                         }
                                     }
                                 });
+                            #[cfg(test)]
+                            ps.core_list_rects.insert(0, list.response.rect);
+                            #[cfg(not(test))]
+                            let _ = list;
                         }
                         committed(&r) || picked
                     });
@@ -3076,6 +3088,83 @@ mod tests {
         commit_wire_cable(&mut o, page, &b, &mut ps);
         assert!(ps.cable_error.is_some());
         assert_eq!(core(&o), None);
+    }
+
+    /// The same through the Properties panel itself: a click on the Core list's button opens
+    /// it, a click on a core there puts the selected wire on that core as one undo step (#2162).
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_core_clicked_in_the_properties_core_list_puts_the_wire_on_it() {
+        let (_tmp, mut o) = crate::state::tests::project();
+        let page = o.project.pages.iter().position(|p| p.id == "p0002").unwrap();
+        let free = |x| wc_core::Endpoint::Point {
+            at: wc_core::geom::Point::new(x, 10.0),
+        };
+        o.add_wire(page, free(10.0), free(20.0), vec![]);
+        let id = o.project.pages[page].wires[0].id.clone();
+        let mut part = wc_core::Part {
+            id: "acme.cable3".into(),
+            ..wc_core::Part::default()
+        };
+        part.properties.insert("Kind".into(), "Cable".into());
+        part.properties
+            .insert("Core colours".into(), "1 BN, 2 BU, PE GNYE".into());
+        o.parts.insert(part.id.clone(), part);
+        let mut ps = PanelState {
+            cable: "-W1".into(),
+            core: "2".into(),
+            ..PanelState::default()
+        };
+        commit_wire_cable(&mut o, page, &id, &mut ps);
+        let w1 = DeviceTag::parse("-W1").unwrap();
+        o.project.devices.get_mut(&w1).unwrap().part = Some("acme.cable3".into());
+        let mut ps = PanelState::default();
+        let mut ed = Editor::default();
+        ed.page = page;
+        ed.selection = vec![Selection::Wire(id.clone())];
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let mut frame = |o: &mut Open, ps: &mut PanelState, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| properties(ui, o, &mut ed, ps));
+            });
+        };
+        let click = |at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            [vec![egui::Event::PointerMoved(at), button(true)], vec![button(false)]]
+        };
+        let core = |o: &Open| o.project.pages[page].wires[0].cable.as_ref().map(|c| c.core.clone());
+
+        frame(&mut o, &mut ps, Vec::new());
+        assert_eq!(ps.core_list_rects.len(), 1, "only the button while the list is shut");
+        let mark = o.undo_mark();
+        for events in click(ps.core_list_rects[0].center()) {
+            frame(&mut o, &mut ps, events);
+        }
+        frame(&mut o, &mut ps, Vec::new());
+        assert_eq!(
+            ps.core_list_rects.len(),
+            4,
+            "the button and the cable type's three cores"
+        );
+        for events in click(ps.core_list_rects[3].center()) {
+            frame(&mut o, &mut ps, events);
+        }
+        frame(&mut o, &mut ps, Vec::new());
+        assert_eq!(core(&o).as_deref(), Some("PE"));
+        assert_eq!(ps.core, "PE");
+        assert_eq!(o.undo_mark(), mark + 1);
+        assert!(o.undo());
+        assert_eq!(core(&o).as_deref(), Some("2"));
     }
 
     /// A long status message is cut short to the room left by the right-hand texts, so the
