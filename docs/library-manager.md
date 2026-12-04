@@ -106,7 +106,11 @@ says which one wins.
   has a footprint drawing and a 3D model, and their sizes, so it is clear whether Attach adds
   or replaces one. For a **project copy**:
   - **Save changes** gives the copy the form's maker, order number, description, symbol and
-    properties. Its id, contacts, footprint and 3D model stay; the id is not renamed.
+    properties. Its id, contacts, footprint and 3D model stay; the id is not renamed. A value
+    changed since the part was picked (on the Cable types tab, elsewhere, or by Undo) is kept
+    for each field, and each property by name, left as it was in the form; one changed in both
+    places is refused, naming it. Spaces around a value do not count, and a category rename
+    (or its Undo) counts as a change made elsewhere.
   - **Delete** removes the copy. It is refused while a device (as its part or an accessory) or
     a terminal-strip jumper uses it, and the message names them.
 - A **library source's** part is shown but not changed here: Save changes and Delete are
@@ -252,7 +256,8 @@ category, a copy's new category reaches its file with the project's next save.
 
 ## Title blocks
 
-Every page is drawn with the project's page template: the frame's reference columns and the
+Every page is drawn with the project's page template, unless it names a saved title block of
+its own (below): the frame's reference columns and the
 title block's boxes (`[template]` in `project.toml`, edited with **Project > Page template**).
 The tab keeps page templates under a name (`[[saved_title_block]]` in `project.toml`), so a
 project can switch between, say, an A3 and a customer's title block. Each row shows the name,
@@ -261,13 +266,24 @@ on it; letter case and spaces around a name do not count.
 
 - **Save current as** saves the page template in use under the name typed, at the end of the
   list. A name already saved is refused.
-- **Use for project** draws every page with the picked title block. A saved title block that
+- **Use for project** draws every page with the picked title block, except pages that name
+  another saved title block of their own. A saved title block that
   cannot be used (a hand edit left a column count of 0, say) is refused with the reason.
 - **Update from current** replaces the picked title block with the page template in use.
-- **Rename** gives the picked title block the name typed. A name another one has is refused.
-- **Delete** deletes the picked title block. The page template in use stays as it is.
+- **Rename** gives the picked title block the name typed, on the pages drawn with it too. A
+  name another one has is refused.
+- **Delete** deletes the picked title block. The page template in use stays as it is, and pages
+  drawn with it go back to the project's.
 
-Each change is one undo step of the project. Choosing a title block per page follows (#2035).
+Each change is one undo step of the project.
+
+A page can also be drawn with a saved title block of its own: **Page properties**, **Title
+block** lists the saved ones (shown once one is saved). The page file keeps the name
+(`"template": "A3 customer"` in `pages/<id>.page.json`); the page's frame, title block and
+the columns its cross-references count then come from that one, on screen and in the PDF. A
+name that is not saved (any more), or one a hand edit left unusable, draws the page with the
+project's page template (#2166). A report page is drawn with the project's page template, on
+screen and in the PDF, as its report's rows are fitted to it.
 
 In a shared session the window shows everything but changes nothing (sources, symbols,
 parts, cable types and macros alike, attaching included): stop sharing, or leave the session, first. Sync still works.

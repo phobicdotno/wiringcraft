@@ -2503,6 +2503,63 @@ fn cross_references_leave_out_page_number_blanks_and_unnamed_pins() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
+/// A page drawn with a saved title block shows that template's columns and boxes; an unknown
+/// name falls back to the project's template (#2166).
+#[test]
+fn a_page_is_framed_with_the_saved_title_block_it_names() {
+    let mut project = wc_core::Project::new("x");
+    let mut wide = project.meta.template.clone();
+    wide.columns = 14;
+    wide.boxes.truncate(1);
+    project
+        .meta
+        .saved_title_blocks
+        .push(wc_core::title_blocks::SavedTitleBlock {
+            name: "Wide".into(),
+            template: wide,
+        });
+    let mut page = Page::new("p1", "1", "");
+    let has = |page: &Page, l: &str| {
+        layout::frame_marks(&project, page, 0, 1, "")
+            .iter()
+            .any(|m| matches!(&m.shape, Shape::Text { text, .. } if text == l))
+    };
+    let boxes = |page: &Page| project.template_for(page).boxes.len();
+    assert!(has(&page, "10") && !has(&page, "11"), "the project's ten columns");
+    let own = boxes(&page);
+    assert!(own > 1, "the default title block has several boxes");
+    page.template = Some("wide".into());
+    assert!(
+        has(&page, "14") && !has(&page, "15"),
+        "the saved one's fourteen columns"
+    );
+    assert_eq!(boxes(&page), 1);
+    // The title block drawn is the saved one's single box: its label is there and the
+    // project's other boxes' labels are not (#2173 review).
+    let labels: Vec<String> = project
+        .meta
+        .template
+        .boxes
+        .iter()
+        .map(|b| b.label.clone())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let kept = &project.meta.saved_title_blocks[0].template.boxes[0].label;
+    let others: Vec<&String> = labels.iter().filter(|l| *l != kept).collect();
+    assert!(!others.is_empty(), "{labels:?}");
+    assert!(labels.iter().all(|l| has(&Page::new("p1", "1", ""), l)), "{labels:?}");
+    assert!(kept.is_empty() || has(&page, kept));
+    assert!(others.iter().all(|l| !has(&page, l)), "{others:?}");
+    // A report page is framed with the project's template, as its PDF sheets are.
+    page.report = Some("parts".into());
+    assert!(has(&page, "10") && !has(&page, "11"));
+    assert!(others.iter().all(|l| has(&page, l)));
+    page.report = None;
+    page.template = Some("Gone".into());
+    assert!(has(&page, "10") && !has(&page, "11"));
+    assert_eq!(boxes(&page), own);
+}
+
 #[test]
 fn the_frame_shows_row_letters_on_both_sides() {
     let project = wc_core::Project::new("x");

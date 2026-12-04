@@ -77,7 +77,7 @@ For the other areas, the chapter to read in each help is:
 | Locations list with descriptions | yes | yes | yes: project properties, `wiringcraft-cli location`, Locations report, SolidWorks and AutomationML import | done |
 | Frame with column and row references (e.g. 3.C) | yes | yes | yes | done (#54) |
 | Title block shared by all pages | yes | yes | yes | done |
-| Cover page and page template editing | yes | yes | yes: cover page form, Page template form (columns and title-block boxes, kept in `project.toml`); `wiringcraft-cli page cover` and `wiringcraft-cli template` on the command line; several named title blocks saved in the project and put in use from the Library manager's Title blocks tab (#2035) | done (#53, #119) |
+| Cover page and page template editing | yes | yes | yes: cover page form, Page template form (columns and title-block boxes, kept in `project.toml`); `wiringcraft-cli page cover` and `wiringcraft-cli template` on the command line; several named title blocks saved in the project and put in use from the Library manager's Title blocks tab (#2035), or for one page in Page properties (#2166) | done (#53, #119) |
 | Project templates and base projects | yes | yes (project templates) | yes: `wiringcraft-cli new <dir> --template <folder or git URL>` and "Start from" in New project; `{name}` and `{date}` filled in; File > Save as template keeps a project as a template that New project lists by name (#2074) | done (#270) |
 | Project properties (customer, dates, revision ...) | yes | yes | yes | done |
 | Project archive (pack and unpack) | yes | yes (.tewzip) | yes: File > Archive project, Unarchive and Unarchive and open (a project as one `.zip`), and import of other tools' archives | done (#2036) |

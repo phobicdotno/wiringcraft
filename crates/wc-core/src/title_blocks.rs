@@ -100,17 +100,23 @@ pub fn apply(p: &mut Project, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Give saved title block `old` the name `new`. Refused when `old` is not saved, or `new` is
+/// Give saved title block `old` the name `new`, on the pages drawn with it too. Refused when `old` is not saved, or `new` is
 /// empty or another saved title block has it.
 pub fn rename(p: &mut Project, old: &str, new: &str) -> Result<(), String> {
     let new = checked_name(p, new, Some(old))?.to_owned();
     match p.meta.saved_title_blocks.iter_mut().find(|s| same(&s.name, old)) {
         Some(s) => {
-            s.name = new;
-            Ok(())
+            s.name.clone_from(&new);
         }
-        None => Err(format!("{} is not saved", old.trim())),
+        None => return Err(format!("{} is not saved", old.trim())),
     }
+    // Pages drawn with it follow the new name (#2166).
+    for page in &mut p.pages {
+        if page.template.as_deref().is_some_and(|t| same(t, old)) {
+            page.template = Some(new.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Delete saved title block `name`; the template in use stays as it is. Returns whether it was
@@ -213,5 +219,57 @@ mod tests {
             unreachable!("project.toml did not read back: {text}")
         };
         assert_eq!(back.saved_title_blocks, p.meta.saved_title_blocks);
+    }
+
+    /// A page names the saved title block it is drawn with: its columns count for the page's
+    /// cross-references, an unknown or unusable one falls back to the project's template, a
+    /// rename follows on the page, and the name is kept in the page file (#2166).
+    #[test]
+    fn a_page_is_drawn_with_the_saved_title_block_it_names() {
+        use crate::project::Page;
+        let mut p = Project::new("t");
+        p.meta.template = wide();
+        assert_eq!(save_current(&mut p, "Eight columns"), Ok(()));
+        p.meta.template = PageTemplate::default();
+        let mut page = Page::new("p1", "1", "");
+        // At 3/4 of the page width (inside the frame margins): column 8 of 10, column 7 of 8.
+        let (w, _) = page.size.mm();
+        let x = w * 0.75;
+        assert_eq!(p.template_for(&page), &p.meta.template);
+        assert_eq!(p.column_of(&page, x), 8);
+        page.template = Some("eight COLUMNS".into());
+        assert_eq!(p.template_for(&page).columns, 8);
+        assert_eq!(p.column_of(&page, x), 7);
+        // Not saved (any more): the project's template.
+        page.template = Some("A3".into());
+        assert_eq!(p.template_for(&page), &p.meta.template);
+        // Saved but unusable after a hand edit: the project's too.
+        page.template = Some("Eight columns".into());
+        p.meta.saved_title_blocks[0].template.columns = 0;
+        assert_eq!(p.template_for(&page), &p.meta.template);
+        p.meta.saved_title_blocks[0].template = wide();
+
+        p.pages.push(page);
+        p.pages.push(Page::new("p2", "2", ""));
+        assert_eq!(rename(&mut p, "eight columns", "Wide"), Ok(()));
+        assert_eq!(p.pages[0].template.as_deref(), Some("Wide"));
+        assert_eq!(
+            p.pages[1].template, None,
+            "a page on the project's template stays on it"
+        );
+        assert_eq!(p.template_for(&p.pages[0]).columns, 8);
+
+        let Ok(json) = serde_json::to_string(&p.pages[0]) else {
+            unreachable!("the page did not serialize")
+        };
+        assert!(json.contains("\"template\":\"Wide\""), "{json}");
+        let Ok(back) = serde_json::from_str::<Page>(&json) else {
+            unreachable!("the page did not read back: {json}")
+        };
+        assert_eq!(back.template.as_deref(), Some("Wide"));
+        let Ok(plain) = serde_json::to_string(&p.pages[1]) else {
+            unreachable!("the page did not serialize")
+        };
+        assert!(!plain.contains("template"), "{plain}");
     }
 }
