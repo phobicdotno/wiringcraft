@@ -52,11 +52,22 @@ pub fn rows(p: &Project) -> Vec<Row> {
         .collect()
 }
 
-/// The numbers of the pages that name saved title block `name` as their own, in page order.
-/// Deleting it sends them back to the project's template.
+/// The numbers of the pages drawn with saved title block `name` as their own, in page order:
+/// those that name it, except report pages (always on the project's template), and none while
+/// it is not saved or cannot be used ([`Project::template_for`] falls back then). Deleting it
+/// sends them back to the project's template.
 pub fn pages_using(p: &Project, name: &str) -> Vec<String> {
+    let usable = p
+        .meta
+        .saved_title_blocks
+        .iter()
+        .any(|s| same(&s.name, name) && s.template.problem().is_none());
+    if !usable {
+        return Vec::new();
+    }
     p.pages
         .iter()
+        .filter(|page| page.report.is_none())
         .filter(|page| page.template.as_deref().is_some_and(|t| same(t, name)))
         .map(|page| page.number.clone())
         .collect()
@@ -275,6 +286,19 @@ mod tests {
         assert_eq!(pages_using(&p, "WIDE"), ["1"]);
         assert_eq!(rows(&p)[0].pages, ["1"]);
         assert!(pages_using(&p, "Eight columns").is_empty());
+        // A report page is framed with the project's template whatever it names (#2176 review).
+        p.pages[1].template = Some("Wide".into());
+        p.pages[1].report = Some("parts".into());
+        assert_eq!(p.template_for(&p.pages[1]), &p.meta.template);
+        assert_eq!(pages_using(&p, "wide"), ["1"]);
+        // One that cannot be used draws no page, so it counts none (#2176 review).
+        p.meta.saved_title_blocks[0].template.columns = 0;
+        assert_eq!(p.template_for(&p.pages[0]), &p.meta.template);
+        assert!(pages_using(&p, "wide").is_empty());
+        assert!(rows(&p)[0].pages.is_empty());
+        p.meta.saved_title_blocks[0].template = wide();
+        p.pages[1].template = None;
+        p.pages[1].report = None;
 
         let Ok(json) = serde_json::to_string(&p.pages[0]) else {
             unreachable!("the page did not serialize")
