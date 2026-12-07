@@ -98,6 +98,7 @@ pub(crate) fn ccitt(data: &[u8], parms: &FaxParms) -> Result<(Vec<u8>, Option<St
         rows_are_byte_aligned: parms.encoded_byte_align,
         encoding,
         strict: false,
+        cancel: None,
     };
     struct Rows(Packer);
     impl hayro_ccitt::Decoder for Rows {
@@ -117,8 +118,7 @@ pub(crate) fn ccitt(data: &[u8], parms: &FaxParms) -> Result<(Vec<u8>, Option<St
     // Black is a 0 sample unless the picture says BlackIs1.
     let mut rows = Rows(Packer::new(parms.columns, parms.black_is_1));
     let damage = guarded("fax", || {
-        let mut ctx = hayro_ccitt::DecoderContext::new(settings);
-        let result = hayro_ccitt::decode(data, &mut rows, &mut ctx);
+        let result = hayro_ccitt::decode(data, &mut rows, &settings);
         // A damaged tail still leaves the rows before it; only a picture with no row at all is
         // refused. Missing rows stay white, and the reason goes with the picture.
         let got = rows.0.rows;
