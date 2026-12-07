@@ -79,7 +79,7 @@ pub(crate) struct FaxParms {
 }
 
 /// Decodes CCITT fax data into `parms.rows` rows of `parms.columns` 1-bit samples. A picture
-/// damaged part way is kept with the rows before the damage (the rest white), and the second
+/// damaged part way is kept with what can be read of it (the rest white), and the second
 /// value says so.
 pub(crate) fn ccitt(data: &[u8], parms: &FaxParms) -> Result<(Vec<u8>, Option<String>), String> {
     if !fits(parms.columns, parms.rows) {
@@ -90,14 +90,14 @@ pub(crate) fn ccitt(data: &[u8], parms: &FaxParms) -> Result<(Vec<u8>, Option<St
         0 => hayro_ccitt::EncodingMode::Group3_1D,
         _ => hayro_ccitt::EncodingMode::Group3_2D,
     };
-    let settings = hayro_ccitt::DecodeSettings {
+    let settings = |strict: bool| hayro_ccitt::DecodeSettings {
         columns: parms.columns,
         rows: parms.rows,
         end_of_block: parms.end_of_block,
         end_of_line: parms.end_of_line,
         rows_are_byte_aligned: parms.encoded_byte_align,
         encoding,
-        strict: false,
+        strict,
         cancel: None,
     };
     struct Rows(Packer);
@@ -116,27 +116,45 @@ pub(crate) fn ccitt(data: &[u8], parms: &FaxParms) -> Result<(Vec<u8>, Option<St
         }
     }
     // Black is a 0 sample unless the picture says BlackIs1.
-    let mut rows = Rows(Packer::new(parms.columns, parms.black_is_1));
-    let damage = guarded("fax", || {
-        let result = hayro_ccitt::decode(data, &mut rows, &settings);
-        // A damaged tail still leaves the rows before it; only a picture with no row at all is
-        // refused. Missing rows stay white, and the reason goes with the picture.
-        let got = rows.0.rows;
+    let decode = |strict: bool| {
+        let mut rows = Rows(Packer::new(parms.columns, parms.black_is_1));
+        let result = hayro_ccitt::decode(data, &mut rows, &settings(strict));
+        (rows.0, result)
+    };
+    let (packer, damage) = guarded("fax", || {
+        // The strict pass decodes whole pictures and tells where damage starts. The lenient
+        // decoder pads a row cut short and skips to the next end-of-line, so it says nothing
+        // of the damage it worked round; it only reads damaged pictures, keeping what it can.
+        let (whole, result) = decode(true);
+        let good = whole.rows;
         match result {
-            Err(e) if got == 0 => Err(format!("the fax picture could not be decoded ({e})")),
-            Ok(_) if got == 0 => Err("the fax picture holds no rows".into()),
-            Err(e) => Ok(Some(format!(
-                "the fax picture is damaged after row {got} of {} ({e}); the rest is left white",
-                parms.rows
-            ))),
-            Ok(_) if got < parms.rows => Ok(Some(format!(
-                "the fax picture ends after row {got} of {}; the rest is left white",
-                parms.rows
-            ))),
-            Ok(_) => Ok(None),
+            Ok(_) if good == 0 => Err("the fax picture holds no rows".into()),
+            Ok(_) if good < parms.rows => Ok((
+                whole,
+                Some(format!(
+                    "the fax picture ends after row {good} of {}; the rest is left white",
+                    parms.rows
+                )),
+            )),
+            Ok(_) => Ok((whole, None)),
+            Err(e) => {
+                let (kept, _) = decode(false);
+                // Only a picture with no row at all is refused. Missing rows stay white, and
+                // the reason goes with the picture.
+                if good == 0 && kept.rows == 0 {
+                    return Err(format!("the fax picture could not be decoded ({e})"));
+                }
+                Ok((
+                    kept,
+                    Some(format!(
+                        "the fax picture is damaged after row {good} of {} ({e}); the damaged part is left white",
+                        parms.rows
+                    )),
+                ))
+            }
         }
     })?;
-    let mut packer = rows.0;
+    let mut packer = packer;
     while packer.rows < parms.rows {
         packer.end_row();
     }
@@ -795,5 +813,29 @@ mod tests {
         assert_eq!(count_at(0x0003, 4), three); // Huffman with refinement
         assert_eq!(count_at(0x0201, 0), JBIG2_CONTEXTS + three);
         assert_eq!(symbol_dictionary_bytes(&[0x00]), 0);
+    }
+
+    #[test]
+    fn a_fax_row_cut_short_is_reported_as_damage() -> Result<(), String> {
+        let parms = |rows: u32| FaxParms {
+            k: -1,
+            columns: 8,
+            rows,
+            end_of_line: false,
+            encoded_byte_align: false,
+            end_of_block: false,
+            black_is_1: false,
+        };
+        // Two whole Group 4 rows: white 2, black 3, white 3, then the same again.
+        let whole = [0b0010_1111, 0b0111_1000];
+        let row = [0b1100_0111];
+        assert_eq!(ccitt(&whole, &parms(2)), Ok(([row[0], row[0]].to_vec(), None)));
+        // An 8-by-1 picture whose only row stops part way. The decoder pads the row and says
+        // nothing, so the picture must still come with a warning.
+        let (bytes, warning) = ccitt(&[0x26, 0xa8], &parms(1))?;
+        assert_eq!(bytes.len(), 1);
+        let warning = warning.unwrap_or_default();
+        assert!(warning.contains("damaged after row 0 of 1"), "{warning}");
+        Ok(())
     }
 }
